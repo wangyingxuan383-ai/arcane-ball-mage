@@ -1,0 +1,760 @@
+@import "tailwindcss";
+
+:root {
+  /* Authentic Supercell Physics Spring & Studio Timing Curves */
+  --spring-juicy: linear(
+    0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%,
+    1.017, 1.077 20.4%, 1.121, 1.149 24.3%, 1.159, 1.163 27%,
+    1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991,
+    0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%,
+    1.004 83.8%, 1
+  );
+  --ease-slam: cubic-bezier(0.22, 1.38, 0.36, 1);
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Strict Notch / Camera Cutout Safe-Area Insets (38px+ Android/iOS Safe) */
+  --safe-inset-top: max(env(safe-area-inset-top, 0px), var(--native-inset-top, 0px), 10px);
+  --safe-inset-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-inset-bottom, 0px), 10px);
+  --safe-inset-left: max(env(safe-area-inset-left, 0px), var(--native-inset-left, 0px), 10px);
+  --safe-inset-right: max(env(safe-area-inset-right, 0px), var(--native-inset-right, 0px), 10px);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: #070913;
+  color: #f8fafc;
+  font-family:
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans SC",
+    system-ui, -apple-system, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+/* ============================================================================
+   Safe-Area Shell (Prevents 38px+ Camera Cutout Overlap Anywhere)
+   ============================================================================ */
+.safe-shell {
+  padding-top: calc(var(--safe-inset-top) + 4px);
+  padding-bottom: var(--safe-inset-bottom);
+  padding-left: var(--safe-inset-left);
+  padding-right: var(--safe-inset-right);
+}
+
+.safe-top-offset {
+  top: calc(var(--safe-inset-top) + 6px);
+}
+
+/* ============================================================================
+   Stamped Cartoon Typography (-webkit-text-stroke + paint-order: stroke fill)
+   ============================================================================ */
+.sc-title-stroke {
+  color: #ffffff;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  -webkit-text-stroke: 4px #120c22;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 #120c22, 0 5px 10px rgba(0, 0, 0, 0.45);
+}
+
+.sc-text-stroke {
+  color: #ffffff;
+  font-weight: 900;
+  letter-spacing: 0.015em;
+  -webkit-text-stroke: 3px #120c22;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 0 #120c22;
+}
+
+.sc-pill-stroke {
+  color: #ffffff;
+  font-weight: 800;
+  -webkit-text-stroke: 2.4px #100b1d;
+  paint-order: stroke fill;
+  text-shadow: 0 1.5px 0 #100b1d;
+}
+
+/* Prevents inherited -webkit-text-stroke from muddying color emojis */
+.sc-emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-style: normal;
+  -webkit-text-stroke: 0 transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.42));
+}
+
+/* Feathered Radial Mask for Clash-Royale-style Sunburst Rays (Zero Hard Circle Edge) */
+.feathered-sunburst {
+  mask-image: radial-gradient(
+    circle,
+    rgba(0, 0, 0, 0.98) 16%,
+    rgba(0, 0, 0, 0.52) 46%,
+    transparent 69%
+  );
+  -webkit-mask-image: radial-gradient(
+    circle,
+    rgba(0, 0, 0, 0.98) 16%,
+    rgba(0, 0, 0, 0.52) 46%,
+    transparent 69%
+  );
+}
+
+/* ============================================================================
+   Supercell Chunky 3D Tactile Spring Button (.sc-btn)
+   ============================================================================ */
+.sc-btn {
+  --btn-lip: 6px;
+  --btn-radius: 16px;
+  --btn-top: #ffe96b;
+  --btn-mid: #ffbe18;
+  --btn-bot: #f59300;
+  --btn-edge: #9c4c00;
+
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 0 var(--btn-lip) 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+  transform: translateZ(0);
+}
+
+.sc-btn--gold {
+  --btn-top: #fff07c;
+  --btn-mid: #ffbe18;
+  --btn-bot: #ee8900;
+  --btn-edge: #984900;
+}
+
+.sc-btn--green {
+  --btn-top: #7dff6b;
+  --btn-mid: #28d73c;
+  --btn-bot: #11a527;
+  --btn-edge: #076316;
+}
+
+.sc-btn--blue {
+  --btn-top: #74e6ff;
+  --btn-mid: #249bff;
+  --btn-bot: #0d6be0;
+  --btn-edge: #073d8c;
+}
+
+.sc-btn--purple {
+  --btn-top: #df96ff;
+  --btn-mid: #a348ff;
+  --btn-bot: #771fe0;
+  --btn-edge: #460c91;
+}
+
+.sc-btn--crimson {
+  --btn-top: #ff858f;
+  --btn-mid: #f5364d;
+  --btn-bot: #c7162f;
+  --btn-edge: #750819;
+}
+
+.sc-btn--slate {
+  --btn-top: #6d7f9f;
+  --btn-mid: #475572;
+  --btn-bot: #2f3a52;
+  --btn-edge: #181f2f;
+}
+
+.sc-btn__edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 6px;
+  bottom: 0;
+  border-radius: var(--btn-radius);
+  background: var(--btn-edge);
+  border: 2.5px solid #0e0b1a;
+  box-shadow:
+    0 4px 0 rgba(6, 8, 18, 0.65),
+    0 8px 16px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.sc-btn__face {
+  position: relative;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--btn-radius);
+  border: 2.5px solid #0e0b1a;
+  background: linear-gradient(
+    180deg,
+    var(--btn-top) 0%,
+    var(--btn-mid) 50%,
+    var(--btn-bot) 100%
+  );
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.2);
+  /* Release uses Supercell overshoot spring */
+  transition:
+    transform 430ms var(--spring-juicy),
+    filter 120ms ease;
+  will-change: transform;
+}
+
+/* Top Glossy Specular Pill Highlight */
+.sc-btn__face::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 9px;
+  right: 9px;
+  height: 38%;
+  max-height: 15px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  pointer-events: none;
+}
+
+/* 36ms Physical Depression on PointerDown / Active */
+.sc-btn:not(:disabled):active .sc-btn__face,
+.sc-btn.is-pressed:not(:disabled) .sc-btn__face {
+  transition: transform 36ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  transform: translateY(var(--btn-lip)) scale(0.982);
+  filter: brightness(0.95);
+}
+
+.sc-btn:disabled {
+  cursor: not-allowed;
+  filter: saturate(0.28) brightness(0.82);
+}
+
+.sc-btn__label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: #ffffff;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  -webkit-text-stroke: 3.2px #120c22;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 0 #120c22;
+}
+
+/* Glossy Panel Frame */
+.sc-card {
+  background: linear-gradient(180deg, #252f4c 0%, #171e34 100%);
+  border: 2.5px solid #0d1020;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.16),
+    0 6px 0 #0b0e1c,
+    0 12px 24px rgba(0, 0, 0, 0.55);
+  border-radius: 20px;
+}
+
+/* ============================================================================
+   Living Puppet & UI Ceremonies Keyframes
+   ============================================================================ */
+
+/* Foot-pinned (50% 100%) volume-conserving breathing */
+@keyframes mage-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.038, 0.964);
+  }
+}
+
+.animate-mage-breathe {
+  transform-origin: 50% 100%;
+  animation: mage-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes mage-joy-hop {
+  0% {
+    transform: translateY(0) scale(1.12, 0.88) rotate(0deg);
+  }
+  32% {
+    transform: translateY(-28px) scale(0.93, 1.09) rotate(-6deg);
+  }
+  56% {
+    transform: translateY(-32px) scale(0.96, 1.05) rotate(6deg);
+  }
+  82% {
+    transform: translateY(0) scale(1.16, 0.85) rotate(0deg);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1) rotate(0deg);
+  }
+}
+
+.animate-mage-hop {
+  transform-origin: 50% 100%;
+  animation: mage-joy-hop 540ms var(--spring-juicy) 1;
+}
+
+@keyframes badge-heartbeat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.18);
+  }
+}
+
+.animate-badge-pip {
+  animation: badge-heartbeat 1.25s ease-in-out infinite;
+}
+
+/* Incoming Threat Striped Yellow/Red Ghost Segment */
+@keyframes threat-stripe-scroll {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 24px 0;
+  }
+}
+
+@keyframes threat-flash {
+  0%,
+  100% {
+    opacity: 0.96;
+    filter: brightness(1.08);
+  }
+  50% {
+    opacity: 0.62;
+    filter: brightness(1.35);
+  }
+}
+
+.hp-threat-ghost {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #ff2a4b 0px,
+    #ff2a4b 7px,
+    #ffcc00 7px,
+    #ffcc00 14px
+  );
+  background-size: 24px 24px;
+  animation:
+    threat-stripe-scroll 0.55s linear infinite,
+    threat-flash 0.75s ease-in-out infinite;
+}
+
+@keyframes lethal-border-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px #ff2a4b, 0 0 18px rgba(255, 42, 75, 0.85);
+  }
+  50% {
+    box-shadow: 0 0 0 4px #ffd000, 0 0 28px rgba(255, 42, 75, 1);
+  }
+}
+
+.animate-lethal-bar {
+  animation: lethal-border-pulse 0.62s ease-in-out infinite;
+}
+
+/* Huge Wave Warning Ribbon */
+@keyframes huge-wave-ribbon {
+  0% {
+    transform: translateX(-110%) skewX(-8deg) scaleY(0.8);
+    opacity: 0;
+  }
+  18% {
+    transform: translateX(0%) skewX(-4deg) scaleY(1.04);
+    opacity: 1;
+  }
+  82% {
+    transform: translateX(0%) skewX(-4deg) scaleY(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(110%) skewX(-8deg) scaleY(0.9);
+    opacity: 0;
+  }
+}
+
+.animate-wave-warning {
+  animation: huge-wave-ribbon 2.1s var(--ease-slam) forwards;
+}
+
+/* Skill Card Stagger Deal */
+@keyframes skill-card-deal {
+  0% {
+    opacity: 0;
+    transform: translateY(44px) scale(0.82);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-skill-card {
+  opacity: 0;
+  animation: skill-card-deal 460ms var(--spring-juicy) forwards;
+}
+
+@keyframes summon-grid-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-summon-grid-card {
+  opacity: 0;
+  animation: summon-grid-pop 190ms ease-out forwards;
+}
+
+/* Victory Ceremony Animations */
+@keyframes rays-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-rays-spin {
+  animation: rays-spin 16s linear infinite;
+}
+
+@keyframes victory-ribbon-slam {
+  0% {
+    opacity: 0;
+    transform: translateY(-64px) scale(1.55);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-ribbon-slam {
+  animation: victory-ribbon-slam 440ms var(--ease-slam) forwards;
+}
+
+@keyframes star-stamp-in {
+  0% {
+    opacity: 0;
+    transform: scale(2.65) rotate(-24deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(0.86) rotate(6deg);
+  }
+  85% {
+    transform: scale(1.12) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.animate-star-stamp {
+  animation: star-stamp-in 380ms var(--ease-slam) forwards;
+}
+
+@keyframes flying-coin-arc {
+  0% {
+    opacity: 0;
+    transform: translate(0, 28px) scale(0.5);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(var(--arc-mid-x, -24px), -26px) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--arc-end-x, 0px), -110px) scale(0.75);
+  }
+}
+
+.animate-coin-arc {
+  animation: flying-coin-arc 760ms var(--ease-out-expo) forwards;
+}
+
+/* Dignified Defeat Zero-Bounce Weighted Settle */
+@keyframes defeat-settle-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-defeat-settle {
+  animation: defeat-settle-in 420ms var(--ease-settle) forwards;
+}
+
+/* 4-Stage Treasure Chest Ceremony */
+@keyframes chest-drop-squash {
+  0% {
+    transform: translateY(-140px) scale(0.82, 1.18);
+    opacity: 0;
+  }
+  68% {
+    transform: translateY(0) scale(1.24, 0.78);
+    opacity: 1;
+  }
+  86% {
+    transform: translateY(-10px) scale(0.94, 1.06);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+    opacity: 1;
+  }
+}
+
+.animate-chest-drop {
+  transform-origin: 50% 100%;
+  animation: chest-drop-squash 280ms var(--ease-slam) forwards;
+}
+
+@keyframes chest-rattle-shake {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1.04);
+  }
+  20% {
+    transform: rotate(-9deg) scale(1.08, 0.95);
+  }
+  40% {
+    transform: rotate(9deg) scale(1.08, 0.95);
+  }
+  60% {
+    transform: rotate(-11deg) scale(1.12, 0.92);
+  }
+  80% {
+    transform: rotate(11deg) scale(1.12, 0.92);
+  }
+}
+
+.animate-chest-rattle {
+  transform-origin: 50% 85%;
+  animation: chest-rattle-shake 340ms ease-in-out infinite;
+}
+
+@keyframes chest-implode-suck {
+  0% {
+    transform: scale(1.12);
+    filter: brightness(1.2);
+  }
+  100% {
+    transform: scale(0.62);
+    filter: brightness(2.6);
+  }
+}
+
+.animate-chest-implode {
+  transform-origin: 50% 75%;
+  animation: chest-implode-suck 95ms ease-in forwards;
+}
+
+@keyframes card-reveal-flip {
+  0% {
+    opacity: 0;
+    transform: perspective(700px) rotateY(90deg) scale(0.68);
+  }
+  65% {
+    opacity: 1;
+    transform: perspective(700px) rotateY(-8deg) scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(700px) rotateY(0deg) scale(1);
+  }
+}
+
+.animate-card-reveal {
+  animation: card-reveal-flip 440ms var(--spring-juicy) forwards;
+}
+
+/* 350ms 3-in-1 Merge Flash & Pop */
+@keyframes merge-pop-burst {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+    filter: brightness(2.4);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.16);
+    filter: brightness(1.3);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+
+.animate-merge-pop {
+  animation: merge-pop-burst 350ms var(--spring-juicy) forwards;
+}
+
+/* ============================================================================
+   4-Step Ghost-Hand Onboarding Animations
+   ============================================================================ */
+@keyframes ghost-hand-drag-bounce {
+  0% {
+    transform: translate(0px, 0px) scale(1.08);
+    opacity: 0;
+  }
+  12% {
+    transform: translate(0px, 0px) scale(0.92);
+    opacity: 1;
+  }
+  62% {
+    transform: translate(68px, -118px) scale(0.94);
+    opacity: 1;
+  }
+  78% {
+    transform: translate(68px, -118px) scale(1.18);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(68px, -126px) scale(1.25);
+    opacity: 0;
+  }
+}
+
+.animate-ghost-drag {
+  animation: ghost-hand-drag-bounce 2.1s ease-in-out infinite;
+}
+
+@keyframes ghost-hand-tap {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  45% {
+    transform: translateY(-12px) scale(0.92);
+  }
+}
+
+.animate-ghost-tap {
+  animation: ghost-hand-tap 1.05s ease-in-out infinite;
+}
+
+@keyframes target-reticle-pulse {
+  0%,
+  100% {
+    transform: scale(0.96) rotate(0deg);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(1.12) rotate(45deg);
+    opacity: 1;
+  }
+}
+
+.animate-reticle {
+  animation: target-reticle-pulse 1.3s ease-in-out infinite;
+}
+
+@keyframes screen-curtain-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-screen-enter {
+  animation: screen-curtain-enter 220ms var(--ease-out-expo) forwards;
+}
+
+@keyframes chapter-card-pop {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.965);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-chapter-switch {
+  animation: chapter-card-pop 240ms var(--spring-juicy) forwards;
+}
+
+@keyframes foil-sheen-sweep {
+  0%,
+  25% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  65%,
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+  }
+}
+
+.skill-card-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.18) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+  animation: foil-sheen-sweep 3.4s ease-in-out infinite;
+}

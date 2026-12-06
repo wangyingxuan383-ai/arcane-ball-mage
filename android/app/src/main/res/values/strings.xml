@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">秘术弹珠法师</string>
+    <string name="title_activity_main">秘术弹珠法师</string>
+    <string name="package_name">com.astralpinball.chronicle</string>
+    <string name="custom_url_scheme">com.astralpinball.chronicle</string>
+</resources>

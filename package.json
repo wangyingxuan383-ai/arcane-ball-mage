@@ -1,0 +1,51 @@
+{
+  "name": "mobile-game-project",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --no-warn-ignored .",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "cap:sync": "pnpm build && pnpm exec cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.0.0",
+    "@capacitor/core": "9.0.0",
+    "fflate": "^0.8.2",
+    "pixi.js": "^8.9.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.0.0",
+    "@eslint/js": "^9.28.0",
+    "@playwright/test": "1.58.2",
+    "@tailwindcss/vite": "^4.1.8",
+    "@types/d3-delaunay": "^6.0.4",
+    "@types/node": "^24.0.0",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.1.6",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.2",
+    "d3-delaunay": "^6.0.6",
+    "dependency-cruiser": "^16.10.3",
+    "eslint": "^9.28.0",
+    "fast-check": "^4.1.1",
+    "globals": "^16.2.0",
+    "pngjs": "^7.0.0",
+    "simplex-noise": "^4.0.3",
+    "tailwindcss": "^4.1.8",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.33.1",
+    "vite": "^6.3.5",
+    "vitest": "^3.2.2"
+  }
+}

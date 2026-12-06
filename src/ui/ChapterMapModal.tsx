@@ -1,0 +1,520 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { soundDirector } from '../audio/SoundDirector';
+import {
+  CHAPTER_CONFIGS,
+  MODIFIER_META,
+  MONSTER_META,
+  REALM_CONFIGS,
+  STAR_MILESTONES,
+  TIER_META,
+} from '../core/catalog';
+import { CHAPTERS_PER_REALM } from '../core/contracts';
+import {
+  getClaimableStarMilestones,
+  getTotalEarnedStars,
+  useGameStore,
+} from '../store/useGameStore';
+import { CrystalIcon, GemIcon, Star3DIcon } from './GameIcons';
+import { JuicyButton } from './JuicyButton';
+
+export interface ChapterMapModalProps {
+  onClose: () => void;
+}
+
+interface MilestoneToast {
+  claimedCount: number;
+  gems: number;
+  crystals: number;
+}
+
+function splitPaceTag(paceTag: string): { emoji: string | null; label: string } {
+  if (paceTag.startsWith('⚡')) return { emoji: '⚡', label: paceTag.slice('⚡'.length) };
+  if (paceTag.startsWith('💀')) return { emoji: '💀', label: paceTag.slice('💀'.length) };
+  if (paceTag.startsWith('👑')) return { emoji: '👑', label: paceTag.slice('👑'.length) };
+  if (paceTag.startsWith('🎓')) return { emoji: '🎓', label: paceTag.slice('🎓'.length) };
+  return { emoji: null, label: paceTag };
+}
+
+export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => {
+  const save = useGameStore((s) => s.save);
+  const selectChapter = useGameStore((s) => s.selectChapter);
+  const claimAllStarMilestones = useGameStore((s) => s.claimAllStarMilestones);
+  const openQuickInspect = useGameStore((s) => s.openQuickInspect);
+
+  const initialRealmId = Math.max(
+    1,
+    Math.min(REALM_CONFIGS.length, Math.ceil(save.selectedChapter / CHAPTERS_PER_REALM)),
+  );
+  const [selectedRealmId, setSelectedRealmId] = useState<number>(initialRealmId);
+  const [milestoneToast, setMilestoneToast] = useState<MilestoneToast | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const activeRealmBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  // Close on Android Hardware Back press (yields if QuickInspect is open above)
+  useEffect(() => {
+    const onBack = (ev: Event) => {
+      if (useGameStore.getState().quickInspectEntryId) {
+        return;
+      }
+      ev.preventDefault();
+      onClose();
+    };
+    window.addEventListener('arcane-back-press', onBack);
+    return () => {
+      window.removeEventListener('arcane-back-press', onBack);
+    };
+  }, [onClose]);
+
+  useEffect(() => {
+    activeRealmBtnRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      inline: 'center',
+      block: 'nearest',
+    });
+  }, [selectedRealmId]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const totalStars = useMemo(() => getTotalEarnedStars(save), [save]);
+  const claimableMilestones = useMemo(() => getClaimableStarMilestones(save), [save]);
+  const readyMilestone = claimableMilestones[0] ?? null;
+
+  const targetMilestone = useMemo(() => {
+    if (readyMilestone) return readyMilestone;
+    const claimed = save.claimedStarMilestones ?? [];
+    return (
+      STAR_MILESTONES.find((m) => !claimed.includes(m.starsRequired)) ??
+      STAR_MILESTONES[STAR_MILESTONES.length - 1]!
+    );
+  }, [readyMilestone, save.claimedStarMilestones]);
+
+  const allMilestonesClaimed = useMemo(() => {
+    const claimed = save.claimedStarMilestones ?? [];
+    return STAR_MILESTONES.every((m) => claimed.includes(m.starsRequired));
+  }, [save.claimedStarMilestones]);
+
+  const selectedRealm = useMemo(
+    () => REALM_CONFIGS.find((r) => r.id === selectedRealmId) ?? REALM_CONFIGS[0]!,
+    [selectedRealmId],
+  );
+
+  const realmChapters = useMemo(() => {
+    const startIdx = (selectedRealmId - 1) * CHAPTERS_PER_REALM;
+    return CHAPTER_CONFIGS.slice(startIdx, startIdx + CHAPTERS_PER_REALM);
+  }, [selectedRealmId]);
+
+  const realmEarnedStars = useMemo(() => {
+    let sum = 0;
+    for (const ch of realmChapters) {
+      sum += save.chapterStars[ch.id] ?? 0;
+    }
+    return sum;
+  }, [realmChapters, save.chapterStars]);
+
+  const handleClaimAllMilestones = () => {
+    if (claimableMilestones.length < 1) return;
+    soundDirector.unlock();
+    const res = claimAllStarMilestones();
+    if (res.claimedCount <= 0) return;
+
+    soundDirector.playVictoryFanfare();
+    soundDirector.playStarStamp(3);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setMilestoneToast({
+      claimedCount: res.claimedCount,
+      gems: res.totalGems,
+      crystals: res.totalCrystals,
+    });
+    toastTimerRef.current = window.setTimeout(() => {
+      setMilestoneToast(null);
+      toastTimerRef.current = null;
+    }, 2600);
+  };
+
+  const handleNodeTap = (chapterId: number) => {
+    soundDirector.unlock();
+    soundDirector.playButtonUp();
+    selectChapter(chapterId);
+    onClose();
+  };
+
+  const progressPct = Math.min(
+    100,
+    (Math.min(totalStars, targetMilestone.starsRequired) /
+      Math.max(1, targetMilestone.starsRequired)) *
+      100,
+  );
+
+  return (
+    <div
+      data-testid="chapter-map-modal"
+      className="safe-shell fixed inset-0 z-50 mx-auto flex h-full w-full max-w-[480px] flex-col gap-2 bg-[#070b19]/95 px-3 pt-[max(calc(var(--safe-inset-top)+6px),42px)] pb-[max(var(--safe-inset-bottom),12px)] backdrop-blur-sm"
+    >
+      {/* Header Row: Title + Total Stars + >=48x48px Close Button */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="sc-emoji text-xl">🗺️</span>
+          <h2 className="sc-title-stroke whitespace-nowrap text-xl text-amber-200">
+            十界征途地图
+          </h2>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-[#161f3a] px-2.5 py-0.5 text-xs">
+            <Star3DIcon size={16} lit={true} uid="map_hdr_star" />
+            <span className="sc-pill-stroke text-amber-300">{totalStars}/600</span>
+          </span>
+        </div>
+
+        <JuicyButton
+          data-testid="btn-close-chapter-map"
+          variant="crimson"
+          size="icon"
+          aria-label="关闭地图"
+          onClick={onClose}
+          className="min-h-[48px] min-w-[48px] shrink-0"
+        >
+          ✕
+        </JuicyButton>
+      </div>
+
+      {/* Top Star Milestone Chest Bar + [🎁 一键全领] */}
+      <div className="sc-card relative flex flex-col gap-1.5 px-3 py-2">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <img
+                  src="/assets/sprites/icon_chest_gold.png"
+                  alt=""
+                  aria-hidden="true"
+                  className="h-4 w-4 object-contain"
+                />
+                <span className="sc-pill-stroke text-amber-200">
+                  {allMilestonesClaimed
+                    ? '全星秘宝已集齐!'
+                    : claimableMilestones.length > 1
+                      ? `星数之路 · 可领 ${claimableMilestones.length} 阶秘宝!`
+                      : readyMilestone
+                        ? `秘宝已达成 ${readyMilestone.starsRequired}`
+                        : `下一秘宝 ${Math.min(totalStars, targetMilestone.starsRequired)}/${targetMilestone.starsRequired}`}
+                </span>
+                {!allMilestonesClaimed && claimableMilestones.length <= 1 && (
+                  <Star3DIcon size={12} lit={true} uid="map_ms_star" />
+                )}
+              </span>
+
+              {!allMilestonesClaimed && !readyMilestone && (
+                <div className="flex items-center gap-1 whitespace-nowrap">
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5 text-[10px]">
+                    <GemIcon size={11} />
+                    <span className="sc-pill-stroke text-sky-200">
+                      +{targetMilestone.rewardGems}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5 text-[10px]">
+                    <CrystalIcon size={11} />
+                    <span className="sc-pill-stroke text-fuchsia-200">
+                      +{targetMilestone.rewardCrystals}
+                    </span>
+                  </span>
+                  <span
+                    style={{
+                      backgroundColor: TIER_META[targetMilestone.guaranteedGearTier].colorHex,
+                    }}
+                    className="sc-pill-stroke rounded-full border border-[#120c22] px-1.5 py-0.5 text-[10px]"
+                  >
+                    {TIER_META[targetMilestone.guaranteedGearTier].name}装
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-[#0b0e1b] bg-[#0a0e1d]">
+              <div
+                style={{ width: `${allMilestonesClaimed ? 100 : progressPct}%` }}
+                className="h-full rounded-full bg-gradient-to-r from-[#f59e0b] via-[#fde047] to-[#34d399] transition-all duration-300"
+              />
+            </div>
+          </div>
+
+          {claimableMilestones.length >= 1 && (
+            <JuicyButton
+              data-testid="btn-claim-all-star-milestones"
+              variant="gold"
+              size="md"
+              badgeCount={claimableMilestones.length}
+              onClick={handleClaimAllMilestones}
+              className="min-h-[48px] shrink-0 ring-2 ring-amber-300/85"
+              faceClassName="px-3 py-1.5 whitespace-nowrap"
+              labelClassName="text-xs whitespace-nowrap"
+            >
+              <span
+                data-testid="btn-claim-star-milestone"
+                className="inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <span className="sc-emoji">🎁</span>
+                <span>一键全领</span>
+              </span>
+            </JuicyButton>
+          )}
+        </div>
+
+        {/* Celebratory Toast when claiming Star Milestones */}
+        {milestoneToast && (
+          <div
+            data-testid="star-milestone-toast"
+            className="animate-merge-pop flex items-center justify-between gap-2 rounded-xl border-2 border-[#ffe066] bg-gradient-to-r from-[#4c1d95] via-[#6d28d9] to-[#4c1d95] px-2.5 py-1.5"
+          >
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="sc-emoji text-sm">🎁</span>
+              <span className="sc-pill-stroke text-xs text-amber-200">
+                已领 {milestoneToast.claimedCount} 阶星数秘宝与神装!
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 whitespace-nowrap text-xs">
+              <span className="inline-flex items-center gap-0.5">
+                <GemIcon size={13} />
+                <span className="sc-pill-stroke text-sky-200">+{milestoneToast.gems}</span>
+              </span>
+              <span className="inline-flex items-center gap-0.5">
+                <CrystalIcon size={13} />
+                <span className="sc-pill-stroke text-fuchsia-200">
+                  +{milestoneToast.crystals}
+                </span>
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Horizontal Scrollable 10-Realm Tabs */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        {REALM_CONFIGS.map((realm) => {
+          const isSelected = realm.id === selectedRealmId;
+          const realmFirstChap = (realm.id - 1) * CHAPTERS_PER_REALM + 1;
+          const isRealmLocked = realmFirstChap > save.unlockedChapter;
+
+          return (
+            <button
+              key={realm.id}
+              ref={isSelected ? activeRealmBtnRef : null}
+              type="button"
+              data-testid={`realm-tab-${realm.id}`}
+              onClick={() => {
+                soundDirector.unlock();
+                soundDirector.playButtonUp();
+                setSelectedRealmId(realm.id);
+              }}
+              className={`flex min-h-[48px] shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border-2 px-3 py-1.5 text-xs transition-transform active:scale-95 ${
+                isSelected
+                  ? 'border-amber-300 bg-gradient-to-b from-[#3b4f8c] to-[#1e2952] shadow-[0_3px_0_#0b0e1c]'
+                  : isRealmLocked
+                    ? 'border-[#141a2e] bg-[#12172a]/80 opacity-75'
+                    : 'border-[#141a2e] bg-[#1a223b]'
+              }`}
+            >
+              {isRealmLocked && <span className="sc-emoji text-[10px]">🔒</span>}
+              <span
+                className={`sc-pill-stroke ${
+                  isSelected ? 'text-amber-200' : 'text-slate-200'
+                }`}
+              >
+                第{realm.id}界 {realm.name}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Selected Realm Painted Diorama Banner */}
+      <div className="sc-card relative flex h-19 shrink-0 items-center justify-between overflow-hidden px-3.5 py-2">
+        <img
+          src={selectedRealm.dioramaBgPath}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-85"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090d1eed] via-[#0e152e99] to-[#090d1edc]"
+        />
+
+        <div className="relative z-10 flex flex-col gap-0.5">
+          <span className="sc-title-stroke whitespace-nowrap text-base text-amber-200">
+            第{selectedRealm.id}界 · {selectedRealm.name}
+          </span>
+          <div className="flex items-center gap-2 whitespace-nowrap text-xs">
+            <span className="sc-pill-stroke text-slate-200">
+              第 {(selectedRealm.id - 1) * 20 + 1}–{selectedRealm.id * 20} 章
+            </span>
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-black/50 px-2 py-0.5 text-[11px]">
+              <Star3DIcon size={13} lit={true} uid={`realm_star_${selectedRealm.id}`} />
+              <span className="sc-pill-stroke text-amber-300">{realmEarnedStars}/60</span>
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          data-testid="btn-realm-boss-inspect"
+          aria-label="查看本界主宰弱点"
+          onClick={(e) => {
+            e.stopPropagation();
+            soundDirector.unlock();
+            soundDirector.playButtonUp();
+            openQuickInspect(`monster:${selectedRealm.primaryBossKind}`);
+          }}
+          className="relative z-10 flex min-h-[48px] min-w-[48px] cursor-pointer items-center justify-center rounded-2xl border-2 border-amber-300/80 bg-[#0d1328]/85 p-1 transition-transform active:scale-95"
+        >
+          <img
+            src={MONSTER_META[selectedRealm.primaryBossKind].spritePath}
+            alt={selectedRealm.bossTitles[3]}
+            className="h-12 w-12 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.85)]"
+          />
+          <span className="sc-pill-stroke absolute -bottom-1 -right-1 rounded-full border border-[#120c22] bg-purple-600 px-1 text-[9px] leading-tight text-amber-200">
+            ?
+          </span>
+        </button>
+      </div>
+
+      {/* 20-Chapter Tactical Card List (Boss Avatar Badge & Modifier Capsule Support Quick Inspect!) */}
+      <div className="sc-card min-h-0 flex-1 overflow-y-auto p-2.5">
+        <div className="flex flex-col gap-2">
+          {realmChapters.map((chap) => {
+            const isLocked = chap.id > save.unlockedChapter;
+            const isSelected = chap.id === save.selectedChapter;
+            const stars = save.chapterStars[chap.id] ?? 0;
+            const isRealmFinale = chap.stageIndexInRealm === 20;
+            const isBossMilestone = chap.stageIndexInRealm % 5 === 0;
+            const modMeta = MODIFIER_META[chap.modifierId];
+            const paceParts = splitPaceTag(chap.paceTag);
+
+            return (
+              <div
+                key={chap.id}
+                role="button"
+                tabIndex={0}
+                data-testid={`chapter-node-${chap.id}`}
+                onClick={() => handleNodeTap(chap.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleNodeTap(chap.id);
+                  }
+                }}
+                className={`relative flex min-h-[64px] cursor-pointer items-center justify-between gap-2 rounded-2xl border-2 px-2.5 py-2 transition-transform active:scale-98 ${
+                  isLocked
+                    ? 'border-[#13182b] bg-gradient-to-b from-[#1b2238] to-[#111626] opacity-80'
+                    : stars >= 3
+                      ? 'border-[#facc15]/85 bg-gradient-to-b from-[#3d3319] to-[#221b0c]'
+                      : 'border-[#38bdf8]/75 bg-gradient-to-b from-[#23355c] to-[#15203b]'
+                } ${isSelected ? 'ring-2 ring-amber-300 brightness-112' : ''}`}
+              >
+                {/* Left Column: Chapter Title + Stars + Clickable Modifier Capsule */}
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+                      <span className="sc-pill-stroke text-sm text-white">
+                        第{chap.id}章 · {chap.name}
+                      </span>
+                      {isBossMilestone && (
+                        <span className="sc-emoji text-xs leading-none">
+                          {isRealmFinale ? '👑' : '💀'}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Stars or Lock Pill */}
+                    {isLocked ? (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full bg-black/50 px-2 py-0.5 text-[10px]">
+                        <span className="sc-emoji text-[10px]">🔒</span>
+                        <span className="sc-pill-stroke text-slate-400">未解锁</span>
+                      </span>
+                    ) : (
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        {[1, 2, 3].map((sIdx) => (
+                          <Star3DIcon
+                            key={sIdx}
+                            size={14}
+                            lit={sIdx <= stars}
+                            uid={`node_${chap.id}_${sIdx}`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Pace Tag + Clickable Modifier Quick-Inspect Capsule */}
+                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="inline-flex items-center gap-0.5 rounded-full border border-black/70 bg-[#10172d]/90 px-2 py-0.5 text-[10px]">
+                      {paceParts.emoji && (
+                        <span className="sc-emoji text-[10px]">{paceParts.emoji}</span>
+                      )}
+                      <span className="sc-pill-stroke text-amber-200">
+                        {paceParts.label}
+                      </span>
+                    </span>
+
+                    {chap.modifierId !== 'none' ? (
+                      <button
+                        type="button"
+                        data-testid={`chapter-modifier-inspect-${chap.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          soundDirector.unlock();
+                          soundDirector.playButtonUp();
+                          openQuickInspect(`modifier:${chap.modifierId}`);
+                        }}
+                        className={`inline-flex min-h-[28px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-black/80 px-2 py-0.5 text-[10px] shadow transition-transform active:scale-95 ${modMeta.colorClass}`}
+                      >
+                        <span className="sc-emoji text-[10px]">{modMeta.icon}</span>
+                        <span className="sc-pill-stroke">{modMeta.name}</span>
+                        <span className="sc-pill-stroke rounded-full bg-black/40 px-1 text-[9px] text-amber-200">
+                          ?
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-0.5 rounded-full border border-black/70 bg-slate-700/80 px-2 py-0.5 text-[10px]">
+                        <span className="sc-emoji text-[10px]">⚔️</span>
+                        <span className="sc-pill-stroke text-slate-200">标准秘境</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Column: Clickable Boss Avatar Badge (e.stopPropagation -> openQuickInspect) */}
+                <button
+                  type="button"
+                  data-testid={`chapter-boss-inspect-${chap.id}`}
+                  aria-label={`检视首领${chap.bossName}弱点与职阶克制`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    soundDirector.unlock();
+                    soundDirector.playButtonUp();
+                    openQuickInspect(`monster:${chap.bossKind}`);
+                  }}
+                  className="relative flex min-h-[48px] min-w-[48px] shrink-0 cursor-pointer items-center justify-center rounded-2xl border-2 border-amber-400/80 bg-[#0d1224]/92 p-1 shadow-md transition-transform active:scale-92"
+                >
+                  <img
+                    src={chap.bossSpritePath}
+                    alt={chap.bossName}
+                    className="h-10 w-10 object-contain drop-shadow-[0_3px_5px_rgba(0,0,0,0.82)]"
+                  />
+                  <span className="sc-pill-stroke absolute -top-1.5 -right-1.5 flex h-4.5 w-4.5 items-center justify-center rounded-full border border-[#120c22] bg-purple-600 text-[9px] leading-none text-amber-200">
+                    ?
+                  </span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
