@@ -1,6 +1,6 @@
 import React from 'react';
 
-interface IconProps {
+export interface IconProps {
   className?: string;
   size?: number;
 }
@@ -66,7 +66,6 @@ export const CrystalIcon: React.FC<IconProps> = ({ className = '', size = 20 }) 
     aria-hidden="true"
     className={`shrink-0 drop-shadow-[0_2px_4px_rgba(192,38,211,0.55)] ${className}`}
   >
-    {/* Outer 6-point faceted arcane crystal silhouette */}
     <path
       d="M16 2.8L25.6 9.8L23.8 22.4L16 29.2L8.2 22.4L6.4 9.8L16 2.8Z"
       fill="#C026D3"
@@ -74,21 +73,43 @@ export const CrystalIcon: React.FC<IconProps> = ({ className = '', size = 20 }) 
       strokeWidth="2.8"
       strokeLinejoin="round"
     />
-    {/* Upper bright lavender-pink crown facet */}
     <path d="M16 4.4L24 10.4L16 14.6L8 10.4L16 4.4Z" fill="#F5D0FE" />
-    {/* Center glowing violet prism core */}
     <path d="M10.5 11.2L16 7.4L21.5 11.2L20.2 21L16 25.4L11.8 21L10.5 11.2Z" fill="#E879F9" />
-    {/* Lower deep purple shadow bevel */}
     <path
       d="M8.2 22.4L16 16.5L23.8 22.4L16 27.6L8.2 22.4Z"
       fill="#7E22CE"
       fillOpacity="0.82"
     />
-    {/* Crisp 4-point star glint */}
     <path
       d="M16 8.4L17.3 12.7L21.6 14L17.3 15.3L16 19.6L14.7 15.3L10.4 14L14.7 12.7L16 8.4Z"
       fill="#FFFFFF"
       fillOpacity="0.92"
+    />
+  </svg>
+);
+
+/** Faceted Cyan-Gold Mage Soul Shard (法师魂晶) */
+export const SoulShardIcon: React.FC<IconProps> = ({ className = '', size = 20 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 32 32"
+    fill="none"
+    aria-hidden="true"
+    className={`shrink-0 drop-shadow-[0_2px_4px_rgba(56,189,248,0.55)] ${className}`}
+  >
+    <path
+      d="M16 2.5L25.5 11.5L21.5 28.5L16 30L10.5 28.5L6.5 11.5L16 2.5Z"
+      fill="#0EA5E9"
+      stroke="#120C22"
+      strokeWidth="2.6"
+      strokeLinejoin="round"
+    />
+    <path d="M16 4.2L23.5 11.5L16 16.2L8.5 11.5L16 4.2Z" fill="#E0F2FE" />
+    <path d="M11 12.5L16 8.8L21 12.5L19.2 25.2L16 27.5L12.8 25.2L11 12.5Z" fill="#38BDF8" />
+    <path
+      d="M16 10.2L17.2 13.8L20.8 15L17.2 16.2L16 19.8L14.8 16.2L11.2 15L14.8 13.8L16 10.2Z"
+      fill="#FEF08A"
     />
   </svg>
 );
@@ -201,8 +222,8 @@ export const PauseIcon: React.FC<IconProps> = ({ className = '', size = 20 }) =>
   </svg>
 );
 
-/** FGO-Style Golden Astral Summon Ticket (星轨呼符 🎫) */
-export const TicketIcon: React.FC<IconProps> = ({ className = '', size = 20 }) => (
+/** Golden Arcane Sanctuary Wish Scroll (秘术祈愿券 📜) */
+export const WishScrollIcon: React.FC<IconProps> = ({ className = '', size = 20 }) => (
   <svg
     width={size}
     height={size}
@@ -211,26 +232,52 @@ export const TicketIcon: React.FC<IconProps> = ({ className = '', size = 20 }) =
     aria-hidden="true"
     className={`shrink-0 drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)] ${className}`}
   >
-    <path
-      d="M5 8C5 6.9 5.9 6 7 6H25C26.1 6 27 6.9 27 8V12.5C25.1 12.5 23.5 14.1 23.5 16C23.5 17.9 25.1 19.5 27 19.5V24C27 25.1 26.1 26 25 26H7C5.9 26 5 25.1 5 24V19.5C6.9 19.5 8.5 17.9 8.5 16C8.5 14.1 6.9 12.5 5 12.5V8Z"
+    {/* Top & Bottom Golden Scroll Rollers */}
+    <rect
+      x="4"
+      y="4.5"
+      width="24"
+      height="5"
+      rx="2.5"
       fill="#F59E0B"
       stroke="#120C22"
-      strokeWidth="2.6"
-      strokeLinejoin="round"
+      strokeWidth="2.4"
     />
-    <rect x="9.5" y="9" width="13" height="14" rx="2" fill="#FEF3C7" stroke="#B45309" strokeWidth="1.4" />
+    <rect
+      x="4"
+      y="22.5"
+      width="24"
+      height="5"
+      rx="2.5"
+      fill="#D97706"
+      stroke="#120C22"
+      strokeWidth="2.4"
+    />
+    {/* Parchment Body */}
+    <rect
+      x="7"
+      y="8.5"
+      width="18"
+      height="15"
+      fill="#FEF3C7"
+      stroke="#120C22"
+      strokeWidth="2.2"
+    />
+    {/* Arcane Violet Ribbon & Star Seal */}
+    <rect x="13.8" y="8.8" width="4.4" height="14.4" fill="#7C3AED" opacity="0.85" />
+    <circle cx="16" cy="16" r="4.6" fill="#38BDF8" stroke="#120C22" strokeWidth="1.8" />
     <path
-      d="M16 11L17.4 14.2L20.8 14.6L18.2 16.9L18.9 20.3L16 18.5L13.1 20.3L13.8 16.9L11.2 14.6L14.6 14.2L16 11Z"
-      fill="#2563EB"
-      stroke="#1E3A8A"
-      strokeWidth="1"
-      strokeLinejoin="round"
+      d="M16 12.6L16.9 15.1L19.4 16L16.9 16.9L16 19.4L15.1 16.9L12.6 16L15.1 15.1L16 12.6Z"
+      fill="#FEF08A"
     />
   </svg>
 );
 
-/** Rainbow Prismatic Starlight Quartz (星芒圣晶 🌟) */
-export const StarlightIcon: React.FC<IconProps> = ({ className = '', size = 20 }) => (
+/** Alias preserved for shared HUD & settlement callers */
+export const TicketIcon: React.FC<IconProps> = WishScrollIcon;
+
+/** Radiant Prismatic Astral Ember (星辉余烬 ✨) */
+export const AstralEmberIcon: React.FC<IconProps> = ({ className = '', size = 20 }) => (
   <svg
     width={size}
     height={size}
@@ -253,6 +300,9 @@ export const StarlightIcon: React.FC<IconProps> = ({ className = '', size = 20 }
     <circle cx="16" cy="16" r="3.4" fill="#FFFFFF" />
   </svg>
 );
+
+/** Alias preserved for backwards compatibility */
+export const StarlightIcon: React.FC<IconProps> = AstralEmberIcon;
 
 /** Arcane Tome / Encyclopedia Book Icon (万象图鉴 📖) */
 export const CodexBookIcon: React.FC<IconProps> = ({ className = '', size = 20 }) => (
@@ -301,8 +351,8 @@ export const SettingsGearIcon: React.FC<IconProps> = ({ className = '', size = 2
   </svg>
 );
 
-/** Crimson Master Command Seal Crest (御主三划令咒 🩸) */
-export const CommandSealIcon: React.FC<IconProps & { charges?: number }> = ({
+/** Crimson Arcane Sigil Crest (秘术刻印徽章) */
+export const ArcaneSigilIcon: React.FC<IconProps & { charges?: number }> = ({
   className = '',
   size = 22,
   charges = 3,
@@ -323,21 +373,18 @@ export const CommandSealIcon: React.FC<IconProps & { charges?: number }> = ({
       stroke={charges > 0 ? '#FB7185' : '#475569'}
       strokeWidth="2.4"
     />
-    {/* Stroke 1: Center Sword */}
     <path
       d="M16 4.5L18.6 13.5L16 26.5L13.4 13.5L16 4.5Z"
       fill={charges >= 1 ? '#F43F5E' : '#334155'}
       stroke="#120C22"
       strokeWidth="1.4"
     />
-    {/* Stroke 2: Left Wing */}
     <path
       d="M6.5 12.5C9.5 10.2 12.2 12 13 16.5C10.2 18.8 7.5 17.5 6.5 12.5Z"
       fill={charges >= 2 ? '#FB7185' : '#334155'}
       stroke="#120C22"
       strokeWidth="1.4"
     />
-    {/* Stroke 3: Right Wing */}
     <path
       d="M25.5 12.5C22.5 10.2 19.8 12 19 16.5C21.8 18.8 24.5 17.5 25.5 12.5Z"
       fill={charges >= 3 ? '#FDA4AF' : '#334155'}

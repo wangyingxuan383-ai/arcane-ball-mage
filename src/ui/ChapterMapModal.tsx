@@ -9,6 +9,7 @@ import {
   TIER_META,
 } from '../core/catalog';
 import { CHAPTERS_PER_REALM } from '../core/contracts';
+import { computeMageSchoolVsBossMultiplier } from '../core/mageArsenalCatalog';
 import {
   getClaimableStarMilestones,
   getTotalEarnedStars,
@@ -40,6 +41,8 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
   const selectChapter = useGameStore((s) => s.selectChapter);
   const claimAllStarMilestones = useGameStore((s) => s.claimAllStarMilestones);
   const openQuickInspect = useGameStore((s) => s.openQuickInspect);
+
+  const activeMageId = save.activeMageId ?? 'arcane_apprentice';
 
   const initialRealmId = Math.max(
     1,
@@ -117,6 +120,9 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
     return sum;
   }, [realmChapters, save.chapterStars]);
 
+  const isRealmBossCountered =
+    computeMageSchoolVsBossMultiplier(activeMageId, selectedRealm.primaryBossKind) > 1;
+
   const handleClaimAllMilestones = () => {
     if (claimableMilestones.length < 1) return;
     soundDirector.unlock();
@@ -177,7 +183,7 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
           size="icon"
           aria-label="关闭地图"
           onClick={onClose}
-          className="min-h-[48px] min-w-[48px] shrink-0"
+          className="min-h-[46px] min-w-[46px] shrink-0"
         >
           ✕
         </JuicyButton>
@@ -349,7 +355,7 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
           <span className="sc-title-stroke whitespace-nowrap text-base text-amber-200">
             第{selectedRealm.id}界 · {selectedRealm.name}
           </span>
-          <div className="flex items-center gap-2 whitespace-nowrap text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap text-xs">
             <span className="sc-pill-stroke text-slate-200">
               第 {(selectedRealm.id - 1) * 20 + 1}–{selectedRealm.id * 20} 章
             </span>
@@ -357,13 +363,19 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
               <Star3DIcon size={13} lit={true} uid={`realm_star_${selectedRealm.id}`} />
               <span className="sc-pill-stroke text-amber-300">{realmEarnedStars}/60</span>
             </span>
+            {isRealmBossCountered && (
+              <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-300/80 bg-emerald-700/90 px-2 py-0.5 text-[10px]">
+                <span className="sc-emoji text-[10px]">⚡</span>
+                <span className="sc-pill-stroke text-amber-200">流派克制 1.25×</span>
+              </span>
+            )}
           </div>
         </div>
 
         <button
           type="button"
           data-testid="btn-realm-boss-inspect"
-          aria-label="查看本界主宰弱点"
+          aria-label="查看本界主宰韧性弱点与二阶段反制"
           onClick={(e) => {
             e.stopPropagation();
             soundDirector.unlock();
@@ -394,6 +406,8 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
             const isBossMilestone = chap.stageIndexInRealm % 5 === 0;
             const modMeta = MODIFIER_META[chap.modifierId];
             const paceParts = splitPaceTag(chap.paceTag);
+            const isBossCountered =
+              computeMageSchoolVsBossMultiplier(activeMageId, chap.bossKind) > 1;
 
             return (
               <div
@@ -416,7 +430,7 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
                       : 'border-[#38bdf8]/75 bg-gradient-to-b from-[#23355c] to-[#15203b]'
                 } ${isSelected ? 'ring-2 ring-amber-300 brightness-112' : ''}`}
               >
-                {/* Left Column: Chapter Title + Stars + Clickable Modifier Capsule */}
+                {/* Left Column: Chapter Title + Stars + Clickable Modifier Capsule + School Counter */}
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
@@ -450,8 +464,8 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
                     )}
                   </div>
 
-                  {/* Pace Tag + Clickable Modifier Quick-Inspect Capsule */}
-                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  {/* Pace Tag + Clickable Modifier Quick-Inspect Capsule + School Counter Pill */}
+                  <div className="flex flex-wrap items-center gap-1 whitespace-nowrap">
                     <span className="inline-flex items-center gap-0.5 rounded-full border border-black/70 bg-[#10172d]/90 px-2 py-0.5 text-[10px]">
                       {paceParts.emoji && (
                         <span className="sc-emoji text-[10px]">{paceParts.emoji}</span>
@@ -471,7 +485,7 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
                           soundDirector.playButtonUp();
                           openQuickInspect(`modifier:${chap.modifierId}`);
                         }}
-                        className={`inline-flex min-h-[28px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-black/80 px-2 py-0.5 text-[10px] shadow transition-transform active:scale-95 ${modMeta.colorClass}`}
+                        className={`relative inline-flex min-h-[28px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-black/80 px-2 py-0.5 text-[10px] shadow transition-transform after:absolute after:-inset-x-1.5 after:-inset-y-2 after:content-[''] active:scale-95 ${modMeta.colorClass}`}
                       >
                         <span className="sc-emoji text-[10px]">{modMeta.icon}</span>
                         <span className="sc-pill-stroke">{modMeta.name}</span>
@@ -485,6 +499,18 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
                         <span className="sc-pill-stroke text-slate-200">标准秘境</span>
                       </span>
                     )}
+
+                    {isBossCountered && (
+                      <span
+                        data-testid={`chapter-school-counter-${chap.id}`}
+                        className="inline-flex items-center gap-0.5 rounded-full border border-amber-300/80 bg-emerald-700/90 px-2 py-0.5 text-[10px]"
+                      >
+                        <span className="sc-emoji text-[10px]">⚡</span>
+                        <span className="sc-pill-stroke text-amber-200">
+                          流派克制 1.25×
+                        </span>
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -492,7 +518,7 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
                 <button
                   type="button"
                   data-testid={`chapter-boss-inspect-${chap.id}`}
-                  aria-label={`检视首领${chap.bossName}弱点与职阶克制`}
+                  aria-label={`检视首领${chap.bossName}韧性弱点与流派克制`}
                   onClick={(e) => {
                     e.stopPropagation();
                     soundDirector.unlock();

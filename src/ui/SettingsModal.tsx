@@ -154,7 +154,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
             size="icon"
             aria-label="关闭设置"
             onClick={handleClose}
-            className="min-h-[48px] min-w-[48px] shrink-0"
+            className="min-h-[46px] min-w-[46px] shrink-0"
           >
             ✕
           </JuicyButton>

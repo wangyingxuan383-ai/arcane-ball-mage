@@ -5,17 +5,34 @@ import {
   TIER_META,
   computeHeroTotalStats,
   computePieceStat,
+  getGearDisplayName,
+  getGearIconPath,
 } from '../core/catalog';
 import {
   MAX_INVENTORY_CAPACITY,
   type GearItemData,
+  type GearSetId,
   type GearSlotId,
   type GearTier,
 } from '../core/contracts';
 import {
+  ALL_GEAR_SET_IDS,
+  GEAR_SET_META,
+  MAGE_HERO_META,
+  RELIC_GEAR_META,
+  computeEquippedSetCounts,
+  formatGearAffixChip,
+} from '../core/mageArsenalCatalog';
+import {
   ALL_GEAR_SLOTS,
   CHEST_GEM_COST,
+  REFORGE_CRYSTAL_COST,
+  REFORGE_GOLD_COST,
+  SET_CONVERT_CRYSTAL_COST,
+  SET_CONVERT_GOLD_COST,
+  buildDefaultMagesRecord,
   countMergeableTriplets,
+  enrichGearItemIfNeeded,
   getBatchSmeltableItems,
   getGearSmeltReward,
   getGearUpgradeCost,
@@ -23,6 +40,7 @@ import {
 } from '../store/useGameStore';
 import { CodexBookIcon, CoinIcon, CrystalIcon, GemIcon } from './GameIcons';
 import { JuicyButton } from './JuicyButton';
+import { renderEmojiSafeText } from './emojiText';
 
 const LEFT_SLOTS: readonly GearSlotId[] = ['staff', 'bracer', 'ring'];
 const RIGHT_SLOTS: readonly GearSlotId[] = ['crown', 'robe', 'boots'];
@@ -103,7 +121,6 @@ function computeMultiStepUpgradePreview(
   }
 
   if (steps === 0) {
-    // Fallback preview of full 5-step cost when player cannot afford even +1
     let rawCost = 0;
     let p = { ...item };
     for (let i = 0; i < maxSteps; i += 1) {
@@ -117,14 +134,246 @@ function computeMultiStepUpgradePreview(
 }
 
 // ============================================================================
-// SUB-MODAL 1: 已穿戴槽位详情与强化面板 (<GearDetailModal />)
+// SHARED FURNACE PANEL: S神装形态法则 + 套装共鸣印记 + 战术副词条 + 洗练/转换炉
+// ============================================================================
+interface GearSetAndAffixFurnaceProps {
+  item: GearItemData;
+  gold: number;
+  crystals: number;
+  setCounts: Record<GearSetId, number>;
+  forgeFlashTick: number;
+  onInspectSet: (setId: GearSetId) => void;
+  onReforgeAffixes: () => void;
+  onConvertSet: () => void;
+}
+
+const GearSetAndAffixFurnace: React.FC<GearSetAndAffixFurnaceProps> = ({
+  item,
+  gold,
+  crystals,
+  setCounts,
+  forgeFlashTick,
+  onInspectSet,
+  onReforgeAffixes,
+  onConvertSet,
+}) => {
+  const canForge = item.tier >= 2 || Boolean(item.relicId);
+  const richItem = useMemo(
+    () => (canForge ? enrichGearItemIfNeeded(item) : item),
+    [canForge, item],
+  );
+  const relicMeta = item.relicId ? RELIC_GEAR_META[item.relicId] : null;
+  const setMeta = richItem.setId ? GEAR_SET_META[richItem.setId] : null;
+  const equippedSetCount = richItem.setId ? (setCounts[richItem.setId] ?? 0) : 0;
+  const affixes = richItem.affixes ?? [];
+
+  const canAffordReforge = gold >= REFORGE_GOLD_COST && crystals >= REFORGE_CRYSTAL_COST;
+  const canAffordConvert = gold >= SET_CONVERT_GOLD_COST && crystals >= SET_CONVERT_CRYSTAL_COST;
+
+  return (
+    <div className="flex flex-col gap-2">
+      {/* S-Grade Signature Relic Morph Banner */}
+      {relicMeta && (
+        <div
+          data-testid="relic-morph-banner"
+          className="flex flex-col gap-1 rounded-2xl border-2 border-[#ffe066] bg-gradient-to-r from-[#69121b] via-[#7c2d12] to-[#581c87] px-3 py-2 shadow-[0_4px_14px_rgba(245,158,11,0.35)]"
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="sc-pill-stroke rounded-full border border-[#ffe066] bg-gradient-to-r from-[#dc2626] to-[#d97706] px-2 py-0.5 text-[10px] text-amber-100">
+                S神装
+              </span>
+              <span className="sc-pill-stroke text-xs text-amber-200">
+                {relicMeta.morphTitle}
+              </span>
+            </span>
+            <span className="sc-pill-stroke whitespace-nowrap text-[10px] text-amber-300/95">
+              传世弹道异变
+            </span>
+          </div>
+          <p className="text-[11px] leading-snug font-bold text-amber-100/95">
+            {relicMeta.morphDesc}
+          </p>
+        </div>
+      )}
+
+      {!canForge ? (
+        <div className="flex items-center justify-center gap-1.5 rounded-xl border border-[#222c4a] bg-[#0e1428]/90 px-3 py-2 text-[11px] font-bold text-slate-400">
+          <span className="sc-emoji text-xs">🔮</span>
+          <span>升阶至稀有蓝装及以上解锁【套装印记】与【战术副词条】</span>
+        </div>
+      ) : (
+        <>
+          {/* Set Imprint + 2pc / 4pc Preview */}
+          {setMeta && richItem.setId && (
+            <div
+              key={`set_${richItem.setId}_${forgeFlashTick}`}
+              data-testid="gear-modal-set-block"
+              className="flex flex-col gap-1 rounded-2xl border-2 border-[#1e2a4a] bg-[#0f162c]/95 px-2.5 py-2"
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-extrabold ${setMeta.badgeClass}`}
+                  >
+                    <span className="sc-emoji text-xs">{setMeta.icon}</span>
+                    <span>{setMeta.name}</span>
+                  </span>
+                  <span
+                    className={`sc-pill-stroke whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] ${
+                      equippedSetCount >= 4
+                        ? 'bg-amber-500 text-white'
+                        : equippedSetCount >= 2
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    已穿 {equippedSetCount}/4
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  aria-label={`查看${setMeta.name}详情`}
+                  onClick={() => onInspectSet(richItem.setId!)}
+                  className="sc-pill-stroke relative flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#120c22] bg-gradient-to-b from-[#6d28d9] to-[#4c1d95] text-[11px] leading-none text-amber-200 shadow after:absolute after:-inset-2.5 after:content-[''] active:scale-90"
+                >
+                  ?
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-0.5 text-[10.5px] leading-tight font-bold">
+                <span
+                  className={
+                    equippedSetCount >= 2 ? 'text-emerald-300' : 'text-slate-400'
+                  }
+                >
+                  {equippedSetCount >= 2 ? '✦ ' : '○ '}
+                  {setMeta.twoPieceDesc}
+                </span>
+                <span
+                  className={
+                    equippedSetCount >= 4 ? 'text-amber-300' : 'text-slate-400'
+                  }
+                >
+                  {equippedSetCount >= 4 ? '✦ ' : '○ '}
+                  {setMeta.fourPieceDesc}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* 1~3 Tactical Sub-Affixes */}
+          <div
+            key={`affix_${forgeFlashTick}`}
+            data-testid="gear-modal-affixes"
+            className="flex flex-col gap-1.5 rounded-2xl border-2 border-[#1e2a4a] bg-[#0f162c]/95 px-2.5 py-2"
+          >
+            <div className="flex items-center justify-between whitespace-nowrap text-[11px]">
+              <span className="font-bold text-slate-300">
+                战术副词条 ({affixes.length}条)
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-fuchsia-300">
+                <CrystalIcon size={12} />
+                <span>持有晶石 {crystals}</span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {affixes.map((af, idx) => (
+                <span
+                  key={`${af.kind}_${idx}`}
+                  className="sc-pill-stroke inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border border-purple-400/55 bg-gradient-to-b from-[#311d5c] to-[#1d1138] px-2.5 py-0.5 text-[11px] text-cyan-200 shadow-xs"
+                >
+                  {renderEmojiSafeText(formatGearAffixChip(af))}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* Reforge Affixes & Convert Set Action Buttons */}
+          <div className="grid grid-cols-2 gap-2">
+            <JuicyButton
+              data-testid="btn-reforge-affixes"
+              variant={canAffordReforge ? 'purple' : 'slate'}
+              size="sm"
+              onClick={onReforgeAffixes}
+              className="w-full"
+              faceClassName="px-2 py-1.5 whitespace-nowrap"
+              labelClassName="flex-col gap-0.5 text-xs whitespace-nowrap"
+            >
+              <span className="inline-flex items-center gap-1">
+                <span className="sc-emoji text-xs">🔮</span>
+                <span>洗练词条</span>
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[10px]">
+                <CoinIcon size={11} />
+                <span className={gold >= REFORGE_GOLD_COST ? 'text-amber-200' : 'text-rose-300'}>
+                  {REFORGE_GOLD_COST}
+                </span>
+                <CrystalIcon size={11} />
+                <span
+                  className={
+                    crystals >= REFORGE_CRYSTAL_COST ? 'text-fuchsia-200' : 'text-rose-300'
+                  }
+                >
+                  {REFORGE_CRYSTAL_COST}
+                </span>
+              </span>
+            </JuicyButton>
+
+            <JuicyButton
+              data-testid="btn-convert-set"
+              variant={canAffordConvert ? 'blue' : 'slate'}
+              size="sm"
+              onClick={onConvertSet}
+              className="w-full"
+              faceClassName="px-2 py-1.5 whitespace-nowrap"
+              labelClassName="flex-col gap-0.5 text-xs whitespace-nowrap"
+            >
+              <span className="inline-flex items-center gap-1">
+                <span className="sc-emoji text-xs">🔄</span>
+                <span>转换套装</span>
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[10px]">
+                <CoinIcon size={11} />
+                <span
+                  className={gold >= SET_CONVERT_GOLD_COST ? 'text-amber-200' : 'text-rose-300'}
+                >
+                  {SET_CONVERT_GOLD_COST}
+                </span>
+                <CrystalIcon size={11} />
+                <span
+                  className={
+                    crystals >= SET_CONVERT_CRYSTAL_COST ? 'text-fuchsia-200' : 'text-rose-300'
+                  }
+                >
+                  {SET_CONVERT_CRYSTAL_COST}
+                </span>
+              </span>
+            </JuicyButton>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+// ============================================================================
+// SUB-MODAL 1: 已穿戴槽位详情、洗练转换与强化面板 (<GearDetailModal />)
 // ============================================================================
 interface GearDetailModalProps {
   slot: GearSlotId;
   item: GearItemData;
   gold: number;
+  crystals: number;
+  setCounts: Record<GearSetId, number>;
+  forgeFlashTick: number;
   onClose: () => void;
-  onOpenCodexInspect: (slot: GearSlotId) => void;
+  onOpenCodexInspect: (item: GearItemData) => void;
+  onInspectSet: (setId: GearSetId) => void;
+  onReforgeAffixes: () => void;
+  onConvertSet: () => void;
   onUpgrade: (slot: GearSlotId, steps: 1 | 5) => void;
   upgradeFlashText: string | null;
 }
@@ -133,12 +382,20 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
   slot,
   item,
   gold,
+  crystals,
+  setCounts,
+  forgeFlashTick,
   onClose,
   onOpenCodexInspect,
+  onInspectSet,
+  onReforgeAffixes,
+  onConvertSet,
   onUpgrade,
   upgradeFlashText,
 }) => {
   const meta = GEAR_META[slot];
+  const displayName = getGearDisplayName(item);
+  const iconPath = getGearIconPath(item);
   const tierMeta = TIER_META[item.tier];
   const tierStyle = TIER_CARD_STYLES[item.tier];
   const curStat = computePieceStat(item);
@@ -156,23 +413,29 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
     <div
       data-testid="modal-gear-detail"
       onClick={onClose}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#060914]/86 px-3.5 pt-[max(calc(var(--safe-inset-top)+12px),44px)] pb-[max(var(--safe-inset-bottom),16px)] backdrop-blur-xs"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#060914]/86 px-3 pt-[max(calc(var(--safe-inset-top)+8px),42px)] pb-[max(var(--safe-inset-bottom),12px)] backdrop-blur-xs"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-merge-pop sc-card relative flex w-full max-w-[368px] flex-col gap-3 p-4"
+        className="animate-merge-pop sc-card relative flex max-h-full w-full max-w-[376px] flex-col gap-2.5 overflow-y-auto p-3.5"
       >
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              style={{ backgroundColor: tierMeta.colorHex }}
-              className="sc-pill-stroke shrink-0 whitespace-nowrap rounded-full border-2 border-[#120c22] px-2.5 py-0.5 text-xs text-white"
-            >
-              {tierMeta.name}品阶
-            </span>
-            <h3 className="sc-title-stroke truncate whitespace-nowrap text-lg text-amber-200">
-              {meta.name}
+          <div className="flex min-w-0 items-center gap-1.5">
+            {item.relicId ? (
+              <span className="sc-pill-stroke shrink-0 whitespace-nowrap rounded-full border-2 border-[#ffe066] bg-gradient-to-r from-[#dc2626] via-[#d97706] to-[#b91c1c] px-2 py-0.5 text-[11px] text-amber-100">
+                S神装
+              </span>
+            ) : (
+              <span
+                style={{ backgroundColor: tierMeta.colorHex }}
+                className="sc-pill-stroke shrink-0 whitespace-nowrap rounded-full border-2 border-[#120c22] px-2 py-0.5 text-[11px] text-white"
+              >
+                {tierMeta.name}品阶
+              </span>
+            )}
+            <h3 className="sc-title-stroke truncate whitespace-nowrap text-base text-amber-200">
+              {displayName}
             </h3>
           </div>
 
@@ -180,11 +443,11 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
             <button
               type="button"
               data-testid="btn-gear-codex"
-              onClick={() => onOpenCodexInspect(slot)}
+              onClick={() => onOpenCodexInspect(item)}
               className="flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border-2 border-[#120c22] bg-gradient-to-b from-[#6d28d9] to-[#4c1d95] px-2.5 py-1.5 text-xs shadow-[0_3px_0_#2e1065] transition-transform active:scale-95"
             >
-              <CodexBookIcon size={16} />
-              <span className="sc-pill-stroke text-amber-100">百科图鉴</span>
+              <CodexBookIcon size={15} />
+              <span className="sc-pill-stroke text-amber-100">百科</span>
             </button>
 
             <JuicyButton
@@ -193,7 +456,7 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
               size="icon"
               aria-label="关闭装备详情"
               onClick={onClose}
-              className="min-h-[44px] min-w-[44px]"
+              className="min-h-[46px] min-w-[46px] shrink-0"
             >
               ✕
             </JuicyButton>
@@ -201,21 +464,23 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
         </div>
 
         {/* Gear Showcase Card + Level & Stat Growth */}
-        <div className="relative flex items-center gap-3.5 rounded-2xl border-2 border-[#11162b] bg-[#10162b]/90 p-3">
+        <div className="relative flex items-center gap-3 rounded-2xl border-2 border-[#11162b] bg-[#10162b]/90 p-2.5">
           <div
-            className={`relative flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl border-[2.5px] bg-gradient-to-b p-2 ${tierStyle.bg} ${tierStyle.border}`}
+            className={`relative flex h-17 w-17 shrink-0 items-center justify-center rounded-2xl border-[2.5px] bg-gradient-to-b p-1.5 ${tierStyle.bg} ${tierStyle.border} ${
+              item.relicId ? 'ring-2 ring-[#ffe066]' : ''
+            }`}
           >
             <img
-              src={meta.iconPath}
-              alt={meta.name}
-              className="h-15 w-15 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.75)]"
+              src={iconPath}
+              alt={displayName}
+              className="h-13 w-13 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.75)]"
             />
             <span className="sc-pill-stroke absolute -bottom-2 whitespace-nowrap rounded-full border border-[#120c22] bg-[#0b1021] px-2 py-0.5 text-[10px] text-amber-300">
               Lv.{item.level}
             </span>
           </div>
 
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex items-center justify-between gap-1 whitespace-nowrap">
               <span className="text-xs font-bold text-slate-300">当前主属性</span>
               <span className="sc-pill-stroke rounded-full border border-emerald-950 bg-emerald-600 px-2.5 py-0.5 text-xs text-white">
@@ -224,7 +489,9 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-1 whitespace-nowrap">
-              <span className="text-xs font-bold text-slate-400">下级预览 (Lv.{item.level + 1})</span>
+              <span className="text-[11px] font-bold text-slate-400">
+                下级预览 (Lv.{item.level + 1})
+              </span>
               <span className="sc-pill-stroke text-xs text-emerald-300">
                 +{nextStat} (▲+{nextStat - curStat})
               </span>
@@ -248,14 +515,14 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
 
         {/* Epic Tier >= 3 Exclusive Awakening Affix Banner */}
         <div
-          className={`flex items-center justify-between gap-2 rounded-2xl border-2 px-3 py-2.5 ${
+          className={`flex items-center justify-between gap-2 rounded-2xl border-2 px-3 py-2 ${
             isEpicAwakened
               ? 'border-[#ffe066] bg-gradient-to-r from-[#581c87] via-[#7e22ce] to-[#b45309] shadow-[0_3px_12px_rgba(168,85,247,0.4)]'
               : 'border-[#222c4a] bg-[#131a30]/90'
           }`}
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="sc-emoji text-base">{isEpicAwakened ? '⚡' : '🔒'}</span>
+            <span className="sc-emoji text-sm">{isEpicAwakened ? '⚡' : '🔒'}</span>
             <span
               className={`sc-pill-stroke truncate whitespace-nowrap text-xs ${
                 isEpicAwakened ? 'text-amber-200' : 'text-slate-300'
@@ -275,15 +542,27 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
           </span>
         </div>
 
+        {/* S-Relic Morph + Set Imprint + Sub-Affix Reforge & Set Conversion Furnace */}
+        <GearSetAndAffixFurnace
+          item={item}
+          gold={gold}
+          crystals={crystals}
+          setCounts={setCounts}
+          forgeFlashTick={forgeFlashTick}
+          onInspectSet={onInspectSet}
+          onReforgeAffixes={onReforgeAffixes}
+          onConvertSet={onConvertSet}
+        />
+
         {/* Bottom Upgrade Action Buttons: [+1级] & [连升5级] */}
-        <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+        <div className="grid grid-cols-2 gap-2 pt-0.5">
           <JuicyButton
             data-testid="btn-gear-upgrade-1"
             variant={canAfford1 ? 'green' : 'slate'}
             size="md"
             onClick={() => onUpgrade(slot, 1)}
             className="w-full"
-            faceClassName="px-2 py-2 whitespace-nowrap"
+            faceClassName="px-2 py-1.5 whitespace-nowrap"
             labelClassName="flex-col gap-0.5 text-xs whitespace-nowrap"
           >
             <span className="inline-flex items-center gap-1">
@@ -304,7 +583,7 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
             size="md"
             onClick={() => onUpgrade(slot, 5)}
             className="w-full"
-            faceClassName="px-2 py-2 whitespace-nowrap"
+            faceClassName="px-2 py-1.5 whitespace-nowrap"
             labelClassName="flex-col gap-0.5 text-xs whitespace-nowrap"
           >
             <span className="inline-flex items-center gap-1">
@@ -330,12 +609,19 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
 };
 
 // ============================================================================
-// SUB-MODAL 2: 背包物品对比 / 锁定 / 无损换装 / 单件熔炼 (<BagCompareModal />)
+// SUB-MODAL 2: 背包物品对比 / 洗练转换 / 锁定 / 无损换装 / 单件熔炼 (<BagCompareModal />)
 // ============================================================================
 interface BagCompareModalProps {
   bagItem: GearItemData;
   equippedItem: GearItemData;
+  gold: number;
+  crystals: number;
+  setCounts: Record<GearSetId, number>;
+  forgeFlashTick: number;
   onClose: () => void;
+  onInspectSet: (setId: GearSetId) => void;
+  onReforgeAffixes: () => void;
+  onConvertSet: () => void;
   onToggleLock: (uid: string) => void;
   onEquip: (uid: string) => void;
   onSmelt: (uid: string) => void;
@@ -344,7 +630,14 @@ interface BagCompareModalProps {
 const BagCompareModal: React.FC<BagCompareModalProps> = ({
   bagItem,
   equippedItem,
+  gold,
+  crystals,
+  setCounts,
+  forgeFlashTick,
   onClose,
+  onInspectSet,
+  onReforgeAffixes,
+  onConvertSet,
   onToggleLock,
   onEquip,
   onSmelt,
@@ -362,22 +655,27 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
   const eqStyle = TIER_CARD_STYLES[equippedItem.tier];
   const candStyle = TIER_CARD_STYLES[bagItem.tier];
 
+  const eqDisplayName = getGearDisplayName(equippedItem);
+  const candDisplayName = getGearDisplayName(bagItem);
+  const eqIconPath = getGearIconPath(equippedItem);
+  const candIconPath = getGearIconPath(bagItem);
+
   return (
     <div
       data-testid="modal-bag-compare"
       onClick={onClose}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#060914]/86 px-3.5 pt-[max(calc(var(--safe-inset-top)+12px),44px)] pb-[max(var(--safe-inset-bottom),16px)] backdrop-blur-xs"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#060914]/86 px-3 pt-[max(calc(var(--safe-inset-top)+8px),42px)] pb-[max(var(--safe-inset-bottom),12px)] backdrop-blur-xs"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-merge-pop sc-card relative flex w-full max-w-[374px] flex-col gap-3 p-4"
+        className="animate-merge-pop sc-card relative flex max-h-full w-full max-w-[378px] flex-col gap-2 overflow-y-auto p-3.5"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="sc-emoji text-lg">⚖️</span>
-            <h3 className="sc-title-stroke text-lg text-amber-200">
-              装备对比 · {meta.name}
+          <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+            <span className="sc-emoji text-base">⚖️</span>
+            <h3 className="sc-title-stroke truncate text-base text-amber-200">
+              装备对比 · {candDisplayName}
             </h3>
           </div>
 
@@ -387,35 +685,49 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
             size="icon"
             aria-label="关闭装备对比"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px]"
+            className="min-h-[46px] min-w-[46px] shrink-0"
           >
             ✕
           </JuicyButton>
         </div>
 
         {/* Side-by-Side Comparison: [当前穿戴] vs [候选装备 (无损继承等级)] */}
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2">
           {/* Left: Currently Equipped */}
-          <div className="flex flex-col items-center gap-1.5 rounded-2xl border-2 border-[#1c2542] bg-[#10162a]/92 p-2.5">
-            <span className="sc-pill-stroke whitespace-nowrap rounded-full bg-slate-700/90 px-2.5 py-0.5 text-[10px] text-slate-200">
-              当前穿戴
-            </span>
+          <div className="flex flex-col items-center gap-1 rounded-2xl border-2 border-[#1c2542] bg-[#10162a]/92 p-2">
+            <div className="flex items-center gap-1 whitespace-nowrap">
+              <span className="sc-pill-stroke rounded-full bg-slate-700/90 px-2 py-0.5 text-[10px] text-slate-200">
+                当前穿戴
+              </span>
+              {equippedItem.relicId && (
+                <span className="sc-pill-stroke rounded-full border border-[#ffe066] bg-[#dc2626] px-1.5 py-0.5 text-[9px] text-amber-100">
+                  S神装
+                </span>
+              )}
+            </div>
 
             <div
-              className={`flex h-16 w-16 items-center justify-center rounded-2xl border-2 bg-gradient-to-b p-2 ${eqStyle.bg} ${eqStyle.border}`}
+              className={`relative flex h-14 w-14 items-center justify-center rounded-2xl border-2 bg-gradient-to-b p-1.5 ${eqStyle.bg} ${eqStyle.border} ${
+                equippedItem.relicId ? 'ring-1 ring-[#ffe066]' : ''
+              }`}
             >
               <img
-                src={meta.iconPath}
-                alt={meta.name}
-                className="h-12 w-12 object-contain drop-shadow-[0_3px_6px_rgba(0,0,0,0.7)]"
+                src={eqIconPath}
+                alt={eqDisplayName}
+                className="h-11 w-11 object-contain drop-shadow-[0_3px_6px_rgba(0,0,0,0.7)]"
               />
+              {equippedItem.setId && (
+                <span className="sc-emoji absolute -top-1 -right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full border border-black bg-[#0d1326] text-[10px]">
+                  {GEAR_SET_META[equippedItem.setId].icon}
+                </span>
+              )}
             </div>
 
             <span
               style={{ color: TIER_META[equippedItem.tier].colorHex }}
-              className="sc-pill-stroke whitespace-nowrap text-xs"
+              className="sc-pill-stroke max-w-full truncate whitespace-nowrap text-[11px]"
             >
-              {TIER_META[equippedItem.tier].name} · Lv.{equippedItem.level}
+              {eqDisplayName} · Lv.{equippedItem.level}
             </span>
 
             <span className="sc-pill-stroke whitespace-nowrap rounded-full border border-black/75 bg-[#1b2440] px-2.5 py-0.5 text-xs text-slate-100">
@@ -423,15 +735,13 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
             </span>
 
             <span
-              className={`inline-flex max-w-full items-center gap-0.5 truncate whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] ${
-                equippedItem.tier >= 3
-                  ? 'bg-purple-700/85'
-                  : 'bg-black/40'
+              className={`inline-flex max-w-full items-center gap-0.5 truncate whitespace-nowrap rounded-full px-2 py-0.5 text-[9.5px] ${
+                equippedItem.tier >= 3 ? 'bg-purple-700/85' : 'bg-black/40'
               }`}
             >
               {equippedItem.tier >= 3 ? (
                 <>
-                  <span className="sc-emoji text-[10px]">⚡</span>
+                  <span className="sc-emoji text-[9.5px]">⚡</span>
                   <span className="sc-pill-stroke text-amber-200">
                     {SLOT_AWAKEN_SHORT[equippedItem.slot].label}
                   </span>
@@ -443,27 +753,39 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
           </div>
 
           {/* Right: Candidate with Lossless Slot Level Inheritance */}
-          <div className="relative flex flex-col items-center gap-1.5 rounded-2xl border-2 border-amber-400/75 bg-[#151d38]/95 p-2.5">
+          <div className="relative flex flex-col items-center gap-1 rounded-2xl border-2 border-amber-400/75 bg-[#151d38]/95 p-2">
             <div className="flex items-center gap-1 whitespace-nowrap">
               {bagItem.locked && <span className="sc-emoji text-xs">🔒</span>}
-              <span className="sc-pill-stroke rounded-full bg-amber-600/90 px-2.5 py-0.5 text-[10px] text-amber-100">
+              <span className="sc-pill-stroke rounded-full bg-amber-600/90 px-2 py-0.5 text-[10px] text-amber-100">
                 候选装备
               </span>
+              {bagItem.relicId && (
+                <span className="sc-pill-stroke rounded-full border border-[#ffe066] bg-gradient-to-r from-[#dc2626] to-[#d97706] px-1.5 py-0.5 text-[9px] text-amber-100">
+                  S神装
+                </span>
+              )}
             </div>
 
             <div
-              className={`flex h-16 w-16 items-center justify-center rounded-2xl border-2 bg-gradient-to-b p-2 ${candStyle.bg} ${candStyle.border}`}
+              className={`relative flex h-14 w-14 items-center justify-center rounded-2xl border-2 bg-gradient-to-b p-1.5 ${candStyle.bg} ${candStyle.border} ${
+                bagItem.relicId ? 'ring-2 ring-[#ffe066]' : ''
+              }`}
             >
               <img
-                src={meta.iconPath}
-                alt={meta.name}
-                className="h-12 w-12 object-contain drop-shadow-[0_3px_6px_rgba(0,0,0,0.7)]"
+                src={candIconPath}
+                alt={candDisplayName}
+                className="h-11 w-11 object-contain drop-shadow-[0_3px_6px_rgba(0,0,0,0.7)]"
               />
+              {bagItem.setId && (
+                <span className="sc-emoji absolute -top-1 -right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full border border-black bg-[#0d1326] text-[10px]">
+                  {GEAR_SET_META[bagItem.setId].icon}
+                </span>
+              )}
             </div>
 
             <span
               style={{ color: TIER_META[bagItem.tier].colorHex }}
-              className="sc-pill-stroke whitespace-nowrap text-xs"
+              className="sc-pill-stroke max-w-full truncate whitespace-nowrap text-[11px]"
             >
               {TIER_META[bagItem.tier].name} · 继承Lv.{inheritedLevel}
             </span>
@@ -475,7 +797,7 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
               </span>
               <span
                 data-testid="bag-compare-delta-chip"
-                className={`sc-pill-stroke rounded-full border border-[#120c22] px-2 py-0.5 text-[11px] ${
+                className={`sc-pill-stroke rounded-full border border-[#120c22] px-1.5 py-0.5 text-[10.5px] ${
                   diffStat > 0
                     ? 'bg-emerald-600 text-white'
                     : diffStat < 0
@@ -492,15 +814,13 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
             </div>
 
             <span
-              className={`inline-flex max-w-full items-center gap-0.5 truncate whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] ${
-                bagItem.tier >= 3
-                  ? 'bg-purple-700/85'
-                  : 'bg-black/40'
+              className={`inline-flex max-w-full items-center gap-0.5 truncate whitespace-nowrap rounded-full px-2 py-0.5 text-[9.5px] ${
+                bagItem.tier >= 3 ? 'bg-purple-700/85' : 'bg-black/40'
               }`}
             >
               {bagItem.tier >= 3 ? (
                 <>
-                  <span className="sc-emoji text-[10px]">⚡</span>
+                  <span className="sc-emoji text-[9.5px]">⚡</span>
                   <span className="sc-pill-stroke text-amber-200">
                     {SLOT_AWAKEN_SHORT[bagItem.slot].label}
                   </span>
@@ -512,8 +832,20 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
           </div>
         </div>
 
+        {/* Candidate Item S-Relic Morph + Set Imprint + Sub-Affix Reforge & Set Conversion */}
+        <GearSetAndAffixFurnace
+          item={bagItem}
+          gold={gold}
+          crystals={crystals}
+          setCounts={setCounts}
+          forgeFlashTick={forgeFlashTick}
+          onInspectSet={onInspectSet}
+          onReforgeAffixes={onReforgeAffixes}
+          onConvertSet={onConvertSet}
+        />
+
         {/* Lossless Inheritance Note Strip */}
-        <div className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#1e294b] bg-[#0e1428] px-3 py-1.5 text-[11px]">
+        <div className="flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[#1e294b] bg-[#0e1428] px-2.5 py-1 text-[10.5px]">
           <span className="sc-emoji text-xs">✨</span>
           <span className="font-bold text-cyan-200">
             换装 100% 无损继承当前部位强化等级 (Lv.{inheritedLevel})
@@ -525,23 +857,33 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
           <JuicyButton
             data-testid="btn-bag-lock"
             variant={bagItem.locked ? 'gold' : 'slate'}
-            size="md"
+            size="sm"
             onClick={() => onToggleLock(bagItem.uid)}
             className="w-full"
-            faceClassName="px-2.5 whitespace-nowrap"
+            faceClassName="px-2.5 py-1.5 whitespace-nowrap"
             labelClassName="text-xs whitespace-nowrap"
           >
-            <span className="sc-emoji">{bagItem.locked ? '🔓' : '🔒'}</span>
+            <span
+              className={
+                bagItem.locked
+                  ? 'inline-flex h-5 w-5 items-center justify-center rounded-full border border-black/80 bg-[#120c22]/85'
+                  : 'inline-flex items-center justify-center'
+              }
+            >
+              <span className="sc-emoji drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.92)]">
+                {bagItem.locked ? '🔓' : '🔒'}
+              </span>
+            </span>
             <span>{bagItem.locked ? '解锁装备' : '锁定保护'}</span>
           </JuicyButton>
 
           <JuicyButton
             data-testid="btn-bag-equip"
-            variant={diffStat >= 0 ? 'green' : 'blue'}
-            size="md"
+            variant={diffStat >= 0 || Boolean(bagItem.relicId) ? 'green' : 'blue'}
+            size="sm"
             onClick={() => onEquip(bagItem.uid)}
             className="w-full"
-            faceClassName="px-2.5 whitespace-nowrap"
+            faceClassName="px-2.5 py-1.5 whitespace-nowrap"
             labelClassName="text-xs whitespace-nowrap"
           >
             <span className="sc-emoji">⚡</span>
@@ -553,11 +895,11 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
         <JuicyButton
           data-testid="btn-bag-smelt"
           variant={bagItem.locked ? 'slate' : 'crimson'}
-          size="md"
+          size="sm"
           disabled={Boolean(bagItem.locked)}
           onClick={() => onSmelt(bagItem.uid)}
           className="w-full"
-          faceClassName="px-3 whitespace-nowrap"
+          faceClassName="px-3 py-1.5 whitespace-nowrap"
           labelClassName="text-xs whitespace-nowrap gap-1.5"
         >
           <span className="sc-emoji">{bagItem.locked ? '🔒' : '🔥'}</span>
@@ -636,7 +978,7 @@ const BatchSmeltModal: React.FC<BatchSmeltModalProps> = ({
             size="icon"
             aria-label="关闭熔炼炉"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px]"
+            className="min-h-[46px] min-w-[46px] shrink-0"
           >
             ✕
           </JuicyButton>
@@ -650,7 +992,7 @@ const BatchSmeltModal: React.FC<BatchSmeltModalProps> = ({
           >
             <span className="sc-emoji text-base">⚠️</span>
             <span className="sc-pill-stroke text-xs text-rose-100">
-              背包已满 ({MAX_INVENTORY_CAPACITY}/{MAX_INVENTORY_CAPACITY})！未扣圣晶石，请先熔炼腾出空位
+              背包已满 ({MAX_INVENTORY_CAPACITY}/{MAX_INVENTORY_CAPACITY})！未扣秘术宝石，请先熔炼腾出空位
             </span>
           </div>
         )}
@@ -781,7 +1123,7 @@ const BatchSmeltModal: React.FC<BatchSmeltModalProps> = ({
           </div>
 
           <span className="text-center text-[10px] font-bold text-emerald-300/95">
-            🛡️ 已自动跳过🔒锁定装备与比当前穿戴更强的神装
+            🛡️ 已自动跳过🔒锁定装备、S级神装与比当前穿戴更强的装备
           </span>
         </div>
 
@@ -809,11 +1151,12 @@ const BatchSmeltModal: React.FC<BatchSmeltModalProps> = ({
 };
 
 // ============================================================================
-// MAIN COMPONENT: 40格装备阁与纸娃娃闭环 (<EquipmentSheet />)
+// MAIN COMPONENT: 6部位套装共鸣·洗练神装·40格装备阁 (<EquipmentSheet />)
 // ============================================================================
 export const EquipmentSheet: React.FC = () => {
   const save = useGameStore((s) => s.save);
   const freeChestAvailable = useGameStore((s) => s.freeChestAvailable);
+  const setActiveTab = useGameStore((s) => s.setActiveTab);
   const upgradeEquippedSlot = useGameStore((s) => s.upgradeEquippedSlot);
   const mergeThreeInOne = useGameStore((s) => s.mergeThreeInOne);
   const openTreasureChest = useGameStore((s) => s.openTreasureChest);
@@ -823,6 +1166,8 @@ export const EquipmentSheet: React.FC = () => {
   const batchSmeltInventory = useGameStore((s) => s.batchSmeltInventory);
   const sortInventory = useGameStore((s) => s.sortInventory);
   const setAutoSmeltTier1 = useGameStore((s) => s.setAutoSmeltTier1);
+  const reforgeGearAffixes = useGameStore((s) => s.reforgeGearAffixes);
+  const convertGearSet = useGameStore((s) => s.convertGearSet);
   const openQuickInspect = useGameStore((s) => s.openQuickInspect);
 
   const [bouncingSlot, setBouncingSlot] = useState<GearSlotId | null>(null);
@@ -845,6 +1190,7 @@ export const EquipmentSheet: React.FC = () => {
   const [batchKeepMergeable, setBatchKeepMergeable] = useState(false);
   const [fullBagBlockedAlert, setFullBagBlockedAlert] = useState(false);
   const [vaultToast, setVaultToast] = useState<VaultToast | null>(null);
+  const [forgeFlashTick, setForgeFlashTick] = useState(0);
 
   const timersRef = useRef<number[]>([]);
 
@@ -919,7 +1265,13 @@ export const EquipmentSheet: React.FC = () => {
     return () => window.removeEventListener('arcane-back-press', onBack);
   });
 
+  const activeMageId = save.activeMageId ?? 'arcane_apprentice';
+  const activeMageMeta = MAGE_HERO_META[activeMageId] ?? MAGE_HERO_META.arcane_apprentice;
+  const activeMageState = (save.mages ?? buildDefaultMagesRecord())[activeMageId];
+  const activeMageStars = activeMageState?.stars ?? 1;
+
   const heroStats = useMemo(() => computeHeroTotalStats(save), [save]);
+  const setCounts = useMemo(() => computeEquippedSetCounts(save.equipped), [save.equipped]);
   const mergeCount = useMemo(() => countMergeableTriplets(save), [save]);
 
   const awakenedSlots = useMemo(
@@ -938,7 +1290,7 @@ export const EquipmentSheet: React.FC = () => {
       }
     }
     for (const inv of save.inventory) {
-      if (!inv.locked && inv.tier < 5) {
+      if (!inv.locked && !inv.relicId && inv.tier < 5) {
         const k = `${inv.slot}_${inv.tier}`;
         counts.set(k, (counts.get(k) ?? 0) + 1);
       }
@@ -984,6 +1336,62 @@ export const EquipmentSheet: React.FC = () => {
       setDetailUpgradeFlash(null);
     }, 950);
     timersRef.current.push(tid);
+  };
+
+  const handleReforgeTarget = (
+    target: { location: 'equipped'; slot: GearSlotId } | { location: 'bag'; uid: string },
+  ) => {
+    soundDirector.unlock();
+    if (save.crystals < REFORGE_CRYSTAL_COST) {
+      soundDirector.playButtonDown();
+      showToast('purple', '🔮', '秘术晶石不足：可通过熔炼闲置装备或通关秘境获取');
+      return;
+    }
+    if (save.gold < REFORGE_GOLD_COST) {
+      soundDirector.playButtonDown();
+      showToast('amber', '🪙', '金币不足：可通过熔炼闲置装备或挑战秘境获取');
+      return;
+    }
+    const res = reforgeGearAffixes(target);
+    if (!res.ok || !res.updated) {
+      soundDirector.playButtonDown();
+      return;
+    }
+    soundDirector.playStarStamp(2);
+    setForgeFlashTick((n) => n + 1);
+    if (target.location === 'equipped') {
+      triggerSlotBounce(target.slot);
+    }
+    const summary = (res.updated.affixes ?? []).map(formatGearAffixChip).join(' · ');
+    showToast('purple', '🔮', `词条重铸成功：${summary || '已刷新词条'}`);
+  };
+
+  const handleConvertSetTarget = (
+    target: { location: 'equipped'; slot: GearSlotId } | { location: 'bag'; uid: string },
+  ) => {
+    soundDirector.unlock();
+    if (save.crystals < SET_CONVERT_CRYSTAL_COST) {
+      soundDirector.playButtonDown();
+      showToast('purple', '🔮', '秘术晶石不足：可通过熔炼闲置装备或通关秘境获取');
+      return;
+    }
+    if (save.gold < SET_CONVERT_GOLD_COST) {
+      soundDirector.playButtonDown();
+      showToast('amber', '🪙', '金币不足：可通过熔炼闲置装备或挑战秘境获取');
+      return;
+    }
+    const res = convertGearSet(target);
+    if (!res.ok || !res.updated?.setId) {
+      soundDirector.playButtonDown();
+      return;
+    }
+    soundDirector.playStarStamp(2);
+    setForgeFlashTick((n) => n + 1);
+    if (target.location === 'equipped') {
+      triggerSlotBounce(target.slot);
+    }
+    const sm = GEAR_SET_META[res.updated.setId];
+    showToast('emerald', sm.icon, `套装印记已转换为【${sm.name}】！`);
   };
 
   const handleMergeClick = () => {
@@ -1063,7 +1471,7 @@ export const EquipmentSheet: React.FC = () => {
     setSelectedBagUid(null);
     if (target) {
       triggerSlotBounce(target.slot);
-      showToast('emerald', '⚡', `已无损换装：${TIER_META[target.tier].name}${GEAR_META[target.slot].name}`);
+      showToast('emerald', '⚡', `已无损换装：${getGearDisplayName(target)}`);
     }
   };
 
@@ -1108,12 +1516,15 @@ export const EquipmentSheet: React.FC = () => {
   const renderPaperdollSlot = (slot: GearSlotId) => {
     const item = save.equipped[slot];
     const meta = GEAR_META[slot];
+    const displayName = getGearDisplayName(item);
+    const iconPath = getGearIconPath(item);
     const tierStyle = TIER_CARD_STYLES[item.tier];
     const statVal = computePieceStat(item);
     const upgradeCost = getGearUpgradeCost(item);
     const canUpgrade = save.gold >= upgradeCost;
     const isBouncing = bouncingSlot === slot;
     const isPartOfMerge = mergeableKeys.has(`${item.slot}_${item.tier}`);
+    const showSetBadge = (item.tier >= 2 || Boolean(item.relicId)) && Boolean(item.setId);
 
     return (
       <button
@@ -1121,21 +1532,25 @@ export const EquipmentSheet: React.FC = () => {
         type="button"
         data-testid={`eq-slot-${slot}`}
         onClick={() => handleSlotTap(slot)}
-        className={`relative flex h-[86px] w-[88px] cursor-pointer flex-col items-center justify-between rounded-2xl border-[2.5px] bg-gradient-to-b p-1.5 transition-transform duration-300 ${tierStyle.bg} ${tierStyle.border} ${
-          isBouncing ? 'scale-112 brightness-125' : 'active:scale-95'
-        }`}
+        className={`relative flex h-[78px] w-[86px] cursor-pointer flex-col items-center justify-between rounded-2xl border-[2.5px] bg-gradient-to-b p-1 transition-transform duration-300 ${tierStyle.bg} ${tierStyle.border} ${
+          item.relicId ? 'ring-2 ring-[#ffe066]/90' : ''
+        } ${isBouncing ? 'scale-110 brightness-125' : 'active:scale-95'}`}
       >
         <span
           data-testid={`gear-slot-${slot}`}
           className="flex h-full w-full flex-col items-center justify-between"
         >
-          {/* Top Row: Level + Mythic Tag / Upgrade Arrow */}
+          {/* Top Row: Level + S神装 / Mythic / Upgrade Arrow */}
           <span className="flex w-full items-center justify-between gap-0.5">
-            <span className="sc-pill-stroke whitespace-nowrap rounded-md bg-black/45 px-1.5 py-0.5 text-[10px] leading-none">
+            <span className="sc-pill-stroke whitespace-nowrap rounded-md bg-black/50 px-1 py-0.5 text-[9.5px] leading-none">
               Lv.{item.level}
             </span>
-            {canUpgrade ? (
-              <span className="animate-badge-pip flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[#120c22] bg-[#28d73c] text-[9px] font-black text-white">
+            {item.relicId ? (
+              <span className="sc-pill-stroke whitespace-nowrap rounded-full border border-[#ffe066] bg-gradient-to-r from-[#dc2626] via-[#d97706] to-[#dc2626] px-1 py-0.5 text-[8px] leading-none text-amber-100 shadow-[0_0_6px_rgba(251,191,36,0.5)]">
+                S神装
+              </span>
+            ) : canUpgrade ? (
+              <span className="animate-badge-pip flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border border-[#120c22] bg-[#28d73c] text-[8px] font-black text-white">
                 ▲
               </span>
             ) : item.tier >= 5 ? (
@@ -1145,22 +1560,30 @@ export const EquipmentSheet: React.FC = () => {
             ) : null}
           </span>
 
-          {/* Center Crisp Gear Icon + Overlaid Stat Chip */}
+          {/* Center Crisp Gear / S-Relic Icon + Set Icon Pip + Overlaid Stat Chip */}
           <span className="relative flex items-center justify-center">
             <img
-              src={meta.iconPath}
-              alt={meta.name}
-              className="h-9 w-9 object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.68)]"
+              src={iconPath}
+              alt={displayName}
+              className="h-8.5 w-8.5 object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.68)]"
             />
-            <span className="sc-pill-stroke pointer-events-none absolute -bottom-1.5 whitespace-nowrap rounded-full border border-black/80 bg-[#0d1326]/92 px-1.5 py-0.5 text-[10px] leading-none text-amber-200">
+            {showSetBadge && item.setId && (
+              <span
+                title={GEAR_SET_META[item.setId].name}
+                className="sc-emoji pointer-events-none absolute -top-1 -right-2.5 z-10 flex h-4 w-4 items-center justify-center rounded-full border border-black/80 bg-[#0d1326]/95 text-[9px] leading-none"
+              >
+                {GEAR_SET_META[item.setId].icon}
+              </span>
+            )}
+            <span className="sc-pill-stroke pointer-events-none absolute -bottom-1.5 whitespace-nowrap rounded-full border border-black/80 bg-[#0d1326]/92 px-1.5 py-0.5 text-[9.5px] leading-none text-amber-200">
               +{statVal}
               {meta.statType === 'atk' ? '攻' : '血'}
             </span>
           </span>
 
           {/* Bottom Single-Line Gold Cost Pill */}
-          <span className="mt-1 flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-md bg-black/55 px-1 py-0.5 text-[10px] leading-none">
-            <CoinIcon size={12} />
+          <span className="mt-0.5 flex w-full items-center justify-center gap-0.5 whitespace-nowrap rounded-md bg-black/55 px-1 py-0.5 text-[9.5px] leading-none">
+            <CoinIcon size={11} />
             <span
               className={`font-extrabold ${
                 canUpgrade ? 'text-emerald-300' : 'text-slate-400'
@@ -1171,8 +1594,14 @@ export const EquipmentSheet: React.FC = () => {
           </span>
         </span>
 
+        {item.relicId && canUpgrade && (
+          <span className="animate-badge-pip pointer-events-none absolute -top-1.5 -right-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#120c22] bg-[#28d73c] text-[8px] font-black text-white">
+            ▲
+          </span>
+        )}
+
         {isPartOfMerge && (
-          <span className="sc-pill-stroke pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-[#120c22] bg-purple-500 px-1.5 py-0.5 text-[9px] leading-none text-white shadow">
+          <span className="sc-pill-stroke pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-[#120c22] bg-purple-500 px-1.5 py-0.5 text-[8.5px] leading-none text-white shadow">
             可合成
           </span>
         )}
@@ -1190,29 +1619,30 @@ export const EquipmentSheet: React.FC = () => {
   const isBagFull = bagCount >= MAX_INVENTORY_CAPACITY;
   const isBagNearFull = bagCount >= 35 && !isBagFull;
   const bagFillPct = Math.min(100, (bagCount / MAX_INVENTORY_CAPACITY) * 100);
-  const bagDisplaySlots = Math.min(
-    MAX_INVENTORY_CAPACITY,
-    Math.max(15, Math.ceil(Math.max(1, bagCount) / 5) * 5),
-  );
+  const bagDisplaySlots =
+    bagCount > MAX_INVENTORY_CAPACITY
+      ? Math.ceil(bagCount / 5) * 5
+      : Math.max(15, Math.ceil(Math.max(1, bagCount) / 5) * 5);
 
   const chestGemCostNow = freeChestAvailable ? 0 : CHEST_GEM_COST;
   const canAffordChest = save.gems >= chestGemCostNow;
   const chestRewardStat = chestReward ? computePieceStat(chestReward) : 0;
-  const chestRewardCanMerge = chestReward
-    ? mergeableKeys.has(`${chestReward.slot}_${chestReward.tier}`)
-    : false;
+  const chestRewardCanMerge =
+    chestReward && !chestReward.relicId
+      ? mergeableKeys.has(`${chestReward.slot}_${chestReward.tier}`)
+      : false;
 
   return (
     <div
       data-testid="equipment-sheet"
-      className="relative flex h-full min-h-0 w-full flex-col justify-between gap-2 py-0.5"
+      className="relative flex h-full min-h-0 w-full flex-col justify-between gap-1.5 py-0.5"
     >
-      {/* Floating Juicy Feedback Toast (Smelt / Equip / Sort / Full-Bag Alert) */}
+      {/* Floating Juicy Feedback Toast (Visible Above Open Modals Too via z-[75]!) */}
       {vaultToast && (
         <div
           key={vaultToast.id}
           data-testid="smelt-feedback-toast"
-          className={`animate-merge-pop pointer-events-none absolute top-1.5 left-2 right-2 z-40 flex items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl border-2 px-3 py-1.5 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.85)] ${
+          className={`animate-merge-pop pointer-events-none fixed inset-x-3 top-[max(calc(var(--safe-inset-top)+48px),58px)] z-[75] mx-auto flex max-w-[380px] flex-wrap items-center justify-center gap-1.5 rounded-2xl border-2 px-3 py-1.5 text-center text-xs leading-snug shadow-[0_8px_24px_rgba(0,0,0,0.88)] ${
             vaultToast.tone === 'rose'
               ? 'border-rose-300 bg-gradient-to-r from-[#9f1239] to-[#be123c]'
               : vaultToast.tone === 'amber'
@@ -1222,8 +1652,10 @@ export const EquipmentSheet: React.FC = () => {
                   : 'border-emerald-300 bg-gradient-to-r from-[#065f46] to-[#059669]'
           }`}
         >
-          <span className="sc-emoji text-sm">{vaultToast.icon}</span>
-          <span className="sc-pill-stroke truncate text-white">{vaultToast.text}</span>
+          <span className="sc-pill-stroke text-center leading-snug text-white">
+            <span className="sc-emoji mr-1 text-sm">{vaultToast.icon}</span>
+            {renderEmojiSafeText(vaultToast.text)}
+          </span>
           {typeof vaultToast.goldGain === 'number' && vaultToast.goldGain > 0 && (
             <span className="inline-flex items-center gap-0.5 rounded-full bg-black/40 px-1.5 py-0.5">
               <CoinIcon size={12} />
@@ -1241,19 +1673,19 @@ export const EquipmentSheet: React.FC = () => {
         </div>
       )}
 
-      {/* Top Half: Visual Paperdoll (Left 3 Slots + Mage + Right 3 Slots) */}
-      <div className="sc-card relative flex items-center justify-between px-2.5 py-2.5">
-        <div className="flex flex-col gap-2">{LEFT_SLOTS.map(renderPaperdollSlot)}</div>
+      {/* Top Half: Visual Paperdoll (Left 3 Slots + Active Playable Mage + Right 3 Slots) */}
+      <div className="sc-card relative flex shrink-0 items-center justify-between px-2 py-2">
+        <div className="flex flex-col gap-1.5">{LEFT_SLOTS.map(renderPaperdollSlot)}</div>
 
-        {/* Center Mage Stage */}
+        {/* Center Playable Mage Stage */}
         <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-1">
-          <div className="mb-1 flex items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-black/75 bg-gradient-to-b from-[#ff7a45] to-[#c93b14] px-2.5 py-0.5 text-xs">
-              <span className="sc-emoji text-xs">⚔️</span>
+          <div className="mb-1 flex items-center gap-1">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-black/75 bg-gradient-to-b from-[#ff7a45] to-[#c93b14] px-2 py-0.5 text-[11px]">
+              <span className="sc-emoji text-[11px]">⚔️</span>
               <span className="sc-pill-stroke">{heroStats.atk}</span>
             </span>
-            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-black/75 bg-gradient-to-b from-[#3ae368] to-[#139c38] px-2.5 py-0.5 text-xs">
-              <span className="sc-emoji text-xs">❤️</span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-black/75 bg-gradient-to-b from-[#3ae368] to-[#139c38] px-2 py-0.5 text-[11px]">
+              <span className="sc-emoji text-[11px]">❤️</span>
               <span className="sc-pill-stroke">{heroStats.maxHp}</span>
             </span>
           </div>
@@ -1262,7 +1694,7 @@ export const EquipmentSheet: React.FC = () => {
           {awakenedSlots.length > 0 && (
             <div
               data-testid="equipped-awakening-badges"
-              className="mb-1 flex flex-wrap items-center justify-center gap-1"
+              className="mb-0.5 flex flex-wrap items-center justify-center gap-0.5"
             >
               {awakenedSlots.map((slot) => {
                 const awaken = SLOT_AWAKEN_SHORT[slot];
@@ -1271,7 +1703,7 @@ export const EquipmentSheet: React.FC = () => {
                   <span
                     key={slot}
                     title={GEAR_META[slot].epicAwakenChip}
-                    className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border border-[#120c22] px-1.5 py-0.5 text-[9px] leading-none shadow-xs ${
+                    className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border border-[#120c22] px-1.5 py-0.5 text-[8.5px] leading-none shadow-xs ${
                       pieceTier >= 5
                         ? 'bg-gradient-to-b from-[#ef4444] to-[#991b1b]'
                         : pieceTier >= 4
@@ -1279,7 +1711,7 @@ export const EquipmentSheet: React.FC = () => {
                           : 'bg-gradient-to-b from-[#a855f7] to-[#6b21a8]'
                     }`}
                   >
-                    <span className="sc-emoji text-[9px]">{awaken.emoji}</span>
+                    <span className="sc-emoji text-[8.5px]">{awaken.emoji}</span>
                     <span className="sc-pill-stroke text-amber-100">{awaken.label}</span>
                   </span>
                 );
@@ -1287,30 +1719,48 @@ export const EquipmentSheet: React.FC = () => {
             </div>
           )}
 
-          <div
-            className={`relative flex w-28 items-end justify-center ${
-              awakenedSlots.length > 0 ? 'h-30' : 'h-36'
-            }`}
+          {/* Tappable Dynamic Playable Mage Puppet + School Pill (-> Jump to Mages Tab) */}
+          <button
+            type="button"
+            data-testid="btn-paperdoll-mage"
+            onClick={() => {
+              soundDirector.unlock();
+              soundDirector.playButtonUp();
+              setActiveTab('mages');
+            }}
+            className="group flex cursor-pointer flex-col items-center focus:outline-none active:scale-95"
           >
             <div
-              aria-hidden="true"
-              className="absolute bottom-1.5 h-4 w-20 rounded-full bg-[#090b17]/75 blur-[1px]"
-            />
-            <img
-              src="/assets/sprites/sprite_hero_mage.png"
-              alt="秘术法师"
-              className={`animate-mage-breathe relative z-10 w-auto object-contain drop-shadow-[0_8px_10px_rgba(0,0,0,0.65)] ${
-                awakenedSlots.length > 0 ? 'h-27' : 'h-32'
+              className={`relative flex w-26 items-end justify-center ${
+                awakenedSlots.length > 0 ? 'h-24' : 'h-29'
               }`}
-            />
-          </div>
+            >
+              <div
+                aria-hidden="true"
+                className="absolute bottom-1 h-3.5 w-18 rounded-full bg-[#090b17]/75 blur-[1px]"
+              />
+              <img
+                src={activeMageMeta.spritePath}
+                alt={activeMageMeta.name}
+                className={`animate-mage-breathe relative z-10 w-auto object-contain drop-shadow-[0_8px_10px_rgba(0,0,0,0.65)] ${
+                  awakenedSlots.length > 0 ? 'h-22' : 'h-27'
+                }`}
+              />
+            </div>
 
-          <span className="mt-1 whitespace-nowrap rounded-full bg-black/40 px-2.5 py-0.5 text-[10px] font-bold text-amber-200/95">
-            轻点槽位检视 · 强化觉醒
-          </span>
+            <span
+              style={{ borderColor: activeMageMeta.themeColorHex }}
+              className="mt-0.5 inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-full border bg-[#0e152b]/95 px-2 py-0.5 text-[10px] shadow-xs"
+            >
+              <span className="sc-emoji text-[10px]">{activeMageMeta.schoolBadgeIcon}</span>
+              <span className="sc-pill-stroke truncate text-amber-100">
+                {activeMageMeta.shortName}★{activeMageStars}·{activeMageMeta.schoolLabel}
+              </span>
+            </span>
+          </button>
         </div>
 
-        <div className="flex flex-col gap-2">{RIGHT_SLOTS.map(renderPaperdollSlot)}</div>
+        <div className="flex flex-col gap-1.5">{RIGHT_SLOTS.map(renderPaperdollSlot)}</div>
 
         {/* 350ms 3-in-1 Merge Flash-and-Pop Showcase Overlay */}
         {mergeShowcase && (
@@ -1320,14 +1770,14 @@ export const EquipmentSheet: React.FC = () => {
               className="animate-merge-pop flex w-full items-center justify-center gap-3 rounded-2xl border-[3px] border-[#ffe066] bg-gradient-to-r from-[#53199e] via-[#7c2ae8] to-[#53199e] px-4 py-3.5 shadow-[0_12px_32px_rgba(0,0,0,0.88)]"
             >
               <img
-                src={GEAR_META[mergeShowcase.slot].iconPath}
-                alt=""
-                className="h-14 w-14 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.75)]"
+                src={getGearIconPath(mergeShowcase)}
+                alt={getGearDisplayName(mergeShowcase)}
+                className="h-14 w-14 shrink-0 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.75)]"
               />
-              <div className="flex flex-col">
-                <span className="sc-text-stroke whitespace-nowrap text-base text-amber-200">
+              <div className="flex min-w-0 flex-col">
+                <span className="sc-text-stroke text-sm leading-tight break-keep text-amber-200">
                   升阶成功 · {TIER_META[mergeShowcase.tier].name}
-                  {GEAR_META[mergeShowcase.slot].name}!
+                  {getGearDisplayName(mergeShowcase)}!
                 </span>
                 <span className="sc-pill-stroke mt-0.5 whitespace-nowrap text-xs text-emerald-300">
                   +{computePieceStat(mergeShowcase)}{' '}
@@ -1347,17 +1797,89 @@ export const EquipmentSheet: React.FC = () => {
         )}
       </div>
 
+      {/* Set Resonance Bar + Shortcut to Summon S-Relics */}
+      <div
+        data-testid="gear-set-resonance-bar"
+        className="sc-card flex shrink-0 flex-col gap-1 px-2 py-1.5"
+      >
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="sc-pill-stroke whitespace-nowrap text-[10.5px] text-slate-200">
+            {renderEmojiSafeText('✨ 套装共鸣（凑齐2件/4件激活法则）')}
+          </span>
+          <button
+            type="button"
+            data-testid="btn-goto-summon-relics"
+            onClick={() => {
+              soundDirector.unlock();
+              soundDirector.playButtonUp();
+              setActiveTab('summon');
+            }}
+            className="sc-pill-stroke relative inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/80 bg-gradient-to-r from-[#6d28d9] via-[#9333ea] to-[#b45309] px-2.5 py-0.5 text-[10px] text-amber-100 shadow-xs after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] active:scale-95"
+          >
+            <span className="sc-emoji text-[10px]">🔮</span>
+            <span>前往神装祈愿 ›</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1">
+          {ALL_GEAR_SET_IDS.map((setId) => {
+            const setMeta = GEAR_SET_META[setId];
+            const cnt = setCounts[setId] ?? 0;
+            const is4Pc = cnt >= 4;
+            const is2Pc = cnt >= 2 && cnt < 4;
+
+            return (
+              <button
+                key={setId}
+                type="button"
+                data-testid={`gear-set-pill-${setId}`}
+                onClick={() => {
+                  soundDirector.unlock();
+                  soundDirector.playButtonUp();
+                  openQuickInspect(`gear_set:${setId}`);
+                }}
+                className={`relative flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1 transition-transform after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] active:scale-95 ${
+                  is4Pc
+                    ? 'border-[#ffe066] bg-gradient-to-b from-[#78350f] to-[#451a03] shadow-[0_0_10px_rgba(251,191,36,0.45)]'
+                    : is2Pc
+                      ? `${setMeta.badgeClass} shadow-[0_0_8px_rgba(56,189,248,0.28)]`
+                      : 'border-[#1a2340] bg-[#101629]/90 opacity-85'
+                }`}
+              >
+                <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] leading-none">
+                  <span className="sc-emoji text-[10px]">{setMeta.icon}</span>
+                  <span className="sc-pill-stroke text-white">
+                    {setMeta.shortName} {cnt}/4
+                  </span>
+                </span>
+                <span
+                  className={`sc-pill-stroke whitespace-nowrap rounded-full px-1.5 py-0.5 text-[8.5px] leading-none ${
+                    is4Pc
+                      ? 'bg-amber-400 text-white'
+                      : is2Pc
+                        ? 'bg-emerald-500 text-white'
+                        : 'bg-black/45 text-slate-300'
+                  }`}
+                >
+                  {is4Pc ? '4件套激活!' : is2Pc ? '2件套激活' : '套装详情 ›'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Center CTA Bar: 1-Tap 3-in-1 Merge + 100 Gem Treasure Chest */}
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid shrink-0 grid-cols-2 gap-2">
         <JuicyButton
           data-testid="btn-merge-three"
           variant={mergeCount > 0 ? 'purple' : 'slate'}
-          size="md"
+          size="sm"
           badgeCount={mergeCount}
           disabled={mergeCount === 0}
           onClick={handleMergeClick}
           className={`w-full ${mergeCount > 0 ? 'rounded-2xl ring-2 ring-amber-300/80' : ''}`}
-          faceClassName="px-2.5 whitespace-nowrap"
+          faceClassName="px-2.5 py-1.5 whitespace-nowrap"
           labelClassName="text-sm whitespace-nowrap"
         >
           <span className="sc-emoji">✨</span>
@@ -1367,22 +1889,22 @@ export const EquipmentSheet: React.FC = () => {
         <JuicyButton
           data-testid="btn-open-chest"
           variant={canAffordChest ? 'gold' : 'slate'}
-          size="md"
+          size="sm"
           disabled={!canAffordChest}
           onClick={handleOpenChestClick}
           className="w-full"
-          faceClassName="px-2.5 whitespace-nowrap"
+          faceClassName="px-2.5 py-1.5 whitespace-nowrap"
           labelClassName="text-sm whitespace-nowrap gap-1.5"
         >
           <img
             src="/assets/sprites/icon_chest_gold.png"
             alt=""
             aria-hidden="true"
-            className="h-6 w-6 shrink-0 object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)]"
+            className="h-5.5 w-5.5 shrink-0 object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)]"
           />
           <span>秘宝金箱</span>
           <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-xs">
-            <GemIcon size={13} />
+            <GemIcon size={12} />
             <span className="sc-pill-stroke text-sky-200">
               {chestGemCostNow === 0 ? '免费' : chestGemCostNow}
             </span>
@@ -1391,7 +1913,7 @@ export const EquipmentSheet: React.FC = () => {
       </div>
 
       {/* Bottom 40-Slot Vault Bag Grid with Capacity Bar & Batch Smelt / Sort Controls */}
-      <div className="sc-card flex min-h-0 flex-1 flex-col p-2.5">
+      <div className="sc-card flex min-h-0 flex-1 flex-col p-2">
         {/* Top Row: Explicit 40-Slot Capacity Pill + [🧹 一键熔炼] + [↕️ 整理] */}
         <div className="mb-1.5 flex items-center justify-between gap-1.5">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -1467,7 +1989,7 @@ export const EquipmentSheet: React.FC = () => {
         </div>
 
         {/* 5-Column Bag Grid */}
-        <div className="grid flex-1 grid-cols-5 content-start gap-2 overflow-y-auto pr-0.5">
+        <div className="grid flex-1 grid-cols-5 content-start gap-1.5 overflow-y-auto pr-0.5">
           {Array.from({ length: bagDisplaySlots }).map((_, idx) => {
             const item = save.inventory[idx];
             if (!item) {
@@ -1479,12 +2001,16 @@ export const EquipmentSheet: React.FC = () => {
               );
             }
             const tierStyle = TIER_CARD_STYLES[item.tier];
-            const meta = GEAR_META[item.slot];
-            const highlightMerge = !item.locked && mergeableKeys.has(`${item.slot}_${item.tier}`);
+            const displayName = getGearDisplayName(item);
+            const iconPath = getGearIconPath(item);
+            const highlightMerge =
+              !item.locked && !item.relicId && mergeableKeys.has(`${item.slot}_${item.tier}`);
             const curEq = save.equipped[item.slot];
             const isBetterThanEquipped =
               computePieceStat({ ...item, level: Math.max(item.level, curEq.level) }) >
               computePieceStat(curEq);
+            const showSetIcon =
+              (item.tier >= 2 || Boolean(item.relicId)) && Boolean(item.setId);
 
             return (
               <button
@@ -1497,38 +2023,61 @@ export const EquipmentSheet: React.FC = () => {
                   setSelectedBagUid(item.uid);
                 }}
                 className={`relative flex aspect-square cursor-pointer items-center justify-center rounded-xl border-2 bg-gradient-to-b p-1.5 transition-transform active:scale-92 ${tierStyle.bg} ${tierStyle.border} ${
-                  highlightMerge ? 'ring-2 ring-amber-300' : ''
+                  item.relicId
+                    ? 'ring-2 ring-[#ffe066]'
+                    : highlightMerge
+                      ? 'ring-2 ring-amber-300'
+                      : ''
                 }`}
               >
                 <img
-                  src={meta.iconPath}
-                  alt={meta.name}
+                  src={iconPath}
+                  alt={displayName}
                   className="h-9 w-9 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
                 />
+
+                {/* Top-Left: Lock or Level */}
                 {item.locked ? (
                   <span
                     title="已锁定保护"
-                    className="sc-emoji absolute top-0.5 left-0.5 rounded-full bg-black/65 px-0.5 text-[11px] leading-none"
+                    className="sc-emoji absolute top-0.5 left-0.5 rounded-full bg-black/65 px-0.5 text-[10px] leading-none"
                   >
                     🔒
                   </span>
                 ) : (
-                  <span className="sc-pill-stroke absolute top-0.5 left-1 text-[10px]">
+                  <span className="sc-pill-stroke absolute top-0.5 left-1 text-[9.5px] leading-none">
                     Lv.{item.level}
                   </span>
                 )}
-                {item.locked && (
-                  <span className="sc-pill-stroke absolute bottom-0.5 left-1 text-[9px] text-amber-200">
+
+                {/* Top-Right: S神装 Micro-Badge or Merge Pip */}
+                {item.relicId ? (
+                  <span className="sc-pill-stroke absolute top-0.5 right-0.5 whitespace-nowrap rounded-full border border-[#ffe066] bg-gradient-to-r from-[#dc2626] via-[#d97706] to-[#dc2626] px-1 py-0.5 text-[7.5px] leading-none text-amber-100 shadow">
+                    S神装
+                  </span>
+                ) : highlightMerge ? (
+                  <span className="animate-badge-pip absolute -top-1 -right-1 h-3 w-3 rounded-full border border-black bg-amber-300" />
+                ) : null}
+
+                {/* Bottom-Left: Set Icon (Tier 2+ / Relic) or Locked Level */}
+                {showSetIcon && item.setId ? (
+                  <span
+                    title={GEAR_SET_META[item.setId].name}
+                    className="sc-emoji absolute bottom-0.5 left-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-black/80 bg-[#0d1326]/92 text-[9px] leading-none"
+                  >
+                    {GEAR_SET_META[item.setId].icon}
+                  </span>
+                ) : item.locked ? (
+                  <span className="sc-pill-stroke absolute bottom-0.5 left-1 text-[9px] leading-none text-amber-200">
                     Lv.{item.level}
                   </span>
-                )}
+                ) : null}
+
+                {/* Bottom-Right: Stronger Upgrade Indicator */}
                 {isBetterThanEquipped && (
-                  <span className="sc-pill-stroke absolute right-0.5 bottom-0.5 whitespace-nowrap rounded bg-emerald-600 px-1 text-[9px] leading-tight text-white">
+                  <span className="sc-pill-stroke absolute right-0.5 bottom-0.5 whitespace-nowrap rounded bg-emerald-600 px-1 text-[8.5px] leading-tight text-white">
                     ▲更强
                   </span>
-                )}
-                {highlightMerge && (
-                  <span className="animate-badge-pip absolute -top-1 -right-1 h-3 w-3 rounded-full border border-black bg-amber-300" />
                 )}
               </button>
             );
@@ -1536,29 +2085,60 @@ export const EquipmentSheet: React.FC = () => {
         </div>
       </div>
 
-      {/* Sub-Modal 1: Equipped Slot Detail & +1 / +5 Upgrade Modal */}
+      {/* Sub-Modal 1: Equipped Slot Detail, Reforge/Convert & +1 / +5 Upgrade Modal */}
       {detailSlot !== null && (
         <GearDetailModal
           slot={detailSlot}
           item={save.equipped[detailSlot]}
           gold={save.gold}
+          crystals={save.crystals}
+          setCounts={setCounts}
+          forgeFlashTick={forgeFlashTick}
           onClose={() => setDetailSlot(null)}
-          onOpenCodexInspect={(slot) => {
+          onOpenCodexInspect={(eqItem) => {
             soundDirector.unlock();
             soundDirector.playButtonUp();
-            openQuickInspect(`gear:${slot}`);
+            openQuickInspect(
+              eqItem.relicId ? `relic_gear:${eqItem.relicId}` : `gear:${eqItem.slot}`,
+            );
           }}
+          onInspectSet={(setId) => {
+            soundDirector.unlock();
+            soundDirector.playButtonUp();
+            openQuickInspect(`gear_set:${setId}`);
+          }}
+          onReforgeAffixes={() =>
+            handleReforgeTarget({ location: 'equipped', slot: detailSlot })
+          }
+          onConvertSet={() =>
+            handleConvertSetTarget({ location: 'equipped', slot: detailSlot })
+          }
           onUpgrade={handleDetailUpgrade}
           upgradeFlashText={detailUpgradeFlash}
         />
       )}
 
-      {/* Sub-Modal 2: Bag Item Side-by-Side Compare / Lock / Equip / Single Smelt Modal */}
+      {/* Sub-Modal 2: Bag Item Side-by-Side Compare / Reforge / Convert / Lock / Equip / Smelt */}
       {selectedBagItem !== null && (
         <BagCompareModal
           bagItem={selectedBagItem}
           equippedItem={save.equipped[selectedBagItem.slot]}
+          gold={save.gold}
+          crystals={save.crystals}
+          setCounts={setCounts}
+          forgeFlashTick={forgeFlashTick}
           onClose={() => setSelectedBagUid(null)}
+          onInspectSet={(setId) => {
+            soundDirector.unlock();
+            soundDirector.playButtonUp();
+            openQuickInspect(`gear_set:${setId}`);
+          }}
+          onReforgeAffixes={() =>
+            handleReforgeTarget({ location: 'bag', uid: selectedBagItem.uid })
+          }
+          onConvertSet={() =>
+            handleConvertSetTarget({ location: 'bag', uid: selectedBagItem.uid })
+          }
           onToggleLock={handleBagToggleLock}
           onEquip={handleBagEquip}
           onSmelt={handleBagSmelt}
@@ -1629,13 +2209,15 @@ export const EquipmentSheet: React.FC = () => {
           ) : (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="animate-card-reveal relative z-10 flex w-full max-w-[306px] flex-col items-center rounded-3xl border-[3px] border-[#ffe066] bg-gradient-to-b from-[#2c385e] to-[#151b30] p-6 shadow-[0_16px_42px_rgba(0,0,0,0.88)]"
+              className="animate-card-reveal relative z-10 flex w-full max-w-[314px] flex-col items-center rounded-3xl border-[3px] border-[#ffe066] bg-gradient-to-b from-[#2c385e] to-[#151b30] p-6 shadow-[0_16px_42px_rgba(0,0,0,0.88)]"
             >
               <span
                 style={{ backgroundColor: TIER_META[chestReward.tier].colorHex }}
                 className="sc-pill-stroke mb-3 whitespace-nowrap rounded-full border-2 border-[#120c22] px-4 py-1 text-sm"
               >
-                {TIER_META[chestReward.tier].name}秘宝 · Lv.{chestReward.level}
+                {chestReward.relicId
+                  ? `S级传世神装 · Lv.${chestReward.level}`
+                  : `${TIER_META[chestReward.tier].name}秘宝 · Lv.${chestReward.level}`}
               </span>
 
               <div
@@ -1644,20 +2226,31 @@ export const EquipmentSheet: React.FC = () => {
                 } ${TIER_CARD_STYLES[chestReward.tier].border}`}
               >
                 <img
-                  src={GEAR_META[chestReward.slot].iconPath}
-                  alt={GEAR_META[chestReward.slot].name}
+                  src={getGearIconPath(chestReward)}
+                  alt={getGearDisplayName(chestReward)}
                   className="h-20 w-20 object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.72)]"
                 />
               </div>
 
-              <h3 className="sc-title-stroke mt-2 whitespace-nowrap text-2xl">
-                {GEAR_META[chestReward.slot].name}
+              <h3 className="sc-title-stroke mt-2 max-w-full truncate whitespace-nowrap text-2xl">
+                {getGearDisplayName(chestReward)}
               </h3>
 
               <span className="sc-pill-stroke mt-2 whitespace-nowrap rounded-full border border-emerald-950 bg-emerald-600 px-4 py-1 text-sm text-white">
                 +{chestRewardStat}{' '}
                 {GEAR_META[chestReward.slot].statType === 'atk' ? '攻击力' : '生命上限'}
               </span>
+
+              {chestReward.setId && (
+                <span
+                  className={`mt-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-3 py-0.5 text-xs font-extrabold ${GEAR_SET_META[chestReward.setId].badgeClass}`}
+                >
+                  <span className="sc-emoji text-xs">
+                    {GEAR_SET_META[chestReward.setId].icon}
+                  </span>
+                  <span>{GEAR_SET_META[chestReward.setId].name}</span>
+                </span>
+              )}
 
               {chestReward.tier >= 3 && (
                 <span
@@ -1703,13 +2296,17 @@ export const EquipmentSheet: React.FC = () => {
                   <span className="sc-emoji text-[10px]">♻️</span>
                   <span className="sc-pill-stroke text-purple-200">满包自动熔炼绿装</span>
                   <CoinIcon size={11} />
-                  <span className="sc-pill-stroke text-amber-200">+{chestAutoSmeltedInfo.gold}</span>
+                  <span className="sc-pill-stroke text-amber-200">
+                    +{chestAutoSmeltedInfo.gold}
+                  </span>
                   <CrystalIcon size={11} />
-                  <span className="sc-pill-stroke text-fuchsia-200">+{chestAutoSmeltedInfo.crystals}</span>
+                  <span className="sc-pill-stroke text-fuchsia-200">
+                    +{chestAutoSmeltedInfo.crystals}
+                  </span>
                 </span>
               )}
 
-              <div className="mt-5 flex w-full flex-col gap-2">
+              <div className="mt-4 flex w-full flex-col gap-2">
                 <JuicyButton
                   data-testid="btn-claim-chest"
                   variant="gold"

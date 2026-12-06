@@ -171,6 +171,28 @@ function getDedupedEntryTags(entry: CodexEntryDef): string[] {
   });
 }
 
+function getConciseCardSubtitle(entry: CodexEntryDef): string {
+  if (entry.id.startsWith('mage:')) {
+    const segs = entry.subtitle.split(/\s*·\s*/);
+    return segs[1] ?? entry.subtitle.replace(/^★+\s*/, '');
+  }
+  if (entry.id.startsWith('relic_gear:')) {
+    const segs = entry.subtitle.split(/\s*·\s*/);
+    return segs[1] ?? segs[0] ?? entry.subtitle;
+  }
+  if (entry.id.startsWith('keystone:')) {
+    return entry.subtitle.replace(/^.*系(?=终极)/, '') || entry.subtitle;
+  }
+  if (entry.id.startsWith('event:') && entry.statChips[0]?.label) {
+    return `可选：${entry.statChips[0].label}`;
+  }
+  const cleaned = entry.subtitle
+    .replace(/^★+\s*/, '')
+    .replace(/^2件：/, '2件 ')
+    .replace(/^主属性：/, '主属性 ');
+  return cleaned.split(/\s*(?:·|，|；|：|\s\+\s|并)\s*/)[0] || cleaned;
+}
+
 export interface CodexModalProps {
   onClose?: () => void;
 }
@@ -426,7 +448,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
           size="icon"
           aria-label="关闭百科"
           onClick={handleClose}
-          className="min-h-[44px] min-w-[44px] shrink-0 whitespace-nowrap"
+          className="min-h-[46px] min-w-[46px] shrink-0 whitespace-nowrap"
           faceClassName="whitespace-nowrap"
           labelClassName="whitespace-nowrap"
         >
@@ -461,7 +483,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
           <div className="flex min-w-0 items-center gap-1.5">
             <GemIcon size={18} />
             <span className="sc-pill-stroke truncate text-xs text-amber-200">
-              待领图鉴圣晶 · {unclaimedCount} 项就绪
+              待领图鉴宝石 · {unclaimedCount} 项就绪
             </span>
           </div>
           <JuicyButton
@@ -485,15 +507,15 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
       {/* ====================================================================
           2. CROSS-CATEGORY REAL-TIME FUZZY SEARCH BAR
          ==================================================================== */}
-      <div className="flex shrink-0 items-center gap-1.5 rounded-2xl border-2 border-[#120c22] bg-[#11182d] px-2.5 py-1.5 shadow-[inset_0_2px_4px_rgba(0,0,0,0.55),0_3px_0_#0a0d1a]">
+      <div className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-2xl border-2 border-[#120c22] bg-[#11182d] px-2.5 py-1.5 shadow-[inset_0_2px_4px_rgba(0,0,0,0.55),0_3px_0_#0a0d1a]">
         <span className="sc-emoji shrink-0 text-sm">🔍</span>
         <input
           type="text"
           data-testid="codex-search-input"
           value={codexSearchQuery}
           onChange={(e) => setCodexSearchQuery(e.target.value)}
-          placeholder="搜索魔球 / 元素反应 / 魔物弱点 / 英灵 / 礼装..."
-          className="min-w-0 flex-1 bg-transparent text-xs font-bold text-slate-100 placeholder-slate-400/80 outline-none"
+          placeholder="搜索魔球 / 反应 / 首领韧性 / 法师 / 神装 / 遗物..."
+          className="min-h-[36px] min-w-0 flex-1 bg-transparent text-xs font-bold text-slate-100 placeholder-slate-400/80 outline-none"
         />
         {codexSearchQuery.length > 0 && (
           <button
@@ -504,7 +526,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
               soundDirector.playButtonUp();
               setCodexSearchQuery('');
             }}
-            className="sc-pill-stroke inline-flex shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-full border border-[#120c22] bg-gradient-to-b from-slate-600 to-slate-800 px-2 py-0.5 text-[11px] text-slate-100 active:scale-95"
+            className="sc-pill-stroke relative inline-flex min-h-[30px] shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-full border border-[#120c22] bg-gradient-to-b from-slate-600 to-slate-800 px-2.5 py-0.5 text-[11px] text-slate-100 after:absolute after:-inset-2 after:content-[''] active:scale-95"
           >
             ✕ 清空
           </button>
@@ -600,10 +622,10 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
                       </span>
                     ))}
                   </div>
-                  <h3 className="sc-text-stroke truncate text-base text-white">
+                  <h3 className="sc-text-stroke text-base leading-tight break-keep text-white">
                     {renderEmojiSafeText(selectedEntry.title)}
                   </h3>
-                  <p className="line-clamp-2 text-xs font-bold leading-snug text-slate-200/95">
+                  <p className="text-xs font-bold leading-snug break-keep text-slate-200/95">
                     {renderEmojiSafeText(selectedEntry.subtitle)}
                   </p>
                 </div>
@@ -618,7 +640,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
                   soundDirector.playButtonUp();
                   openCodex(codexCategory, null);
                 }}
-                className="sc-pill-stroke shrink-0 cursor-pointer whitespace-nowrap rounded-xl border-2 border-[#120c22] bg-[#1a223c] px-2 py-1 text-[11px] text-slate-200 shadow-[0_2px_0_#090c18] active:scale-95"
+                className="sc-pill-stroke flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border-2 border-[#120c22] bg-[#1a223c] px-3 py-1 text-[11px] text-slate-200 shadow-[0_2px_0_#090c18] active:scale-95"
               >
                 ▲ 收起
               </button>
@@ -628,35 +650,35 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
             {selectedEntry.formula && (
               <div
                 data-testid="codex-detail-formula"
-                className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)] items-center gap-1 rounded-xl border-2 border-[#120c22] bg-[#0b1022]/90 p-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.6)]"
+                className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)] items-stretch gap-1 rounded-xl border-2 border-[#120c22] bg-[#0b1022]/90 p-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.6)]"
               >
-                <div className="flex min-w-0 flex-col items-center rounded-lg border border-white/10 bg-[#151e38] px-1.5 py-1 text-center">
+                <div className="flex min-w-0 flex-col items-center justify-center rounded-lg border border-white/10 bg-[#151e38] px-1.5 py-1 text-center">
                   <span className="sc-emoji text-xl leading-none">
                     {selectedEntry.formula.leftIcon}
                   </span>
-                  <span className="mt-1 w-full truncate text-[10px] font-extrabold text-slate-200">
+                  <span className="mt-1 w-full break-keep text-center text-[10px] leading-tight font-extrabold text-slate-200">
                     {renderEmojiSafeText(selectedEntry.formula.leftLabel)}
                   </span>
                 </div>
 
-                <span className="sc-pill-stroke shrink-0 text-sm text-amber-300">+</span>
+                <span className="sc-pill-stroke shrink-0 self-center text-sm text-amber-300">+</span>
 
-                <div className="flex min-w-0 flex-col items-center rounded-lg border border-white/10 bg-[#151e38] px-1.5 py-1 text-center">
+                <div className="flex min-w-0 flex-col items-center justify-center rounded-lg border border-white/10 bg-[#151e38] px-1.5 py-1 text-center">
                   <span className="sc-emoji text-xl leading-none">
                     {selectedEntry.formula.rightIcon}
                   </span>
-                  <span className="mt-1 w-full truncate text-[10px] font-extrabold text-slate-200">
+                  <span className="mt-1 w-full break-keep text-center text-[10px] leading-tight font-extrabold text-slate-200">
                     {renderEmojiSafeText(selectedEntry.formula.rightLabel)}
                   </span>
                 </div>
 
-                <span className="sc-pill-stroke shrink-0 text-sm text-cyan-300">➔</span>
+                <span className="sc-pill-stroke shrink-0 self-center text-sm text-cyan-300">➔</span>
 
-                <div className="flex min-w-0 flex-col items-center rounded-lg border-2 border-amber-400/75 bg-gradient-to-b from-amber-500/25 to-purple-900/50 px-1.5 py-1 text-center shadow-[0_0_12px_rgba(251,191,36,0.22)]">
+                <div className="flex min-w-0 flex-col items-center justify-center rounded-lg border-2 border-amber-400/75 bg-gradient-to-b from-amber-500/25 to-purple-900/50 px-1.5 py-1 text-center shadow-[0_0_12px_rgba(251,191,36,0.22)]">
                   <span className="sc-emoji text-xl leading-none">
                     {selectedEntry.formula.resultIcon}
                   </span>
-                  <span className="mt-1 w-full truncate text-[10px] font-black text-amber-200">
+                  <span className="mt-1 w-full break-keep text-center text-[10px] leading-tight font-black text-amber-200">
                     {renderEmojiSafeText(selectedEntry.formula.resultLabel)}
                   </span>
                 </div>
@@ -751,7 +773,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
               未找到匹配的秘术词条
             </p>
             <p className="text-xs font-bold text-slate-400">
-              试试搜索「融化」「超新星」「兽人」「贞德」或清空关键词
+              试试搜索「融化」「坍缩新星」「韧性」「瑟琳」「虫洞」或清空关键词
             </p>
           </div>
         ) : (
@@ -769,35 +791,35 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
                   type="button"
                   data-testid={`codex-entry-${entry.id}`}
                   onClick={() => handleSelectEntry(entry)}
-                  className={`relative flex min-w-0 cursor-pointer flex-col gap-1.5 overflow-hidden whitespace-nowrap rounded-2xl border-2 bg-gradient-to-b p-2 text-left transition-transform duration-150 active:scale-[0.98] ${rarity.cardBg} ${
+                  className={`relative flex min-w-0 cursor-pointer flex-col justify-between gap-1.5 overflow-hidden rounded-2xl border-2 bg-gradient-to-b p-2 text-left transition-transform duration-150 active:scale-[0.98] ${rarity.cardBg} ${
                     isSelected
                       ? 'border-amber-300 ring-2 ring-amber-300/80 brightness-110'
                       : rarity.cardBorder
                   } ${rarity.glowShadow}`}
                 >
-                  {/* Top-Right Unclaimed +10💎 Corner Badge */}
-                  {isUnclaimed && (
-                    <span className="animate-badge-pip pointer-events-none absolute top-1.5 right-1.5 z-10 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border border-[#120c22] bg-gradient-to-b from-amber-300 to-amber-600 px-1.5 py-0.5 text-[10px] shadow">
-                      <span className="sc-pill-stroke text-white">
-                        +{CODEX_DISCOVERY_GEM_REWARD}
-                      </span>
-                      <span className="sc-emoji text-[10px]">💎</span>
-                    </span>
-                  )}
-
-                  {/* Card Top: Artwork / Emoji + Title & Rarity Tag */}
-                  <div className="flex min-w-0 items-center gap-2">
+                  {/* Card Top: Artwork / Emoji + Rarity/Reward Header & Full Title */}
+                  <div className="flex min-w-0 items-start gap-2">
                     <EntryThumb entry={entry} size="card" dimmed={!isDiscovered} />
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span
-                        className={`sc-pill-stroke w-fit rounded-full border border-[#120c22] px-1.5 py-0.2 text-[9px] ${rarity.badgeClass}`}
-                      >
-                        {rarity.label}
-                      </span>
-                      <span className="sc-pill-stroke truncate text-xs text-white">
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`sc-pill-stroke shrink-0 rounded-full border border-[#120c22] px-1.5 py-0.5 text-[9px] leading-none ${rarity.badgeClass}`}
+                        >
+                          {rarity.label}
+                        </span>
+                        {isUnclaimed && (
+                          <span className="animate-badge-pip pointer-events-none inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[#120c22] bg-gradient-to-b from-amber-300 to-amber-600 px-1.5 py-0.5 text-[9.5px] leading-none shadow">
+                            <span className="sc-pill-stroke text-white">
+                              +{CODEX_DISCOVERY_GEM_REWARD}
+                            </span>
+                            <span className="sc-emoji text-[9.5px]">💎</span>
+                          </span>
+                        )}
+                      </div>
+                      <span className="sc-pill-stroke text-[11px] leading-tight break-keep text-white">
                         {renderEmojiSafeText(entry.title)}
                       </span>
-                      <span className="truncate text-[10px] font-bold text-slate-300/95">
+                      <span className="line-clamp-1 text-[10px] font-bold leading-tight break-keep text-slate-300/95">
                         {renderEmojiSafeText(primaryTag)}
                       </span>
                     </div>
@@ -805,19 +827,17 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
 
                   {/* Card Footer: Zero-Frustration Study CTA or Concise Subtitle Chip */}
                   {!isDiscovered ? (
-                    <div className="flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/80 bg-gradient-to-r from-amber-500/30 via-purple-600/35 to-amber-500/30 px-2 py-1">
+                    <div className="flex w-full items-center justify-center gap-1 rounded-xl border border-amber-300/80 bg-gradient-to-r from-amber-500/30 via-purple-600/35 to-amber-500/30 px-2 py-1">
                       <span className="sc-emoji text-[11px]">🔍</span>
-                      <span className="sc-pill-stroke text-[10px] text-amber-200">
+                      <span className="sc-pill-stroke text-[10px] leading-tight break-keep text-amber-200">
                         研读点亮 +{CODEX_DISCOVERY_GEM_REWARD}
                       </span>
                       <span className="sc-emoji text-[11px]">💎</span>
                     </div>
                   ) : (
                     <div className="flex w-full items-center justify-between gap-1 rounded-xl border border-white/10 bg-black/35 px-2 py-1">
-                      <span className="min-w-0 flex-1 truncate text-[10px] font-bold text-cyan-200/90">
-                        {renderEmojiSafeText(
-                          entry.subtitle.split(/\s*·\s*|，/)[0] || entry.subtitle,
-                        )}
+                      <span className="min-w-0 flex-1 line-clamp-1 text-[10px] font-bold leading-tight break-keep text-cyan-200/90">
+                        {renderEmojiSafeText(getConciseCardSubtitle(entry))}
                       </span>
                       <span className="sc-pill-stroke shrink-0 text-[10px] text-amber-300">
                         {isSelected ? '检视中' : '详情▸'}

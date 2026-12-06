@@ -11,7 +11,12 @@ import {
   type TalentNodeId,
   TOTAL_CAMPAIGN_CHAPTERS,
 } from './contracts';
-import { CRAFT_ESSENCE_META, computeServantBonusStats } from './servantCatalog';
+import {
+  GEAR_SET_META,
+  RELIC_GEAR_META,
+  computeEquippedSetCounts,
+  computeMageBonusStats,
+} from './mageArsenalCatalog';
 
 export interface RealmConfig {
   id: number;
@@ -231,7 +236,7 @@ export const MODIFIER_META: Record<
   shield_fortress: {
     name: '铁壁防线',
     icon: '🛡️',
-    descChip: '重盾阵·背刺160%',
+    descChip: '重盾阵·背刺170%',
     colorClass: 'bg-rose-700/90 text-rose-100',
   },
 };
@@ -425,18 +430,21 @@ function buildSingleChapterConfig(id: number): ChapterConfig {
           ? matchedTitles[(clampedId + bossTierIdx) % 4]!
           : MONSTER_META[bossKind].name;
 
-  // 第1章严格 hpMult=1.0, atkMult=1.0 保护引导序章与首章TTK测试；
-  // 第2章起立即阶跃至正常挑战水平 (hpMult=1.85+, atkMult=1.28+)，杜绝初始升装后战力倒挂碾压！
-  const milestoneBump = stageIdx === 20 ? 1.18 : stageIdx === 10 ? 1.1 : 1.0;
+  // 第1章严格 hpMult=1.0, atkMult=1.0 保护可跳过引导序章与首章基础测试；
+  // 第2章起立即拉升至硬核挑战强度 (hpMult=2.65+, atkMult=1.48+)，配合波次复利成长与精英词缀杜绝无脑碾压！
+  const milestoneBump = stageIdx === 20 ? 1.22 : stageIdx === 10 ? 1.12 : 1.0;
   let hpMult = 1.0;
   let atkMult = 1.0;
   if (clampedId >= 2) {
     const m = clampedId - 2;
     hpMult = Number(
-      ((1.85 + m * 0.44 + Math.pow(m, 1.5) * 0.068) * milestoneBump).toFixed(2),
+      ((2.65 + m * 0.68 + Math.pow(m, 1.58) * 0.11) * milestoneBump).toFixed(2),
     );
     atkMult = Number(
-      ((1.28 + m * 0.16 + Math.pow(m, 1.3) * 0.022) * (stageIdx === 20 ? 1.1 : 1)).toFixed(2),
+      (
+        (1.48 + m * 0.22 + Math.pow(m, 1.35) * 0.032) *
+        (stageIdx === 20 ? 1.15 : stageIdx === 10 ? 1.08 : 1)
+      ).toFixed(2),
     );
   }
 
@@ -617,7 +625,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     id: 'combo_god_lance',
     title: '弑神穿云',
     deltaChip: '觉醒·破盾锁头',
-    subChip: '🔩+🎯 220%贯杀',
+    subChip: '🔩+🎯 首领220%破盾',
     icon: '🏹',
     archetype: 'mythic',
     isAwakeningCombo: true,
@@ -1014,17 +1022,35 @@ const BASE_NAKED_HERO_ATK = 60;
 const BASE_NAKED_HERO_HP = 620;
 const GEAR_SLOTS: GearSlotId[] = ['staff', 'robe', 'ring', 'crown', 'bracer', 'boots'];
 
+export function getGearDisplayName(item: GearItemData): string {
+  if (item.relicId && RELIC_GEAR_META[item.relicId]) {
+    return RELIC_GEAR_META[item.relicId].name;
+  }
+  const setPrefix = item.setId ? `${GEAR_SET_META[item.setId].shortName}·` : '';
+  return `${setPrefix}${GEAR_META[item.slot].name}`;
+}
+
+export function getGearIconPath(item: GearItemData): string {
+  if (item.relicId && RELIC_GEAR_META[item.relicId]) {
+    return RELIC_GEAR_META[item.relicId].spritePath;
+  }
+  return GEAR_META[item.slot].iconPath;
+}
+
 export function computePieceStat(item: GearItemData): number {
   const meta = GEAR_META[item.slot];
   const tierMeta = TIER_META[item.tier] ?? TIER_META[1];
   const safeLevel = Math.max(1, item.level);
   const levelMult = 1 + (safeLevel - 1) * 0.15;
-  return Math.round(meta.baseStat * tierMeta.mult * levelMult);
+  const relicMult = item.relicId ? 1.25 : 1.0;
+  return Math.round(meta.baseStat * tierMeta.mult * levelMult * relicMult);
 }
 
 export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxHp: number } {
   let atk = BASE_NAKED_HERO_ATK + (save.talents?.might ?? 0) * 14;
   let maxHp = BASE_NAKED_HERO_HP + (save.talents?.vitality ?? 0) * 130;
+  let bonusAtkPct = 0;
+  let bonusHpPct = 0;
 
   for (const slot of GEAR_SLOTS) {
     const piece = save.equipped[slot];
@@ -1035,40 +1061,56 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
     } else {
       maxHp += stat;
     }
-  }
-
-  // 出战星界英灵与概念礼装平面属性加成 (Lv.1/0破英灵为 +0/+0，严格保护新手开局 100/1000 基准！)
-  if (save.activeServantId && save.servants?.[save.activeServantId]) {
-    const svBonus = computeServantBonusStats(save.servants[save.activeServantId]);
-    atk += svBonus.atk;
-    maxHp += svBonus.hp;
-  }
-  if (save.equippedCeUid && Array.isArray(save.craftEssences)) {
-    const eqCe = save.craftEssences.find((c) => c.uid === save.equippedCeUid);
-    if (eqCe) {
-      const ceMeta = CRAFT_ESSENCE_META[eqCe.ceId];
-      if (ceMeta) {
-        const ceSteps = Math.max(0, eqCe.level - 1) + (eqCe.limitBreak - 1) * 2;
-        atk += ceSteps * ceMeta.atkPerLevel;
-        maxHp += ceSteps * ceMeta.hpPerLevel;
+    if (Array.isArray(piece.affixes)) {
+      for (const af of piece.affixes) {
+        if (af.kind === 'atk_pct') {
+          bonusAtkPct += af.value;
+        }
       }
     }
   }
 
-  // 随身出战魔宠被动加成（Lv.1 起，但保持新手初始未升级Lv.1时若全部0级天赋仍贴合 ~100/1120 区间；注意为保证第1章初始手感一致，Lv.1冰晶幼龙提供 0% 基础膨胀，每升1级 +5% 全属性，且 flame_fox / gold_slime 提供百分比增幅！）
-  const activePet = save.activePetId ?? 'ice_dragon';
-  const petLv = Math.max(1, save.unlockedPets?.[activePet] ?? 1);
-  const petLevelScale = 1 + (petLv - 1) * 0.05;
+  // 出战秘术法师角色等级与升星属性加成（初始星辉学徒 Lv.1 / ★1 为 +0/+0，100%保护 100/1000 新手基准）
+  const activeMageId = save.activeMageId ?? 'arcane_apprentice';
+  const mageState = save.mages?.[activeMageId];
+  if (mageState) {
+    const mageBonus = computeMageBonusStats(mageState);
+    atk += mageBonus.atk;
+    maxHp += mageBonus.hp;
+  }
 
-  if (activePet === 'flame_fox') {
-    atk = Math.round(atk * (1.14 * petLevelScale));
-    maxHp = Math.round(maxHp * petLevelScale);
-  } else if (activePet === 'gold_slime') {
-    atk = Math.round(atk * petLevelScale);
-    maxHp = Math.round(maxHp * (1.08 * petLevelScale));
-  } else {
-    atk = Math.round(atk * petLevelScale);
-    maxHp = Math.round(maxHp * petLevelScale);
+  // 6件套装备套装 2件共鸣面板加成
+  const setCounts = computeEquippedSetCounts(save.equipped);
+  if (setCounts.inferno_core >= 2) {
+    bonusAtkPct += 0.08;
+  }
+  if (setCounts.frost_soul >= 2) {
+    bonusHpPct += 0.1;
+  }
+
+  if (bonusAtkPct > 0) {
+    atk = Math.round(atk * (1 + bonusAtkPct));
+  }
+  if (bonusHpPct > 0) {
+    maxHp = Math.round(maxHp * (1 + bonusHpPct));
+  }
+
+  // 随身出战魔宠被动加成（Lv.1 冰晶幼龙保持 1.0x 基准；显式 null 时为 1.0x）
+  if (save.activePetId !== null) {
+    const activePet = save.activePetId ?? 'ice_dragon';
+    const petLv = Math.max(1, save.unlockedPets?.[activePet] ?? 1);
+    const petLevelScale = 1 + (petLv - 1) * 0.05;
+
+    if (activePet === 'flame_fox') {
+      atk = Math.round(atk * (1.14 * petLevelScale));
+      maxHp = Math.round(maxHp * petLevelScale);
+    } else if (activePet === 'gold_slime') {
+      atk = Math.round(atk * petLevelScale);
+      maxHp = Math.round(maxHp * (1.08 * petLevelScale));
+    } else {
+      atk = Math.round(atk * petLevelScale);
+      maxHp = Math.round(maxHp * petLevelScale);
+    }
   }
 
   return { atk, maxHp };

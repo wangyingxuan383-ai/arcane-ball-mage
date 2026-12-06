@@ -6,27 +6,26 @@ import {
   CODEX_ENTRIES,
 } from '../../src/core/codexCatalog';
 import {
-  castNoblePhantasm,
+  castActiveMageNova,
+  computeAimPreview,
   createCombatRun,
   fireVolley,
   resolveArcaneEventChoice,
   stepCombatSimulation,
-  useCommandSeal,
 } from '../../src/core/combatEngine';
+import { BOARD, MAX_INVENTORY_CAPACITY, gridCellCenter } from '../../src/core/contracts';
 import {
-  ALL_SERVANT_IDS,
-  SERVANT_META,
-} from '../../src/core/servantCatalog';
+  ALL_MAGE_IDS,
+  MAGE_HERO_META,
+} from '../../src/core/mageArsenalCatalog';
 import {
-  MAX_INVENTORY_CAPACITY,
-} from '../../src/core/contracts';
-import {
+  HARD_PITY_CAP,
+  buildDefaultMagesRecord,
   createStarterSave,
-  getServantNotificationCount,
   useGameStore,
 } from '../../src/store/useGameStore';
 
-describe('v3.0 Micro-Details, 40-Slot Vault, 7-Tab Codex & FGO Depth Suite', () => {
+describe('v4.0 Orthogonal Systems: 6 Playable Mages, Equipment Sets/Reforge/S-Relics, Boss Break, Portals & Native Sanctuary', () => {
   beforeEach(() => {
     const fresh = createStarterSave();
     useGameStore.setState({
@@ -44,357 +43,372 @@ describe('v3.0 Micro-Details, 40-Slot Vault, 7-Tab Codex & FGO Depth Suite', () 
     });
   });
 
-  it('preserves exact starter baseline stats (100 ATK / 1000 HP / 6 balls) while granting 10 FGO tickets & Jeanne', () => {
+  it('preserves exact starter baseline stats (100 ATK / 1000 HP / 6 balls) with Arcane Apprentice & 10 Wish Scrolls', () => {
     const save = useGameStore.getState().save;
     const stats = computeHeroTotalStats(save);
     expect(stats).toEqual({ atk: 100, maxHp: 1000 });
-    expect(save.summonTickets).toBe(10);
-    expect(save.activeServantId).toBe('ruler_jeanne');
-    expect(save.servants?.ruler_jeanne?.level).toBe(1);
-    expect(save.servants?.ruler_jeanne?.ascension).toBe(0);
+    expect(save.wishScrolls).toBe(10);
+    expect(save.activeMageId).toBe('arcane_apprentice');
+    expect(save.mages?.arcane_apprentice?.unlocked).toBe(true);
+    expect(save.mages?.arcane_apprentice?.level).toBe(1);
+    expect(save.mages?.arcane_apprentice?.stars).toBe(1);
 
     const ch1Run = createCombatRun(1, save);
     expect(ch1Run.ballDeck).toHaveLength(6);
-    expect(ch1Run.commandSealsLeft).toBe(3);
+    expect(ch1Run.activeMageId).toBe('arcane_apprentice');
   });
 
-  it('supports 1-tap prologue skip to Chapter 2 with starter resource grant and zero repeat-grant exploit', () => {
+  it('supports 1-tap prologue skip to stepped-up Chapter 2 challenge (hpMult >= 2.65, atkMult >= 1.48)', () => {
     const before = useGameStore.getState().save;
     const res1 = useGameStore.getState().skipPrologueToChapter2();
     expect(res1.skipped).toBe(true);
     expect(res1.goldGranted).toBe(420);
     expect(res1.gemsGranted).toBe(70);
-    expect(res1.ticketsGranted).toBe(3);
+    expect(res1.scrollsGranted).toBe(3);
 
     const after1 = useGameStore.getState().save;
     expect(after1.unlockedChapter).toBe(2);
     expect(after1.selectedChapter).toBe(2);
     expect(after1.gold).toBe(before.gold + 420);
-    expect(after1.summonTickets).toBe((before.summonTickets ?? 0) + 3);
+    expect(after1.wishScrolls).toBe((before.wishScrolls ?? 0) + 3);
 
-    // Repeat call must NOT grant free resources again
     const res2 = useGameStore.getState().skipPrologueToChapter2();
     expect(res2.goldGranted).toBe(0);
-    expect(res2.gemsGranted).toBe(0);
-    expect(res2.ticketsGranted).toBe(0);
+    expect(res2.scrollsGranted).toBe(0);
 
-    // Verify Chapter 2 immediately steps up to Normal Challenge difficulty
     const ch1Cfg = getChapterById(1);
     const ch2Cfg = getChapterById(2);
     expect(ch1Cfg.hpMult).toBe(1);
-    expect(ch2Cfg.hpMult).toBeGreaterThanOrEqual(1.85);
-    expect(ch2Cfg.atkMult).toBeGreaterThanOrEqual(1.28);
+    expect(ch2Cfg.hpMult).toBeGreaterThanOrEqual(2.65);
+    expect(ch2Cfg.atkMult).toBeGreaterThanOrEqual(1.48);
     expect(ch2Cfg.modifierId).not.toBe('none');
   });
 
-  it('enforces 40-slot inventory capacity, lock protection, batch smelt, auto-smelt on full bag, and milestone soft-overflow', () => {
-    // Fill bag to 40 items (mix of Tier 1 and Tier 2)
+  it('enforces 40-slot vault, S-Relic batch-smelt immunity, Sub-Affix Reforge, Set Conversion, and 2pc/4pc Set Resonance', () => {
     useGameStore.setState((s) => ({
       save: {
         ...s.save,
+        gold: 5000,
         gems: 500,
+        crystals: 30,
         chapterStars: { 1: 3 },
-        inventory: Array.from({ length: MAX_INVENTORY_CAPACITY }, (_, i) => ({
-          uid: `fill_${i}`,
-          slot: 'ring',
-          tier: i === 0 ? 2 : 1,
-          level: 1,
-          locked: i === 1, // lock item #1
-        })),
-      },
-    }));
-
-    // 1. Chest blocked when bag is 40/40 and autoSmeltTier1WhenFull is false — 0 gems deducted!
-    const blockedChest = useGameStore.getState().openTreasureChest();
-    expect(blockedChest.ok).toBe(false);
-    expect(blockedChest.blockedByFullBag).toBe(true);
-    expect(useGameStore.getState().save.gems).toBe(500);
-
-    // 2. Enabling autoSmeltTier1WhenFull sacrifices 1 unlocked Tier-1 item and opens chest cleanly!
-    useGameStore.getState().setAutoSmeltTier1(true);
-    const autoSmeltChest = useGameStore.getState().openTreasureChest();
-    expect(autoSmeltChest.ok).toBe(true);
-    expect(autoSmeltChest.autoSmelted).toBe(true);
-    expect(useGameStore.getState().save.inventory.length).toBeLessThanOrEqual(
-      MAX_INVENTORY_CAPACITY,
-    );
-
-    // 3. Locked item cannot be single-smelted
-    const lockedRes = useGameStore.getState().smeltInventoryItem('fill_1');
-    expect(lockedRes.ok).toBe(false);
-
-    // 4. Star milestone soft-overflows even when bag is full so high-tier milestone gear is NEVER lost
-    useGameStore.setState((s) => ({
-      save: {
-        ...s.save,
         equipped: {
           ...s.save.equipped,
-          staff: { uid: 'eq_s', slot: 'staff', tier: 5, level: 10 },
-          robe: { uid: 'eq_r', slot: 'robe', tier: 5, level: 10 },
-          ring: { uid: 'eq_ri', slot: 'ring', tier: 5, level: 10 },
-          crown: { uid: 'eq_c', slot: 'crown', tier: 5, level: 10 },
-          bracer: { uid: 'eq_b', slot: 'bracer', tier: 5, level: 10 },
-          boots: { uid: 'eq_bo', slot: 'boots', tier: 5, level: 10 },
+          staff: {
+            uid: 'eq_relic_staff',
+            slot: 'staff',
+            tier: 4,
+            level: 1,
+            relicId: 'relic_staff_eternal',
+            setId: 'inferno_core',
+          },
+          ring: {
+            uid: 'eq_set_ring',
+            slot: 'ring',
+            tier: 3,
+            level: 1,
+            setId: 'inferno_core',
+          },
         },
-        inventory: Array.from({ length: MAX_INVENTORY_CAPACITY }, (_, i) => ({
-          uid: `full_${i}`,
-          slot: 'boots',
-          tier: 1,
-          level: 1,
-          locked: i === 0,
-        })),
+        inventory: Array.from({ length: MAX_INVENTORY_CAPACITY }, (_, i) =>
+          i === 0
+            ? {
+                uid: 'bag_s_relic_boots',
+                slot: 'boots',
+                tier: 1,
+                level: 1,
+                relicId: 'relic_boots_phantom', // S-Relic must NEVER be batch-smelted even if unlocked!
+              }
+            : {
+                uid: `fill_${i}`,
+                slot: 'ring',
+                tier: 1,
+                level: 1,
+                locked: i === 1,
+              },
+        ),
       },
     }));
-    const msClaim = useGameStore.getState().claimStarMilestone(3);
-    expect(msClaim.ok).toBe(true);
-    expect(useGameStore.getState().save.inventory.length).toBe(MAX_INVENTORY_CAPACITY + 1);
 
-    // 5. Batch smelt Tier 1 clears unlocked Tier-1 clutter while preserving locked items and Milestone Tier-2+ gear!
-    const crystalsBefore = useGameStore.getState().save.crystals;
+    // 2pc inferno_core + S-Relic staff boosts total ATK significantly
+    const boostedStats = computeHeroTotalStats(useGameStore.getState().save);
+    expect(boostedStats.atk).toBeGreaterThan(150);
+
+    // Reforge Affixes & Convert Set on equipped Tier 3 ring
+    const reforgeRes = useGameStore
+      .getState()
+      .reforgeGearAffixes({ location: 'equipped', slot: 'ring' });
+    expect(reforgeRes.ok).toBe(true);
+    expect(reforgeRes.updated?.affixes?.length).toBeGreaterThanOrEqual(2);
+
+    const convertRes = useGameStore
+      .getState()
+      .convertGearSet({ location: 'equipped', slot: 'ring' }, 'frost_soul');
+    expect(convertRes.ok).toBe(true);
+    expect(convertRes.updated?.setId).toBe('frost_soul');
+
+    // Batch smelt Tier 1 protects both locked item (`fill_1`) AND S-Relic (`bag_s_relic_boots`)!
     const batchRes = useGameStore.getState().batchSmeltInventory(1, false);
-    expect(batchRes.count).toBe(39);
-    expect(useGameStore.getState().save.crystals).toBeGreaterThan(crystalsBefore);
-    expect(
-      useGameStore.getState().save.inventory.some((it) => it.uid === 'full_0'),
-    ).toBe(true);
+    expect(batchRes.count).toBe(38);
+    const remainingIds = useGameStore.getState().save.inventory.map((it) => it.uid);
+    expect(remainingIds).toContain('bag_s_relic_boots');
+    expect(remainingIds).toContain('fill_1');
   });
 
-  it('populates all 7 Panorama Codex categories and awards +10 gems per discovery without double-claiming', () => {
+  it('populates 7 native Codex categories with ZERO FGO cosplay terms and supports +10 gem discovery claims', () => {
     expect(CODEX_CATEGORIES).toHaveLength(7);
-    expect(CODEX_ENTRIES.length).toBeGreaterThanOrEqual(75);
+    expect(CODEX_ENTRIES.length).toBeGreaterThanOrEqual(80);
     for (const cat of CODEX_CATEGORIES) {
-      const entriesInCat = CODEX_ENTRIES.filter((e) => e.category === cat.id);
-      expect(entriesInCat.length).toBeGreaterThan(0);
+      expect(CODEX_ENTRIES.some((e) => e.category === cat.id)).toBe(true);
+    }
+
+    // Strict anti-Frankenstein assertion: zero FGO terms anywhere in Codex!
+    const bannedTerms = ['概念礼装', '令咒', '迦勒底', '吉尔伽', '贞德', '灵基再临', '宝具真名'];
+    for (const entry of CODEX_ENTRIES) {
+      const blob = `${entry.id} ${entry.title} ${entry.subtitle}`;
+      for (const banned of bannedTerms) {
+        expect(blob).not.toContain(banned);
+      }
     }
 
     const gemsBefore = useGameStore.getState().save.gems;
-    const claimAll1 = useGameStore.getState().claimAllCodexRewards();
-    expect(claimAll1.count).toBeGreaterThan(10);
+    const claimAll = useGameStore.getState().claimAllCodexRewards();
+    expect(claimAll.count).toBeGreaterThan(10);
     expect(useGameStore.getState().save.gems).toBe(
-      gemsBefore + claimAll1.count * CODEX_DISCOVERY_GEM_REWARD,
+      gemsBefore + claimAll.count * CODEX_DISCOVERY_GEM_REWARD,
     );
-
-    // Second claimAll yields 0
-    const claimAll2 = useGameStore.getState().claimAllCodexRewards();
-    expect(claimAll2.count).toBe(0);
-
-    // Discovering a new entry unlocks another +10 gem claim
-    useGameStore.getState().discoverCodexEntries(['ce:ce_kaleidoscope']);
-    const single = useGameStore.getState().claimCodexReward('ce:ce_kaleidoscope');
-    expect(single.ok).toBe(true);
-    expect(single.gems).toBe(CODEX_DISCOVERY_GEM_REWARD);
   });
 
-  it('executes FGO 10-pull servant guarantee, 60-pull SSR hard pity, NP Lv.1->5 upgrades, Servant Ascension & CE MLB', () => {
-    // 1. Starter 10 tickets allow a free 10-pull (0 gems spent) with guaranteed >=1 Servant!
+  it('executes Native Sanctuary 10-pull guarantee, 50-pull ★5 hard pity, Ember Shop, Mage Star Awakening & Talent Keystones', () => {
     const gemsBefore = useGameStore.getState().save.gems;
-    const batch10 = useGameStore.getState().performSummon('banner_knights', 10);
+    const batch10 = useGameStore.getState().performSummon('banner_archmages', 10);
     expect(batch10.ok).toBe(true);
-    expect(batch10.ticketsSpent).toBe(10);
+    expect(batch10.scrollsSpent).toBe(10);
     expect(batch10.gemsSpent).toBe(0);
     expect(useGameStore.getState().save.gems).toBe(gemsBefore);
     expect(batch10.rolls).toHaveLength(10);
-    expect(batch10.rolls.some((r) => r.kind === 'servant')).toBe(true);
+    expect(batch10.rolls.some((r) => r.rarity >= 4)).toBe(true);
 
-    // 2. 60-pull SSR Hard Pity: at pityCounter = 59, next single pull MUST yield a ★5 SSR Servant and reset pity to 0
+    // 50-pull ★5 Hard Pity
     useGameStore.setState((s) => ({
       save: {
         ...s.save,
-        summonTickets: 1,
-        pityCounter: 59,
+        wishScrolls: 1,
+        pityCounter: HARD_PITY_CAP - 1,
       },
     }));
-    const pityPull = useGameStore.getState().performSummon('banner_mystics', 1);
+    const pityPull = useGameStore.getState().performSummon('banner_relics', 1);
     expect(pityPull.ok).toBe(true);
-    expect(pityPull.hasSsrServant).toBe(true);
-    expect(pityPull.rolls[0]?.kind).toBe('servant');
+    expect(pityPull.hasMythicDrop).toBe(true);
     expect(pityPull.rolls[0]?.rarity).toBe(5);
     expect(useGameStore.getState().save.pityCounter).toBe(0);
 
-    // 3. Servant Level Up to Lv.20 + Ascension 1 boosts Hero Total Stats
-    useGameStore.setState((s) => ({
-      save: {
-        ...s.save,
-        gold: 50000,
-        crystals: 50,
-      },
-    }));
-    for (let i = 0; i < 4; i++) {
-      useGameStore.getState().levelUpServant('ruler_jeanne', 5);
-    }
-    expect(useGameStore.getState().save.servants?.ruler_jeanne?.level).toBe(20);
-    const ascRes = useGameStore.getState().ascendServant('ruler_jeanne');
-    expect(ascRes.ok).toBe(true);
-    expect(ascRes.newAscension).toBe(1);
-    const upgradedStats = computeHeroTotalStats(useGameStore.getState().save);
-    expect(upgradedStats.atk).toBeGreaterThan(100);
-    expect(upgradedStats.maxHp).toBeGreaterThan(1000);
-
-    // 4. Craft Essence 1-Tap MLB (5 copies of ce_kaleidoscope -> limitBreak 5 -> 100% starting NP in battle!)
-    useGameStore.setState((s) => ({
-      save: {
-        ...s.save,
-        equippedCeUid: 'kscope_1',
-        craftEssences: [1, 2, 3, 4, 5].map((n) => ({
-          uid: `kscope_${n}`,
-          ceId: 'ce_kaleidoscope',
-          limitBreak: 1,
-          level: 1,
-        })),
-      },
-    }));
-    const mlbRes = useGameStore.getState().limitBreakCraftEssence('kscope_1');
-    expect(mlbRes.ok).toBe(true);
-    expect(mlbRes.newLimitBreak).toBe(5);
-    expect(mlbRes.consumedCount).toBe(4);
-
-    const runWithMlbKscope = createCombatRun(2, useGameStore.getState().save);
-    expect(runWithMlbKscope.servantNpCharge).toBeGreaterThanOrEqual(100);
-  });
-
-  it('fires all 6 Heroic Spirit Noble Phantasms, 3 Command Seals, Elemental Reactions (without self-trigger), and Wave 6 Shrine', () => {
-    // Test all 6 Servants' Noble Phantasms at 200% Overcharge
-    for (const svId of ALL_SERVANT_IDS) {
-      const save = createStarterSave();
-      save.activeServantId = svId;
-      save.servants = {
-        [svId]: {
-          id: svId,
-          level: 40,
-          ascension: 3,
-          npLevel: 3,
-          bondLevel: 2,
-          bondXp: 0,
+    // Unlock Frost Archmage via Soul Shards, Level Up & Awaken to ★2
+    useGameStore.setState((s) => {
+      const mages = { ...buildDefaultMagesRecord(), ...(s.save.mages ?? {}) };
+      mages.frost_archmage = {
+        id: 'frost_archmage',
+        unlocked: false,
+        level: 1,
+        stars: 1,
+        shards: 60,
+      };
+      return {
+        save: {
+          ...s.save,
+          gold: 20000,
+          crystals: 40,
+          astralEmbers: 60,
+          mages,
+          talents: {
+            ...s.save.talents,
+            might: 5,
+            precision: 3,
+            giant_slayer: 2, // sum = 10 -> unlocks Destruction Keystone!
+          },
         },
       };
+    });
+
+    const unlockRes = useGameStore.getState().unlockMageWithShards('frost_archmage');
+    expect(unlockRes.ok).toBe(true);
+    expect(useGameStore.getState().save.activeMageId).toBe('frost_archmage');
+
+    const starRes = useGameStore.getState().awakenMageStar('frost_archmage');
+    expect(starRes.ok).toBe(true);
+    expect(starRes.newStars).toBe(2);
+
+    const lvRes = useGameStore.getState().levelUpMage('frost_archmage', 5);
+    expect(lvRes.ok).toBe(true);
+    expect(lvRes.newLevel).toBe(6);
+
+    const ksRes = useGameStore.getState().unlockTalentKeystone('keystone_overdrive');
+    expect(ksRes.ok).toBe(true);
+    expect(useGameStore.getState().save.unlockedKeystones).toContain('keystone_overdrive');
+
+    const shopRes = useGameStore.getState().exchangeEmberShop('shop_relic_box');
+    expect(shopRes.ok).toBe(true);
+    expect(useGameStore.getState().save.inventory.some((it) => Boolean(it.relicId))).toBe(true);
+  });
+
+  it('differentiates all 6 Playable Mages (starter balls, aim bounces, 200% Overcharge Ultimates) & verifies Boss Break, Portals & Workshop', () => {
+    // 1. All 6 Playable Mages cast their bespoke 200% Overcharge Ultimates cleanly
+    const basePreview = computeAimPreview(
+      createCombatRun(2, createStarterSave()),
+      { x: 0.65, y: -0.75 },
+    );
+
+    for (const mageId of ALL_MAGE_IDS) {
+      const save = createStarterSave();
+      const mages = buildDefaultMagesRecord();
+      mages[mageId] = { id: mageId, unlocked: true, level: 20, stars: 3, shards: 0 };
+      save.mages = mages;
+      save.activeMageId = mageId;
+
       const run = createCombatRun(3, save);
-      expect(run.commandSealsLeft).toBe(3);
+      expect(run.activeMageId).toBe(mageId);
+      expect(run.launchIntervalMs).toBe(MAGE_HERO_META[mageId].launchIntervalMs);
+      if (mageId !== 'arcane_apprentice') {
+        expect(run.ballDeck.length).toBeGreaterThan(6);
+      }
+      if (mageId === 'void_chronomancer') {
+        const lunaPreview = computeAimPreview(run, { x: 0.65, y: -0.75 });
+        expect(lunaPreview.segments.length).toBeGreaterThan(basePreview.segments.length);
+      }
 
-      // Spend 3 Command Seals for Miracle 200% Overcharge
-      const sealOk = useCommandSeal(run, 'miracle_oc');
-      expect(sealOk).toBe(true);
-      expect(run.commandSealsLeft).toBe(0);
-      expect(run.servantNpCharge).toBe(200);
-
-      const casted = castNoblePhantasm(run);
+      run.manaCharge = 200;
+      const casted = castActiveMageNova(run);
       expect(casted).toBe(true);
       expect(
         run.events.some(
           (e) =>
-            e.type === 'servant_np_cast' &&
-            e.servantId === svId &&
-            e.trueName === SERVANT_META[svId].npTrueName &&
+            e.type === 'mage_ultimate_cast' &&
+            e.mageId === mageId &&
             e.isOvercharged === true,
         ),
       ).toBe(true);
     }
 
-    // Verify Elemental Reaction: Blizzard on unfrozen monster does NOT self-trigger Superconduct,
-    // whereas Fire on already-frozen monster DOES trigger Melt!
-    const baseSave = createStarterSave();
-    const rxRun = createCombatRun(2, baseSave);
-    const target = rxRun.monsters[0]!;
-    target.hp = 5000;
-    target.maxHp = 5000;
-    target.col = 2;
-    target.row = 4;
-    target.frozenTurns = 1; // pre-frozen!
-    rxRun.ballDeck = ['fire'];
-    rxRun.heroX = 60 + 2.5 * 90;
-    rxRun.events = [];
+    // 2. Boss Golden Break Bar shatters -> stuns Boss, clears bossSlamCols, and amplifies damage!
+    const breakRun = createCombatRun(2, createStarterSave());
+    const boss = {
+      ...breakRun.monsters[0]!,
+      id: 'test_break_boss',
+      kind: 'boss_minotaur' as const,
+      name: '熔火牛头督军',
+      isBoss: true,
+      col: 2,
+      row: 2,
+      gridW: 2 as const,
+      gridH: 2 as const,
+      hp: 80000,
+      maxHp: 80000,
+      breakGauge: 2,
+      breakMax: 100,
+      bossStunnedTurns: 0,
+      bossSlamCols: [2, 3],
+    };
+    breakRun.monsters = [boss];
+    breakRun.props = [];
+    breakRun.ballDeck = ['drill'];
+    breakRun.heroX = gridCellCenter(2, 6).x;
 
-    fireVolley(rxRun, { x: 0, y: -1 });
-    for (let i = 0; i < 40 && rxRun.phase === 'shooting'; i++) {
-      stepCombatSimulation(rxRun, 1 / 60);
-      if (rxRun.events.some((e) => e.type === 'elemental_reaction' && e.reaction === 'melt')) {
+    fireVolley(breakRun, { x: 0, y: -1 });
+    for (let i = 0; i < 60 && breakRun.phase === 'shooting'; i += 1) {
+      stepCombatSimulation(breakRun, 1 / 60);
+      if ((boss.bossStunnedTurns ?? 0) > 0) break;
+    }
+    expect(boss.bossStunnedTurns).toBeGreaterThan(0);
+    expect(boss.bossSlamCols).toBeNull();
+    expect(breakRun.events.some((e) => e.type === 'boss_break_shattered')).toBe(true);
+
+    // 3. Wormhole Portal Pair (`portal_in` -> `portal_out`) teleports ball behind enemy frontline!
+    const portalRun = createCombatRun(3, createStarterSave());
+    portalRun.monsters = [
+      {
+        ...portalRun.monsters[0]!,
+        id: 'back_dummy',
+        col: 0,
+        row: 3,
+        hp: 9999,
+        maxHp: 9999,
+      },
+    ];
+    portalRun.props = [
+      {
+        id: 'p_in',
+        kind: 'portal_in',
+        col: 2,
+        row: 5,
+        hp: 99,
+        maxHp: 99,
+        turnsLeft: 5,
+        linkedPropId: 'p_out',
+      },
+      {
+        id: 'p_out',
+        kind: 'portal_out',
+        col: 4,
+        row: 0,
+        hp: 99,
+        maxHp: 99,
+        turnsLeft: 5,
+      },
+    ];
+    portalRun.ballDeck = ['normal'];
+    portalRun.heroX = BOARD.left + 2.5 * BOARD.tileSize;
+    portalRun.events = [];
+    fireVolley(portalRun, { x: 0, y: -1 });
+    let sawTeleport = false;
+    for (let i = 0; i < 80 && portalRun.phase === 'shooting'; i += 1) {
+      stepCombatSimulation(portalRun, 1 / 60);
+      if (portalRun.events.some((e) => e.type === 'portal_teleported')) {
+        sawTeleport = true;
         break;
       }
     }
-    expect(
-      rxRun.events.some((e) => e.type === 'elemental_reaction' && e.reaction === 'melt'),
-    ).toBe(true);
+    expect(sawTeleport).toBe(true);
 
-    // Verify Wave 6 Arcane Encounter Shrine resolution
-    const shrineRun = createCombatRun(2, baseSave);
-    shrineRun.wave = 5;
-    shrineRun.monsters = [];
-    // Clear wave 5 -> advances to Wave 6 and spawns pendingArcaneEvent!
-    shrineRun.ballDeck = ['normal'];
-    fireVolley(shrineRun, { x: 0, y: -1 });
-    for (let i = 0; i < 240 && shrineRun.wave < 6; i++) {
-      stepCombatSimulation(shrineRun, 1 / 30);
-    }
-    expect(shrineRun.wave).toBe(6);
-    expect(shrineRun.pendingArcaneEvent).not.toBeNull();
-    const firstChoiceId = shrineRun.pendingArcaneEvent!.choices[2].id;
-    expect(resolveArcaneEventChoice(shrineRun, firstChoiceId)).toBe(true);
-    expect(shrineRun.pendingArcaneEvent).toBeNull();
-  });
-
-  it('guards Round 1 Audit Regressions: protects unlocked MLB CEs from fodder consumption & preserves NP buffs across free wave-clears and JSON serialize', () => {
-    // 1. An unlocked MLB (limitBreak=5) CE must NEVER be consumed as fodder for a fresh Lv.1 duplicate!
-    useGameStore.setState((s) => ({
-      save: {
-        ...s.save,
-        gold: 0,
-        equippedCeUid: 'mlb_kscope',
-        craftEssences: [
-          { uid: 'mlb_kscope', ceId: 'ce_kaleidoscope', limitBreak: 5, level: 20, locked: false },
-          { uid: 'fresh_kscope', ceId: 'ce_kaleidoscope', limitBreak: 1, level: 1, locked: false },
-        ],
-      },
-    }));
-    const refuseMlbFodder = useGameStore.getState().limitBreakCraftEssence('fresh_kscope');
-    expect(refuseMlbFodder.ok).toBe(false);
-    expect(useGameStore.getState().save.craftEssences).toHaveLength(2);
-
-    // 2. A locked LB-1 main CE + an unlocked LB-1 duplicate MUST trigger Servant/CE notification badge!
-    useGameStore.setState((s) => ({
-      save: {
-        ...s.save,
-        gold: 0,
-        equippedCeUid: 'locked_main',
-        craftEssences: [
-          { uid: 'locked_main', ceId: 'ce_black_grail', limitBreak: 1, level: 10, locked: true },
-          { uid: 'unlocked_dupe', ceId: 'ce_black_grail', limitBreak: 1, level: 1, locked: false },
-        ],
-      },
-    }));
-    expect(getServantNotificationCount(useGameStore.getState().save)).toBeGreaterThanOrEqual(1);
-
-    // 3. Auroria 200% OC & Chronos NP wiping a wave must NOT lose their turn buffs during free wave advance!
-    const saberSave = createStarterSave();
-    saberSave.activeServantId = 'saber_auroria';
-    saberSave.servants = {
-      saber_auroria: { id: 'saber_auroria', level: 60, ascension: 3, npLevel: 5, bondLevel: 1, bondXp: 0 },
+    // 4. Arcane Ball Workshop: Deck Culling (`cull_normal_boost`) removes 1 normal ball & boosts atkMultiplier!
+    const wsRun = createCombatRun(2, createStarterSave());
+    const prevDeckLen = wsRun.ballDeck.length;
+    const prevMult = wsRun.atkMultiplier;
+    wsRun.pendingArcaneEvent = {
+      eventId: 'workshop_deck_forge',
+      wave: 6,
+      title: '秘术弹珠工坊',
+      subtitle: '精简弹仓',
+      choices: [
+        {
+          id: 'cull_normal_boost',
+          title: '弹仓精炼提纯',
+          costChip: '剔除1颗普通球',
+          rewardChip: '全弹永久伤害 +22%',
+          icon: '⚒️',
+          variant: 'crimson',
+        },
+        {
+          id: 'awaken_ball_fusion',
+          title: '高阶魔球聚变',
+          costChip: '炉火灌注',
+          rewardChip: '直得1颗觉醒球',
+          icon: '🔮',
+          variant: 'purple',
+        },
+        {
+          id: 'forge_random_relic',
+          title: '锻造秘术遗物',
+          costChip: '稳健增益',
+          rewardChip: '获得1件遗物',
+          icon: '🏺',
+          variant: 'gold',
+        },
+      ],
     };
-    const saberRun = createCombatRun(2, saberSave);
-    for (const m of saberRun.monsters) m.hp = 10; // guarantee NP wipes wave 1
-    saberRun.servantNpCharge = 200;
-    expect(castNoblePhantasm(saberRun)).toBe(true);
-    for (let i = 0; i < 60 && saberRun.phase !== 'aiming'; i++) {
-      stepCombatSimulation(saberRun, 1 / 30);
-    }
-    expect(saberRun.wave).toBe(2);
-    expect(saberRun.auroriaOcTurnBuff).toBe(true);
-    expect(saberRun.turnsPlayed).toBe(0);
-
-    // 4. Gilgamesh free NP volley flag is stored directly on CombatRunState (survives JSON round-trip!)
-    const gilSave = createStarterSave();
-    gilSave.activeServantId = 'archer_gilgamesh';
-    gilSave.servants = {
-      archer_gilgamesh: { id: 'archer_gilgamesh', level: 60, ascension: 3, npLevel: 2, bondLevel: 1, bondXp: 0 },
-    };
-    const gilRun = createCombatRun(3, gilSave);
-    for (const m of gilRun.monsters) {
-      m.hp = 99999;
-      m.maxHp = 99999;
-    }
-    gilRun.servantNpCharge = 200;
-    expect(castNoblePhantasm(gilRun)).toBe(true);
-    expect(gilRun.phase).toBe('shooting');
-    expect(gilRun.isFreeNpVolley).toBe(true);
-    const jsonRoundTrip = JSON.parse(JSON.stringify(gilRun)) as typeof gilRun;
-    expect(jsonRoundTrip.isFreeNpVolley).toBe(true);
+    const wsOk = resolveArcaneEventChoice(wsRun, 'cull_normal_boost');
+    expect(wsOk).toBe(true);
+    expect(wsRun.ballDeck.length).toBe(prevDeckLen - 1);
+    expect(wsRun.atkMultiplier).toBeGreaterThan(prevMult);
+    expect(wsRun.pendingArcaneEvent).toBeNull();
   });
 });

@@ -1,0 +1,1056 @@
+// ============================================================================
+// 《秘术弹珠法师》v4.0 正统多流派法师、装备套装洗练、S级传世神装、法则基石、
+// 魔宠三阶进化、星界祈愿圣坛、12件局内秘术遗物与弹珠工坊数据总表
+// 100% 原生魔法弹射世界观 · 四大养成生态位严格正交零重叠
+// ============================================================================
+
+import type {
+  BallKind,
+  EliteAffixId,
+  GearAffix,
+  GearAffixKind,
+  GearItemData,
+  GearSetId,
+  GearSlotId,
+  GearTier,
+  MageElementSchool,
+  MageHeroId,
+  MonsterKind,
+  OwnedMageState,
+  PendingArcaneEvent,
+  PetId,
+  RelicGearId,
+  RunRelicId,
+  SummonBannerId,
+  TalentBranchId,
+  TalentKeystoneId,
+  TalentNodeId,
+} from './contracts';
+
+// ============================================================================
+// 1. 六位真正替换上场操控的【秘术法师角色】
+// ============================================================================
+
+export interface MageHeroMetaDef {
+  id: MageHeroId;
+  name: string;
+  shortName: string;
+  title: string;
+  rarity: 4 | 5;
+  school: MageElementSchool;
+  schoolLabel: string;
+  schoolBadgeIcon: string;
+  spritePath: string;
+  themeColorHex: string;
+  unlockShards: number;
+  baseBonusAtkAtUnlock: number; // ★1 / Lv.1 附加值（星辉学徒为0以保护100/1000开局基准）
+  baseBonusHpAtUnlock: number;
+  atkPerLevel: number;
+  hpPerLevel: number;
+  atkPerStar: number;
+  hpPerStar: number;
+  launchIntervalMs: number;
+  aimExtraBounces: number;
+  starterBallsDesc: string;
+  getStarterExtraBalls: (stars: 1 | 2 | 3 | 4 | 5) => BallKind[];
+  launchStyleTitle: string;
+  launchStyleDesc: string;
+  ultName: string;
+  ultIcon: string;
+  ultNormalDesc: string;
+  ultOverchargeDesc: string;
+  starNodes: [string, string, string, string, string]; // ★1 .. ★5 质变节点说明
+  strongAgainstBosses: MonsterKind[];
+}
+
+export const MAGE_STAR_SHARD_COSTS: Record<1 | 2 | 3 | 4, number> = {
+  1: 20, // ★1 -> ★2
+  2: 35, // ★2 -> ★3
+  3: 55, // ★3 -> ★4
+  4: 80, // ★4 -> ★5
+};
+
+export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
+  arcane_apprentice: {
+    id: 'arcane_apprentice',
+    name: '星辉学徒·艾伦',
+    shortName: '艾伦',
+    title: '奥术折跃流',
+    rarity: 4,
+    school: 'arcane',
+    schoolLabel: '星辉奥术',
+    schoolBadgeIcon: '✨',
+    spritePath: '/assets/sprites/sprite_hero_mage.png',
+    themeColorHex: '#38bdf8',
+    unlockShards: 0,
+    baseBonusAtkAtUnlock: 0,
+    baseBonusHpAtUnlock: 0,
+    atkPerLevel: 9,
+    hpPerLevel: 85,
+    atkPerStar: 24,
+    hpPerStar: 220,
+    launchIntervalMs: 65,
+    aimExtraBounces: 0,
+    starterBallsDesc: '★2起自带追踪狙击球',
+    getStarterExtraBalls: (stars) => (stars >= 2 ? ['sniper'] : []),
+    launchStyleTitle: '奥术折跃共鸣',
+    launchStyleDesc: '墙体反弹增伤常驻+8%，升星解锁追踪球、幻影齐射与穿云觉醒',
+    ultName: '星辉禁锢新星',
+    ultIcon: '✨',
+    ultNormalDesc: '爆发星辉冲击全场（240%+星级加成），时停禁锢全体魔物 1 回合',
+    ultOverchargeDesc: '200%超载：伤害升至 380%，并在棋盘中央开启 1 扇【秘术倍增门】',
+    starNodes: [
+      '★1 折跃本能：墙体反弹增伤 +8%',
+      '★2 鹰眼星轨：开局自带 +1 颗【追踪狙击球】',
+      '★3 幻影齐射：每次齐射第 5 颗球自动分裂 1 颗奥术幻影球',
+      '★4 星辉涌流：击杀魔物额外充能 +4% 奥义魔力',
+      '★5 大魔导觉醒：每次齐射末球升格为【弑神穿云箭】形态',
+    ],
+    strongAgainstBosses: ['boss_minotaur', 'boss_lich'],
+  },
+  frost_archmage: {
+    id: 'frost_archmage',
+    name: '凛冬霜语者·瑟琳',
+    shortName: '瑟琳',
+    title: '冰雷控场流',
+    rarity: 5,
+    school: 'frost_storm',
+    schoolLabel: '极寒霜雷',
+    schoolBadgeIcon: '❄️',
+    spritePath: '/assets/sprites/mage_frost_queen.png',
+    themeColorHex: '#0ea5e9',
+    unlockShards: 30,
+    baseBonusAtkAtUnlock: 22,
+    baseBonusHpAtUnlock: 220,
+    atkPerLevel: 12,
+    hpPerLevel: 105,
+    atkPerStar: 34,
+    hpPerStar: 300,
+    launchIntervalMs: 56,
+    aimExtraBounces: 0,
+    starterBallsDesc: '开局自带 冰封球+闪电球',
+    getStarterExtraBalls: (stars) =>
+      stars >= 4 ? ['ice', 'lightning', 'ice'] : ['ice', 'lightning'],
+    launchStyleTitle: '双轨寒霜速射',
+    launchStyleDesc: '高速连射，冰冻率+15%；对冰冻/碎甲怪暴击+12%·反应伤+20%',
+    ultName: '凛冬绝零风暴',
+    ultIcon: '🌨️',
+    ultNormalDesc: '席卷全场造成310%冰雷重创，全体冰封2回合并施加【超导碎甲】',
+    ultOverchargeDesc: '200%超载：伤害升至460%，本回合发射魔球均附带连锁闪电',
+    starNodes: [
+      '★1 霜雷亲和：自带冰球+闪电球，冰冻+15%·碎冰暴击+12%·反应伤+20%',
+      '★2 碎冰暴击：命中冰冻或【超导碎甲】敌人时暴击率升至 +20%',
+      '★3 冰晶爆散：被冰冻敌人死亡时炸裂寒霜新星并回 8% 魔力',
+      '★4 凛冬弹匣：开局额外再携 +1 颗冰球，反应伤升至 +35%',
+      '★5 绝零女皇：每回合第 6 颗发射弹珠升格为觉醒【极寒雷暴】',
+    ],
+    strongAgainstBosses: ['boss_minotaur', 'boss_pharaoh'],
+  },
+  ember_pyromancer: {
+    id: 'ember_pyromancer',
+    name: '灰烬炎术士·凯尔',
+    shortName: '凯尔',
+    title: '重炮爆破流',
+    rarity: 5,
+    school: 'ember_blast',
+    schoolLabel: '熔核劫火',
+    schoolBadgeIcon: '🔥',
+    spritePath: '/assets/sprites/mage_ember_pyro.png',
+    themeColorHex: '#f97316',
+    unlockShards: 30,
+    baseBonusAtkAtUnlock: 28,
+    baseBonusHpAtUnlock: 180,
+    atkPerLevel: 13,
+    hpPerLevel: 95,
+    atkPerStar: 38,
+    hpPerStar: 260,
+    launchIntervalMs: 74,
+    aimExtraBounces: 0,
+    starterBallsDesc: '开局自带 +2 爆裂火球',
+    getStarterExtraBalls: (stars) =>
+      stars >= 4 ? ['fire', 'fire', 'split'] : ['fire', 'fire'],
+    launchStyleTitle: '重炮熔核轰击',
+    launchStyleDesc: '大口径蓄能发球，爆炸范围+20%，爆炸/炸药桶/灼烧与反应伤+25%',
+    ultName: '天火陨星浩劫',
+    ultIcon: '☄️',
+    ultNormalDesc: '召唤天火重砸全场（340%伤害）引爆火药桶，全体附加3回合灼烧',
+    ultOverchargeDesc: '200%超载：轰炸后立即免回合免费追加一轮全弹仓陨星齐射！',
+    starNodes: [
+      '★1 劫火重炮：自带2颗火球，爆炸范围+20%，爆炸/灼烧/反应伤+25%',
+      '★2 融化专精：元素反应伤升至 +40%，首领削韧效率 +25%',
+      '★3 火药大师：每 2 波开局自动在空位投掷 1 桶【炼金炸药桶】',
+      '★4 子母火莲：开局额外自带 +1 颗分裂球，直通【陨星子母】觉醒',
+      '★5 炎魔化身：每回合第 6 颗发射弹珠升格为觉醒【陨星子母】',
+    ],
+    strongAgainstBosses: ['boss_dragon', 'boss_lich'],
+  },
+  shadow_trickster: {
+    id: 'shadow_trickster',
+    name: '暗影诡术师·夜刃',
+    shortName: '夜刃',
+    title: '穿透背刺流',
+    rarity: 4,
+    school: 'shadow_pierce',
+    schoolLabel: '永夜暗刃',
+    schoolBadgeIcon: '🗡️',
+    spritePath: '/assets/sprites/mage_shadow_blade.png',
+    themeColorHex: '#a855f7',
+    unlockShards: 20,
+    baseBonusAtkAtUnlock: 18,
+    baseBonusHpAtUnlock: 160,
+    atkPerLevel: 11,
+    hpPerLevel: 85,
+    atkPerStar: 30,
+    hpPerStar: 230,
+    launchIntervalMs: 46,
+    aimExtraBounces: 0,
+    starterBallsDesc: '开局自带 钻头球+分裂球',
+    getStarterExtraBalls: (stars) =>
+      stars >= 4 ? ['drill', 'split', 'sniper'] : ['drill', 'split'],
+    launchStyleTitle: '疾风暗刃连射',
+    launchStyleDesc: '超高射速倾泻弹幕，常驻暴击率+12%，侧后方绕后背刺增伤+20%',
+    ultName: '永夜千刃幻杀阵',
+    ultIcon: '🌙',
+    ultNormalDesc: '交错暗影飞刃无视正面铁盾切割全场（290%伤害），获1次暗影闪避',
+    ultOverchargeDesc: '200%超载：获2次闪避，本回弹珠无视正面铁盾且暴击率+35%',
+    starNodes: [
+      '★1 诡道暗杀：自带钻头+分裂球，暴击率+12%·侧后背刺增伤+20%',
+      '★2 致命背刺：侧后绕后背刺增伤升至 +35%，专破铁盾重甲',
+      '★3 残影替身：开局及每 3 波自动获得 1 层暗影免伤闪避',
+      '★4 索命追猎：开局额外自带 +1 颗追踪狙击球，直通【弑神穿云】',
+      '★5 夜皇折返：弹珠触碰顶壁折返向下时，无视铁盾且必定暴击！',
+    ],
+    strongAgainstBosses: ['boss_golem', 'boss_pharaoh'],
+  },
+  storm_warder: {
+    id: 'storm_warder',
+    name: '雷霆圣裁官·瓦伦',
+    shortName: '瓦伦',
+    title: '护盾激光流',
+    rarity: 4,
+    school: 'holy_laser',
+    schoolLabel: '圣堂雷光',
+    schoolBadgeIcon: '⚡',
+    spritePath: '/assets/sprites/mage_storm_warder.png',
+    themeColorHex: '#facc15',
+    unlockShards: 20,
+    baseBonusAtkAtUnlock: 15,
+    baseBonusHpAtUnlock: 260,
+    atkPerLevel: 10,
+    hpPerLevel: 115,
+    atkPerStar: 26,
+    hpPerStar: 320,
+    launchIntervalMs: 60,
+    aimExtraBounces: 0,
+    starterBallsDesc: '开局自带 横激光+纵激光',
+    getStarterExtraBalls: (stars) =>
+      stars >= 4 ? ['laser_h', 'laser_v', 'lightning'] : ['laser_h', 'laser_v'],
+    launchStyleTitle: '圣堂矩阵校准',
+    launchStyleDesc: '每波展开14%生命圣雷盾；持盾时激光/闪电伤与首领削韧+30%',
+    ultName: '天罚圣十字雷狱',
+    ultIcon: '✝️',
+    ultNormalDesc: '降下黄金圣十字激光矩阵（280%伤害），并张开35%最大生命护盾',
+    ultOverchargeDesc: '200%超载：全场附加2回合【圣裁易伤（承伤+30%）】并大幅削韧',
+    starNodes: [
+      '★1 圣堂武装：自带横+纵激光球，过波14%盾，持盾光雷伤/削韧+30%',
+      '★2 雷光共振：持盾期间全部弹珠增伤+18%，首领削韧升至+35%',
+      '★3 光子回充：每次触发激光贯穿额外回复 1.5% 最大生命护盾',
+      '★4 天雷引信：开局额外自带 +1 颗闪电魔球，攻防一体稳如泰山',
+      '★5 圣十字审判：每回合第 6 颗发射弹珠升格为觉醒【圣十字光】',
+    ],
+    strongAgainstBosses: ['boss_lich', 'boss_dragon'],
+  },
+  void_chronomancer: {
+    id: 'void_chronomancer',
+    name: '星界占星师·露娜',
+    shortName: '露娜',
+    title: '引力多球流',
+    rarity: 5,
+    school: 'astral_gravity',
+    schoolLabel: '星穹引力',
+    schoolBadgeIcon: '🪐',
+    spritePath: '/assets/sprites/mage_void_astrologer.png',
+    themeColorHex: '#c084fc',
+    unlockShards: 30,
+    baseBonusAtkAtUnlock: 24,
+    baseBonusHpAtUnlock: 200,
+    atkPerLevel: 12,
+    hpPerLevel: 100,
+    atkPerStar: 35,
+    hpPerStar: 280,
+    launchIntervalMs: 52,
+    aimExtraBounces: 1,
+    starterBallsDesc: '开局自带 黑洞球+额外魔球',
+    getStarterExtraBalls: (stars) =>
+      stars >= 4 ? ['blackhole', 'normal', 'fire'] : ['blackhole', 'normal'],
+    launchStyleTitle: '星轨长距预判',
+    launchStyleDesc: '瞄准线+1段反射；奥义充能+18%，倍增门双分裂且棱镜/门增伤1.5×',
+    ultName: '群星坍缩奇点',
+    ultIcon: '🌌',
+    ultNormalDesc: '展开超引力奇点聚爆全场（320%伤害），回25%生命并布下折射棱镜',
+    ultOverchargeDesc: '200%超载：额外在棋盘同时开启【秘术倍增门】与【空间虫洞】！',
+    starNodes: [
+      '★1 观星预判：自带黑洞+魔球，瞄准+1段，充能+18%·棱镜/门1.5×',
+      '★2 星涌潮汐：奥义充能升至 +30%，棱镜与倍增门增伤升至 2.0×',
+      '★3 星盘造物：每过 3 回合自动在空位召唤折射棱镜或倍增门',
+      '★4 坍缩火核：开局额外自带 +1 颗火球，直通【坍缩新星】终极觉醒',
+      '★5 银河主宰：每回合第 6 颗发射弹珠升格为觉醒【坍缩新星】',
+    ],
+    strongAgainstBosses: ['boss_golem', 'boss_pharaoh'],
+  },
+};
+
+export const ALL_MAGE_IDS: readonly MageHeroId[] = [
+  'arcane_apprentice',
+  'frost_archmage',
+  'ember_pyromancer',
+  'shadow_trickster',
+  'storm_warder',
+  'void_chronomancer',
+];
+
+export function computeMageBonusStats(state?: OwnedMageState | null): { atk: number; hp: number } {
+  if (!state || !state.unlocked) return { atk: 0, hp: 0 };
+  const meta = MAGE_HERO_META[state.id];
+  if (!meta) return { atk: 0, hp: 0 };
+  const lvSteps = Math.max(0, state.level - 1);
+  const starSteps = Math.max(0, state.stars - 1);
+  return {
+    atk: meta.baseBonusAtkAtUnlock + lvSteps * meta.atkPerLevel + starSteps * meta.atkPerStar,
+    hp: meta.baseBonusHpAtUnlock + lvSteps * meta.hpPerLevel + starSteps * meta.hpPerStar,
+  };
+}
+
+export function computeMageLevelUpCost(level: number): { gold: number; crystals: number } {
+  const safeLv = Math.max(1, level);
+  return {
+    gold: Math.round(140 + safeLv * 75 + Math.floor(safeLv / 8) * 120),
+    crystals: safeLv % 5 === 0 ? Math.max(2, Math.floor(safeLv / 5) * 2) : 0,
+  };
+}
+
+export function computeMageSchoolVsBossMultiplier(
+  mageId: MageHeroId,
+  bossKind: MonsterKind,
+): number {
+  const meta = MAGE_HERO_META[mageId];
+  if (!meta) return 1.0;
+  return meta.strongAgainstBosses.includes(bossKind) ? 1.25 : 1.0;
+}
+
+// ============================================================================
+// 2. 四大秘术装备套装共鸣 + 8种战术副词条洗练 + 6件S级传世神装法器
+// ============================================================================
+
+export interface GearSetMetaDef {
+  id: GearSetId;
+  name: string;
+  shortName: string;
+  icon: string;
+  colorHex: string;
+  badgeClass: string;
+  twoPieceDesc: string;
+  fourPieceDesc: string;
+}
+
+export const GEAR_SET_META: Record<GearSetId, GearSetMetaDef> = {
+  frost_soul: {
+    id: 'frost_soul',
+    name: '凛霜冰魂套',
+    shortName: '凛霜套',
+    icon: '❄️',
+    colorHex: '#38bdf8',
+    badgeClass: 'border-sky-400/70 bg-sky-950/90 text-sky-200',
+    twoPieceDesc: '2件：生命上限 +10%，冰冻触发率 +12%',
+    fourPieceDesc: '4件：弹珠命中冰冻或碎甲目标时，迸发 45% 攻击冰晶溅射周围',
+  },
+  inferno_core: {
+    id: 'inferno_core',
+    name: '熔核劫火套',
+    shortName: '熔核套',
+    icon: '🔥',
+    colorHex: '#fb923c',
+    badgeClass: 'border-orange-400/70 bg-orange-950/90 text-amber-200',
+    twoPieceDesc: '2件：攻击力 +8%，爆炸与反应伤害 +22%',
+    fourPieceDesc: '4件：每累计触发 3 次爆破/融化，自动轰击最密集怪群（180%伤害）',
+  },
+  arcane_storm: {
+    id: 'arcane_storm',
+    name: '星穹弹幕套',
+    shortName: '星穹套',
+    icon: '⚡',
+    colorHex: '#60a5fa',
+    badgeClass: 'border-indigo-400/70 bg-indigo-950/90 text-indigo-200',
+    twoPieceDesc: '2件：墙体反弹增伤 +12%，奥义充能效率 +18%',
+    fourPieceDesc: '4件：单回合连击达 20 Hit 时，向高危敌人追射 3 发追踪奥术飞弹',
+  },
+  shadow_stalker: {
+    id: 'shadow_stalker',
+    name: '暗影猎杀套',
+    shortName: '暗影套',
+    icon: '🗡️',
+    colorHex: '#c084fc',
+    badgeClass: 'border-purple-400/70 bg-purple-950/90 text-purple-200',
+    twoPieceDesc: '2件：暴击率 +10%，侧后方背刺伤害 +20%',
+    fourPieceDesc: '4件：击杀远程或精英怪时，本回合飞行弹珠增伤 +22% 并恢复 4% 生命',
+  },
+};
+
+export const ALL_GEAR_SET_IDS: readonly GearSetId[] = [
+  'frost_soul',
+  'inferno_core',
+  'arcane_storm',
+  'shadow_stalker',
+];
+
+export function computeEquippedSetCounts(
+  equipped: Partial<Record<GearSlotId, GearItemData>>,
+): Record<GearSetId, number> {
+  const counts: Record<GearSetId, number> = {
+    frost_soul: 0,
+    inferno_core: 0,
+    arcane_storm: 0,
+    shadow_stalker: 0,
+  };
+  for (const piece of Object.values(equipped)) {
+    if (piece?.setId && counts[piece.setId] !== undefined) {
+      counts[piece.setId] += 1;
+    }
+  }
+  return counts;
+}
+
+export const GEAR_AFFIX_META: Record<
+  GearAffixKind,
+  { label: string; icon: string; minVal: number; maxVal: number }
+> = {
+  crit_rate: { label: '暴击率', icon: '💥', minVal: 0.03, maxVal: 0.08 },
+  wall_bounce: { label: '墙反增伤', icon: '🔀', minVal: 0.05, maxVal: 0.12 },
+  boss_break: { label: '首领削韧', icon: '🔨', minVal: 0.08, maxVal: 0.18 },
+  reaction_dmg: { label: '反应伤害', icon: '⚗️', minVal: 0.08, maxVal: 0.18 },
+  flank_dmg: { label: '背刺增伤', icon: '🗡️', minVal: 0.08, maxVal: 0.18 },
+  ult_charge: { label: '奥义充能', icon: '🔋', minVal: 0.06, maxVal: 0.15 },
+  wave_shield: { label: '过波护盾', icon: '🛡️', minVal: 0.03, maxVal: 0.07 },
+  atk_pct: { label: '攻击加成', icon: '⚔️', minVal: 0.04, maxVal: 0.1 },
+};
+
+export const ALL_AFFIX_KINDS: readonly GearAffixKind[] = [
+  'crit_rate',
+  'wall_bounce',
+  'boss_break',
+  'reaction_dmg',
+  'flank_dmg',
+  'ult_charge',
+  'wave_shield',
+  'atk_pct',
+];
+
+export function formatGearAffixChip(affix: GearAffix): string {
+  const meta = GEAR_AFFIX_META[affix.kind];
+  const pct = Math.round(affix.value * 100);
+  return `${meta.icon}${meta.label} +${pct}%`;
+}
+
+export function getAffixCountForTier(tier: GearTier, isRelic = false): number {
+  if (isRelic) return 3;
+  if (tier <= 1) return 0;
+  if (tier === 2) return 1;
+  if (tier === 3) return 2;
+  return 3;
+}
+
+export function rollDeterministicAffixes(
+  tier: GearTier,
+  seedInput: number,
+  isRelic = false,
+): GearAffix[] {
+  const count = getAffixCountForTier(tier, isRelic);
+  if (count <= 0) return [];
+  let s = (Math.abs(Math.floor(seedInput)) * 1664525 + 1013904223) >>> 0;
+  const nextRand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0x100000000;
+  };
+  const pool = [...ALL_AFFIX_KINDS];
+  const result: GearAffix[] = [];
+  const tierScale = Math.min(1, (tier - 1) / 4 + (isRelic ? 0.22 : 0));
+
+  for (let i = 0; i < count && pool.length > 0; i += 1) {
+    const pickIdx = Math.floor(nextRand() * pool.length);
+    const kind = pool.splice(pickIdx, 1)[0]!;
+    const meta = GEAR_AFFIX_META[kind];
+    const raw = meta.minVal + (meta.maxVal - meta.minVal) * (0.35 + 0.65 * nextRand() * tierScale);
+    const rounded = Math.max(0.02, Math.round(raw * 100) / 100);
+    result.push({ kind, value: rounded });
+  }
+  return result;
+}
+
+export function rollDeterministicSetId(seedInput: number): GearSetId {
+  const idx = Math.abs(Math.floor(seedInput)) % ALL_GEAR_SET_IDS.length;
+  return ALL_GEAR_SET_IDS[idx]!;
+}
+
+// ============================================================================
+// 3. 六件 S 级传世神装法器（直接穿戴在对应 6 装备槽，改变弹道与技能形态！）
+// ============================================================================
+
+export interface RelicGearMetaDef {
+  id: RelicGearId;
+  slot: GearSlotId;
+  name: string;
+  spritePath: string;
+  defaultSetId: GearSetId;
+  morphTitle: string;
+  morphDesc: string;
+}
+
+export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
+  relic_staff_eternal: {
+    id: 'relic_staff_eternal',
+    slot: 'staff',
+    name: 'S·永恒双龙星杖',
+    spritePath: '/assets/sprites/relic_staff_eternal.png',
+    defaultSetId: 'arcane_storm',
+    morphTitle: '双龙破界弹道',
+    morphDesc: '每次发射的首球与末球化为双龙巨弹（伤害+35%·削韧+100%），命中释放星辰震荡波',
+  },
+  relic_robe_astral: {
+    id: 'relic_robe_astral',
+    slot: 'robe',
+    name: 'S·星穹涅槃法袍',
+    spritePath: '/assets/sprites/relic_robe_astral.png',
+    defaultSetId: 'frost_soul',
+    morphTitle: '星穹冰涅结界',
+    morphDesc: '过波回血提升至 10%；绝境锁血触发时瞬间撑开 35% 最大生命圣盾并冰封全场 1 回合',
+  },
+  relic_ring_ouroboros: {
+    id: 'relic_ring_ouroboros',
+    slot: 'ring',
+    name: 'S·衔尾蛇噬魔戒',
+    spritePath: '/assets/sprites/relic_ring_ouroboros.png',
+    defaultSetId: 'inferno_core',
+    morphTitle: '噬魔连击雷罚',
+    morphDesc: '单回合每达成 15 连击，自动劈下一道 110% 攻击噬魔落雷并汲取 +6% 奥义魔力',
+  },
+  relic_crown_solstice: {
+    id: 'relic_crown_solstice',
+    slot: 'crown',
+    name: 'S·日月交辉圣冠',
+    spritePath: '/assets/sprites/relic_crown_solstice.png',
+    defaultSetId: 'arcane_storm',
+    morphTitle: '日月轮回超载',
+    morphDesc: '开局奥义能量额外 +50%（可直冲超载）；释放 200% 超载奥义后立即返还 45% 魔力',
+  },
+  relic_bracer_thunder: {
+    id: 'relic_bracer_thunder',
+    slot: 'bracer',
+    name: 'S·雷铸龙鳞护腕',
+    spritePath: '/assets/sprites/relic_bracer_thunder.png',
+    defaultSetId: 'frost_soul',
+    morphTitle: '墙反电弧迸射',
+    morphDesc: '每颗弹珠首次撞击石墙反弹时，自动向最近敌人迸射一道 85% 攻击的感电雷弧',
+  },
+  relic_boots_phantom: {
+    id: 'relic_boots_phantom',
+    slot: 'boots',
+    name: 'S·幻影神行战靴',
+    spritePath: '/assets/sprites/relic_boots_phantom.png',
+    defaultSetId: 'shadow_stalker',
+    morphTitle: '次元神行背刺',
+    morphDesc: '侧后背刺增伤 +25%；穿过空间虫洞或倍增门时伤害 +22% 且暴击率 +20%',
+  },
+};
+
+export const ALL_RELIC_GEAR_IDS: readonly RelicGearId[] = [
+  'relic_staff_eternal',
+  'relic_robe_astral',
+  'relic_ring_ouroboros',
+  'relic_crown_solstice',
+  'relic_bracer_thunder',
+  'relic_boots_phantom',
+];
+
+// ============================================================================
+// 4. 三系连线天赋树基石 (Keystones) 与 魔宠三阶进化形态
+// ============================================================================
+
+export interface TalentBranchMetaDef {
+  id: TalentBranchId;
+  name: string;
+  icon: string;
+  colorHex: string;
+  nodeIds: [TalentNodeId, TalentNodeId, TalentNodeId];
+  keystoneId: TalentKeystoneId;
+  keystoneName: string;
+  keystoneIcon: string;
+  keystoneDesc: string;
+  unlockTotalLevels: number;
+  unlockCrystals: number;
+}
+
+export const TALENT_BRANCH_META: readonly TalentBranchMetaDef[] = [
+  {
+    id: 'destruction',
+    name: '毁灭法则系',
+    icon: '🔥',
+    colorHex: '#f97316',
+    nodeIds: ['might', 'precision', 'giant_slayer'],
+    keystoneId: 'keystone_overdrive',
+    keystoneName: '终焉超载',
+    keystoneIcon: '☄️',
+    keystoneDesc: '滞空超3.2秒超载：伤+35%且削韧翻倍',
+    unlockTotalLevels: 10,
+    unlockCrystals: 8,
+  },
+  {
+    id: 'trickery',
+    name: '诡术星轨系',
+    icon: '🔮',
+    colorHex: '#38bdf8',
+    nodeIds: ['arsenal', 'ricochet', 'mana_flow'],
+    keystoneId: 'keystone_chain_bloom',
+    keystoneName: '星轨裂变',
+    keystoneIcon: '✨',
+    keystoneDesc: '首颗触发机关/背刺球，分裂1颗追踪球',
+    unlockTotalLevels: 10,
+    unlockCrystals: 8,
+  },
+  {
+    id: 'guardian',
+    name: '守护圣盾系',
+    icon: '🛡️',
+    colorHex: '#34d399',
+    nodeIds: ['vitality', 'aegis', 'fortune'],
+    keystoneId: 'keystone_aegis_riposte',
+    keystoneName: '圣盾反震',
+    keystoneIcon: '⚡',
+    keystoneDesc: '回合末盾未破：下回暴击+20%并震荡前排',
+    unlockTotalLevels: 10,
+    unlockCrystals: 8,
+  },
+];
+
+export const PET_EVOLUTION_META: Record<
+  PetId,
+  {
+    stageNames: [string, string, string]; // Lv.1..4 | Lv.5..9 | Lv.10+
+    stagePerks: [string, string, string];
+  }
+> = {
+  ice_dragon: {
+    stageNames: ['初生·冰晶幼龙', '觉醒·霜翼飞龙', '圣兽·极寒冰龙皇'],
+    stagePerks: [
+      'Lv.1 初生：每2回合吐息冰封前排高危怪',
+      'Lv.5 觉醒：冰息弹射冻结第 2 名远程威胁怪',
+      'Lv.10 圣兽：每波开局自动冻结最前排 1 名敌人并附加碎甲',
+    ],
+  },
+  flame_fox: {
+    stageNames: ['初生·烈焰灵狐', '觉醒·赤尾妖狐', '圣兽·九尾天狐皇'],
+    stagePerks: [
+      'Lv.1 初生：每2回合天降狐火灼烧怪群',
+      'Lv.5 觉醒：狐火对持盾怪破盾并对首领造成双倍削韧',
+      'Lv.10 圣兽：狐火额外引爆周围炸药桶并传染烈焰灼烧',
+    ],
+  },
+  thunder_owl: {
+    stageNames: ['初生·雷鸣雏枭', '觉醒·星雷羽枭', '圣兽·苍穹雷帝枭'],
+    stagePerks: [
+      'Lv.1 初生：每2回合落雷精准狙击后排射手/奶妈',
+      'Lv.5 觉醒：落雷弹跳 +1 目标并施加超导碎甲',
+      'Lv.10 圣兽：每次施法额外为法师回复 +15% 奥义魔力',
+    ],
+  },
+  gold_slime: {
+    stageNames: ['初生·招财金灵', '觉醒·皇冠金灵', '圣兽·黄金丰饶神灵'],
+    stagePerks: [
+      'Lv.1 初生：每2回合张开 15% 最大生命金盾',
+      'Lv.5 觉醒：施法时同时回复 5% 生命并额外产落金币',
+      'Lv.10 圣兽：护盾量提升至 24% 且精英怪遗物掉率提升',
+    ],
+  },
+};
+
+export function getPetEvolutionStageIndex(level: number): 0 | 1 | 2 {
+  if (level >= 10) return 2;
+  if (level >= 5) return 1;
+  return 0;
+}
+
+// ============================================================================
+// 5. 星界祈愿圣坛（独立召唤页签：100% 原生世界观，抽可操控法师/S神装/稀有魔宠）
+// ============================================================================
+
+export interface SummonBannerDef {
+  id: SummonBannerId;
+  title: string;
+  subtitle: string;
+  badgeText: string;
+  accentHex: string;
+  featuredMages: MageHeroId[];
+  featuredRelics: RelicGearId[];
+  featuredPets: PetId[];
+}
+
+export const SUMMON_BANNERS: readonly SummonBannerDef[] = [
+  {
+    id: 'banner_archmages',
+    title: '元素大魔导祈愿',
+    subtitle: '凛冬霜语者·瑟琳 & 灰烬炎术士·凯尔 概率大幅提升',
+    badgeText: '🔥❄️ 双大魔导 UP',
+    accentHex: '#38bdf8',
+    featuredMages: ['frost_archmage', 'ember_pyromancer', 'shadow_trickster'],
+    featuredRelics: ['relic_staff_eternal', 'relic_crown_solstice'],
+    featuredPets: ['flame_fox'],
+  },
+  {
+    id: 'banner_relics',
+    title: '传世神装法器池',
+    subtitle: '6大S级传世神装（改变弹道形态）& 星界占星师·露娜 UP',
+    badgeText: '⚔️ S级神装 UP',
+    accentHex: '#f59e0b',
+    featuredMages: ['void_chronomancer', 'storm_warder'],
+    featuredRelics: [
+      'relic_staff_eternal',
+      'relic_robe_astral',
+      'relic_ring_ouroboros',
+      'relic_bracer_thunder',
+    ],
+    featuredPets: ['thunder_owl'],
+  },
+  {
+    id: 'banner_sanctuary',
+    title: '星辉常驻圣坛',
+    subtitle: '全流派可操控法师 · S级传世神装 · 四大元素魔宠常驻祈愿',
+    badgeText: '🌟 全图鉴常驻',
+    accentHex: '#a855f7',
+    featuredMages: ['frost_archmage', 'void_chronomancer', 'ember_pyromancer'],
+    featuredRelics: ['relic_boots_phantom', 'relic_robe_astral'],
+    featuredPets: ['gold_slime', 'thunder_owl'],
+  },
+];
+
+export interface EmberShopItemDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  costEmbers: number;
+  icon: string;
+  rewardKind: 'wish_scroll' | 'mage_shards' | 'relic_random' | 'crystals';
+  targetMageId?: MageHeroId;
+  amount: number;
+}
+
+export const EMBER_SHOP_ITEMS: readonly EmberShopItemDef[] = [
+  {
+    id: 'shop_scroll_1',
+    title: '秘术祈愿券 ×1',
+    subtitle: '星界圣坛单次祈愿凭证',
+    costEmbers: 12,
+    icon: '📜',
+    rewardKind: 'wish_scroll',
+    amount: 1,
+  },
+  {
+    id: 'shop_relic_box',
+    title: '传世S神装圣匣',
+    subtitle: '必得 1 件随机部位 S级传世神装！',
+    costEmbers: 55,
+    icon: '👑',
+    rewardKind: 'relic_random',
+    amount: 1,
+  },
+  {
+    id: 'shop_frost_shards',
+    title: '瑟琳魂晶 ×15',
+    subtitle: '用于解锁或升星【凛冬霜语者】',
+    costEmbers: 28,
+    icon: '❄️',
+    rewardKind: 'mage_shards',
+    targetMageId: 'frost_archmage',
+    amount: 15,
+  },
+  {
+    id: 'shop_ember_shards',
+    title: '凯尔魂晶 ×15',
+    subtitle: '用于解锁或升星【灰烬炎术士】',
+    costEmbers: 28,
+    icon: '🔥',
+    rewardKind: 'mage_shards',
+    targetMageId: 'ember_pyromancer',
+    amount: 15,
+  },
+  {
+    id: 'shop_void_shards',
+    title: '露娜魂晶 ×15',
+    subtitle: '用于解锁或升星【星界占星师】',
+    costEmbers: 28,
+    icon: '🪐',
+    rewardKind: 'mage_shards',
+    targetMageId: 'void_chronomancer',
+    amount: 15,
+  },
+  {
+    id: 'shop_crystals_15',
+    title: '秘术晶石 ×15',
+    subtitle: '用于装备词条洗练与法则基石觉醒',
+    costEmbers: 16,
+    icon: '🔮',
+    rewardKind: 'crystals',
+    amount: 15,
+  },
+];
+
+// ============================================================================
+// 6. 精英词缀、12 件局内秘术遗物与第 6/13 波秘术弹珠工坊事件
+// ============================================================================
+
+export const ELITE_AFFIX_META: Record<
+  EliteAffixId,
+  { name: string; icon: string; chip: string; desc: string }
+> = {
+  aegis_shield: {
+    name: '秘法圣盾',
+    icon: '🛡️',
+    chip: '首击免疫',
+    desc: '周身环绕金色圣盾抵消首次弹珠伤害；多段连击、钻头贯穿或法师奥义可直接击碎',
+  },
+  berserk: {
+    name: '血怒狂暴',
+    icon: '🔥',
+    chip: '半血狂暴',
+    desc: '生命低于 50% 时攻击力提升 35% 且立即缩短蓄力冷却，需优先集火或冰封控杀',
+  },
+  split_brood: {
+    name: '魔胎分裂',
+    icon: '♻️',
+    chip: '亡语分裂',
+    desc: '被击杀时在左右相邻空位分裂出次生魔物，范围爆破与连锁闪电可一网打尽',
+  },
+  vampiric: {
+    name: '噬魂汲取',
+    icon: '🩸',
+    chip: '吸血回复',
+    desc: '命中法师或未受击推进时恢复自身 12% 最大生命，持续灼烧可有效压制回血',
+  },
+};
+
+export interface RunRelicMetaDef {
+  id: RunRelicId;
+  name: string;
+  icon: string;
+  shortChip: string;
+  desc: string;
+  rarity: 'rare' | 'epic' | 'mythic';
+}
+
+export const RUN_RELIC_META: Record<RunRelicId, RunRelicMetaDef> = {
+  relic_prism_core: {
+    id: 'relic_prism_core',
+    name: '棱镜星核',
+    icon: '🔮',
+    shortChip: '机关增幅+暴击',
+    desc: '折射棱镜与倍增门持续回合 +2，弹珠触发任意场地机关时本球暴击率 +18%',
+    rarity: 'epic',
+  },
+  relic_storm_coil: {
+    id: 'relic_storm_coil',
+    name: '磁暴星环',
+    icon: '🧲',
+    shortChip: '闪电链+2目标',
+    desc: '所有闪电球与极寒雷暴球的弹跳上限 +2，且超导碎甲易伤效果提升至 +40%',
+    rarity: 'epic',
+  },
+  relic_ember_tinder: {
+    id: 'relic_ember_tinder',
+    name: '灰烬火种',
+    icon: '🔥',
+    shortChip: '亡语传染灼烧',
+    desc: '处于灼烧状态的敌人死亡时，爆燃 80% 范围伤害并将剩余灼烧传染给最近敌人',
+    rarity: 'rare',
+  },
+  relic_backstab_dagger: {
+    id: 'relic_backstab_dagger',
+    name: '暗影背刺刃',
+    icon: '🗡️',
+    shortChip: '顶壁折返必暴',
+    desc: '弹珠碰撞棋盘顶壁天花板后折返向下命中怪物背部时，必定触发暴击！',
+    rarity: 'mythic',
+  },
+  relic_aegis_crest: {
+    id: 'relic_aegis_crest',
+    name: '不屈圣徽',
+    icon: '🛡️',
+    shortChip: '过波12%圣盾',
+    desc: '每进入新波次自动获得 12% 最大生命奥术护盾，稳固抵御远程冷箭',
+    rarity: 'rare',
+  },
+  relic_chrono_hourglass: {
+    id: 'relic_chrono_hourglass',
+    name: '时光沙漏',
+    icon: '⏳',
+    shortChip: '每3回合+3球',
+    desc: '每第 3 个发射回合触发时空加速，本回合额外追加发射 +3 颗强化奥术球！',
+    rarity: 'mythic',
+  },
+  relic_frost_crown: {
+    id: 'relic_frost_crown',
+    name: '永冻冰冠',
+    icon: '❄️',
+    shortChip: '冰冻率+冰伤↑',
+    desc: '所有冰系弹珠冻结概率 +15%，且对处于冰冻状态的敌人造成伤害 +30%',
+    rarity: 'epic',
+  },
+  relic_split_prism: {
+    id: 'relic_split_prism',
+    name: '双生魔镜',
+    icon: '🪞',
+    shortChip: '分裂球+1子弹',
+    desc: '分裂子母球与陨星子母弹在命中分裂时，额外多生成 +1 颗迷你弹珠！',
+    rarity: 'epic',
+  },
+  relic_breaker_hammer: {
+    id: 'relic_breaker_hammer',
+    name: '碎星重锤',
+    icon: '🔨',
+    shortChip: '削韧+60%·破防↑',
+    desc: '对首领星辰韧性条的削韧效率 +60%，且首领破防瘫痪期间承伤提升至 205%！',
+    rarity: 'mythic',
+  },
+  relic_vampire_fang: {
+    id: 'relic_vampire_fang',
+    name: '猩红圣爵',
+    icon: '🍷',
+    shortChip: '击杀续航回血',
+    desc: '击杀精英怪或每累计击杀 6 名普通魔物时，立即为法师恢复 6% 最大生命',
+    rarity: 'rare',
+  },
+  relic_mana_chalice: {
+    id: 'relic_mana_chalice',
+    name: '星涌圣杯',
+    icon: '🏆',
+    shortChip: '充能+35%·开大盾',
+    desc: '奥义魔力获取效率 +35%，每次释放法师奥义后立即获得 12% 最大生命护盾',
+    rarity: 'epic',
+  },
+  relic_portal_compass: {
+    id: 'relic_portal_compass',
+    name: '次元罗盘',
+    icon: '🧭',
+    shortChip: '周期铺设虫洞',
+    desc: '每推进 2 波自动在棋盘铺设一对【空间虫洞】或一座【圣泉水晶】，直切敌军后排！',
+    rarity: 'mythic',
+  },
+};
+
+export const ALL_RUN_RELIC_IDS: readonly RunRelicId[] = [
+  'relic_prism_core',
+  'relic_storm_coil',
+  'relic_ember_tinder',
+  'relic_backstab_dagger',
+  'relic_aegis_crest',
+  'relic_chrono_hourglass',
+  'relic_frost_crown',
+  'relic_split_prism',
+  'relic_breaker_hammer',
+  'relic_vampire_fang',
+  'relic_mana_chalice',
+  'relic_portal_compass',
+];
+
+export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[] = [
+  {
+    eventId: 'workshop_deck_forge',
+    title: '秘术弹珠工坊',
+    subtitle: '古老矮人熔炉仍在运转，可精简提纯弹仓或聚变高阶魔球。',
+    choices: [
+      {
+        id: 'cull_normal_boost',
+        title: '弹仓精炼提纯',
+        costChip: '剔除1颗普通球',
+        rewardChip: '全弹永久伤害 +22%',
+        icon: '⚒️',
+        variant: 'crimson',
+      },
+      {
+        id: 'awaken_ball_fusion',
+        title: '高阶魔球聚变',
+        costChip: '炉火灌注',
+        rewardChip: '直得1颗觉醒合体魔球',
+        icon: '🔮',
+        variant: 'purple',
+      },
+      {
+        id: 'forge_random_relic',
+        title: '锻造秘术遗物',
+        costChip: '无代价稳健增益',
+        rewardChip: '随机获得1件局内遗物',
+        icon: '🏺',
+        variant: 'gold',
+      },
+    ],
+  },
+  {
+    eventId: 'sanctuary_blood_pact',
+    title: '星蚀古神祭坛',
+    subtitle: '石坛上悬浮着古老的秘宝与圣泉，献出一丝生命本源即可换取破界之力。',
+    choices: [
+      {
+        id: 'pact_mythic_relic',
+        title: '鲜血秘宝契约',
+        costChip: '消耗 18% 当前生命',
+        rewardChip: '必得1件神话遗物 + 伤害+18%',
+        icon: '🩸',
+        variant: 'crimson',
+      },
+      {
+        id: 'pact_portal_gate',
+        title: '开启次元通道',
+        costChip: '星轨共鸣',
+        rewardChip: '铺设空间虫洞+倍增门 & 充能+80%',
+        icon: '🌌',
+        variant: 'purple',
+      },
+      {
+        id: 'pact_holy_spring',
+        title: '沐浴星辰圣泉',
+        costChip: '虔诚祈祷',
+        rewardChip: '恢复 50% 生命 + 20% 护盾',
+        icon: '💚',
+        variant: 'green',
+      },
+    ],
+  },
+  {
+    eventId: 'chrono_observatory',
+    title: '观星学者秘藏',
+    subtitle: '残存的星盘仍在推演命运，你可将魔力注入星轨换取超载爆发或永久暴击。',
+    choices: [
+      {
+        id: 'obs_overcharge_now',
+        title: '星核超载灌注',
+        costChip: '立即充能',
+        rewardChip: '奥义直满 200% 超载 + 暴击+12%',
+        icon: '⚡',
+        variant: 'gold',
+      },
+      {
+        id: 'obs_twin_special',
+        title: '双生元素馈赠',
+        costChip: '拓展弹仓',
+        rewardChip: '获得闪电球+冰封寒球各1颗',
+        icon: '❄️',
+        variant: 'purple',
+      },
+      {
+        id: 'obs_evade_cloak',
+        title: '披挂幻影斗篷',
+        costChip: '稳固防线',
+        rewardChip: '获得2次暗影免伤 + 削韧+30%',
+        icon: '🌙',
+        variant: 'green',
+      },
+    ],
+  },
+];

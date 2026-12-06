@@ -1,29 +1,37 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
-import { CHAPTER_CONFIGS, MODIFIER_META, SKILL_UPGRADES } from '../core/catalog';
+import { CHAPTER_CONFIGS, MODIFIER_META, SKILL_UPGRADES, getChapterById } from '../core/catalog';
 import { ALL_BALL_KINDS, BALL_VISUAL_META } from '../core/codexCatalog';
 import {
   applySkillChoice,
   castActiveMageNova,
-  castNoblePhantasm,
   computeAimPreview,
   computeIncomingThreat,
   fireVolley,
   recallVolleyEarly,
   resolveArcaneEventChoice,
   stepCombatSimulation,
-  useCommandSeal,
 } from '../core/combatEngine';
 import {
   type BallKind,
+  type GearSetId,
+  type MageHeroId,
   type MonsterEntity,
-  type ServantId,
   type SkillArchetype,
   type SkillUpgradeDef,
   TOTAL_CAMPAIGN_CHAPTERS,
   type WorldLootDrop,
 } from '../core/contracts';
-import { CRAFT_ESSENCE_META, SERVANT_META } from '../core/servantCatalog';
+import {
+  ALL_GEAR_SET_IDS,
+  GEAR_SET_META,
+  MAGE_HERO_META,
+  RELIC_GEAR_META,
+  RUN_RELIC_META,
+  TALENT_BRANCH_META,
+  computeEquippedSetCounts,
+  computeMageSchoolVsBossMultiplier,
+} from '../core/mageArsenalCatalog';
 import {
   DungeonStageRenderer,
   type StageRendererBridge,
@@ -37,7 +45,6 @@ import {
 import {
   CodexBookIcon,
   CoinIcon,
-  CommandSealIcon,
   CrystalIcon,
   GemIcon,
   NextIcon,
@@ -141,13 +148,15 @@ interface WaveWarningBanner {
   isBoss: boolean;
 }
 
-interface NpCutInBannerState {
+interface UltimateCutInBannerState {
   id: number;
-  servantId: ServantId;
-  servantName: string;
-  trueName: string;
-  ruby: string;
-  portraitPath: string;
+  mageId: MageHeroId;
+  mageName: string;
+  schoolLabel: string;
+  schoolIcon: string;
+  ultName: string;
+  ultIcon: string;
+  spritePath: string;
   themeColorHex: string;
   isOvercharged: boolean;
 }
@@ -160,21 +169,21 @@ function getDefeatTacticalAdvice(
     return {
       icon: '🏹',
       title: '战败复盘：后排远程集火',
-      tip: '亮红标的射手本回合必开火！优先用狙击球或枪阶/杀阶克制斩首。',
+      tip: '亮红标的射手本回合必开火！优先用追踪狙击球、纵向激光或穿空间虫洞绕后斩首。',
     };
   }
   if (cause === 'boss_slam') {
     return {
       icon: '👑',
       title: '战败复盘：首领双列重击',
-      tip: '首领锁定红框列伤害极高！留存冰封新星、真名宝具或令咒控场套盾。',
+      tip: '首领红框列重击伤害极高！蓄满200%超载奥义或击碎星辰韧性条可当场瘫痪断招！',
     };
   }
   if (cause === 'frost') {
     return {
       icon: '❄️',
       title: '战败复盘：寒霜压制失守',
-      tip: '寒霜女巫会削减发球数！可用圣痕修复令咒净化，或带杀阶克制秒杀。',
+      tip: '寒霜女巫会削减发球数！优先用专属奥义冰封打断，或撞击圣泉水晶回复血盾。',
     };
   }
   const hasBoss = monsters.some((m) => m.isBoss || m.isMiniBoss);
@@ -182,7 +191,7 @@ function getDefeatTacticalAdvice(
     return {
       icon: '👑',
       title: '战败复盘：巨型首领压境',
-      tip: '点击首领查看职阶克制（1.35×增伤），攒满200%过载宝具一击破局！',
+      tip: '派出克制流派法师享 1.25× 增伤，击破首领星辰韧性条可触发 175% 瘫痪易伤！',
     };
   }
   const hasShield = monsters.some((m) => m.hasFrontShield);
@@ -190,13 +199,13 @@ function getDefeatTacticalAdvice(
     return {
       icon: '🛡️',
       title: '战败复盘：重盾阵线推进',
-      tip: '正打铁盾减伤70%！打左右石墙折射绕后可触发 145% 背刺暴击！',
+      tip: '正打铁盾减伤70%！打左右石墙或穿虫洞绕后可触发 145%+ 背刺暴击！',
     };
   }
   return {
     icon: '🔀',
     title: '战败复盘：怪群突破底线',
-    tip: '瞄准石墙缝隙将弹珠送入怪群后方反复弹射，配合冰火融化清场！',
+    tip: '瞄准石墙缝隙将弹珠送入怪群顶壁走廊反复弹射，配合冰火融化清场！',
   };
 }
 
@@ -222,8 +231,7 @@ export const BattleScreen: React.FC = () => {
   const [, setHudTick] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isDeckDrawerOpen, setIsDeckDrawerOpen] = useState(false);
-  const [isSealModalOpen, setIsSealModalOpen] = useState(false);
-  const [npCutIn, setNpCutIn] = useState<NpCutInBannerState | null>(null);
+  const [ultCutIn, setUltCutIn] = useState<UltimateCutInBannerState | null>(null);
   const [battleToast, setBattleToast] = useState<string | null>(null);
 
   const [xpPulse, setXpPulse] = useState(false);
@@ -244,7 +252,6 @@ export const BattleScreen: React.FC = () => {
   const isOverlayBlockingSim =
     isPaused ||
     isDeckDrawerOpen ||
-    isSealModalOpen ||
     Boolean(useGameStore.getState().codexOpen) ||
     Boolean(useGameStore.getState().settingsOpen) ||
     Boolean(useGameStore.getState().quickInspectEntryId);
@@ -257,7 +264,7 @@ export const BattleScreen: React.FC = () => {
   const xpPulseTimerRef = useRef<number | null>(null);
   const goldPulseTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
-  const npCutInTimerRef = useRef<number | null>(null);
+  const ultCutInTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const prevEndlessBestRef = useRef<number>(save.endlessBestWave);
 
@@ -266,15 +273,14 @@ export const BattleScreen: React.FC = () => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => {
       setBattleToast(null);
-    }, 2000);
+    }, 2100);
   };
 
   // Reset transient UI ceremony states when starting/retrying a battle run
   useEffect(() => {
     setIsPaused(false);
     setIsDeckDrawerOpen(false);
-    setIsSealModalOpen(false);
-    setNpCutIn(null);
+    setUltCutIn(null);
     setWaveBanner(null);
     setVictoryElapsedMs(0);
     setSettlement(null);
@@ -291,24 +297,31 @@ export const BattleScreen: React.FC = () => {
     maxWaves: number,
     isEndless: boolean,
     bossName?: string,
+    customText?: string,
   ) => {
-    if (lastBannerWaveRef.current === wave) return;
-    lastBannerWaveRef.current = wave;
+    if (!customText && lastBannerWaveRef.current === wave) return;
+    if (!customText) {
+      lastBannerWaveRef.current = wave;
+    }
     if (bannerTimerRef.current !== null) {
       window.clearTimeout(bannerTimerRef.current);
     }
     const isFinaleBoss = !isEndless && wave >= maxWaves;
     const isBoss =
-      isFinaleBoss || Boolean(bossName && (isEndless ? wave % 10 === 0 : wave >= maxWaves));
+      Boolean(customText) ||
+      isFinaleBoss ||
+      Boolean(bossName && (isEndless ? wave % 10 === 0 : wave >= maxWaves));
     soundDirector.playWarningSiren();
     setWaveBanner({
       id: Date.now(),
       icon: isBoss ? '👑' : '🚨',
-      text: isBoss
-        ? `魔王降临 · ${bossName ?? '守关首领'}!`
-        : bossName
-          ? `精英来袭 · ${bossName}!`
-          : '大波怪物逼近!',
+      text:
+        customText ??
+        (isBoss
+          ? `魔王降临 · ${bossName ?? '守关首领'}!`
+          : bossName
+            ? `精英来袭 · ${bossName}!`
+            : '大波怪物逼近!'),
       isBoss,
     });
     bannerTimerRef.current = window.setTimeout(() => {
@@ -409,6 +422,27 @@ export const BattleScreen: React.FC = () => {
             showHugeWaveRibbon(ev.wave, run.maxWaves, isEndless, ev.bossName);
           } else if (ev.type === 'elemental_reaction') {
             soundDirector.playElementalReaction(ev.reaction);
+          } else if (ev.type === 'boss_break_shattered') {
+            soundDirector.playElementalReaction('superconduct');
+            soundDirector.playStarStamp(3);
+            const breakVulnPct = run.runRelics?.includes('relic_breaker_hammer')
+              ? '205%'
+              : '175%';
+            showBattleToast(`💥 星辰韧性击碎！首领破防瘫痪 · 承伤 ${breakVulnPct}！`);
+          } else if (ev.type === 'boss_phase2_enrage') {
+            showHugeWaveRibbon(
+              run.wave,
+              run.maxWaves,
+              isEndless,
+              ev.bossName,
+              `${ev.bossName} · 二阶段狂怒变招!`,
+            );
+          } else if (ev.type === 'relic_obtained') {
+            const rl = RUN_RELIC_META[ev.relicId];
+            if (rl) {
+              soundDirector.playStarStamp(2);
+              showBattleToast(`🏺 获得秘术遗物：【${rl.icon}${rl.name}】${rl.shortChip}`);
+            }
           }
         }
         if (run.phase === 'aiming') {
@@ -427,7 +461,10 @@ export const BattleScreen: React.FC = () => {
           run.heroHp > 0 &&
           (run.phase === 'aiming' || run.phase === 'skill_picker')
         ) {
-          const key = `${run.mode}_${run.chapterId}_${run.wave}_${run.turnsPlayed}_${run.phase}_${run.pendingLevelUps}_${Math.floor(run.servantNpCharge ?? 0)}_${Math.floor(run.manaCharge)}_${run.commandSealsLeft ?? 3}_${run.pendingArcaneEvent?.eventId ?? 'none'}`;
+          const bossBreakKey = Math.floor(
+            run.monsters.find((m) => m.isBoss)?.breakGauge ?? -1,
+          );
+          const key = `${run.mode}_${run.chapterId}_${run.wave}_${run.turnsPlayed}_${run.phase}_${run.pendingLevelUps}_${Math.floor(run.manaCharge)}_${run.evadeCharges ?? 0}_${bossBreakKey}_${run.runRelics.length}_${run.pendingArcaneEvent?.eventId ?? 'none'}`;
           if (lastCheckpointKeyRef.current !== key) {
             lastCheckpointKeyRef.current = key;
             saveMidRunCheckpoint(run);
@@ -472,7 +509,7 @@ export const BattleScreen: React.FC = () => {
       if (xpPulseTimerRef.current !== null) window.clearTimeout(xpPulseTimerRef.current);
       if (goldPulseTimerRef.current !== null) window.clearTimeout(goldPulseTimerRef.current);
       if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
-      if (npCutInTimerRef.current !== null) window.clearTimeout(npCutInTimerRef.current);
+      if (ultCutInTimerRef.current !== null) window.clearTimeout(ultCutInTimerRef.current);
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       renderer.destroy();
       rendererRef.current = null;
@@ -494,13 +531,16 @@ export const BattleScreen: React.FC = () => {
   // Auto-pause active combat if app goes to background & handle Android Hardware Back
   useEffect(() => {
     const pauseIfActiveMotion = () => {
-      const run = useGameStore.getState().activeRun;
+      const curRun = useGameStore.getState().activeRun;
+      if (curRun) {
+        useGameStore.getState().saveMidRunCheckpoint(curRun);
+      }
       if (
-        run &&
-        (run.phase === 'shooting' ||
-          run.phase === 'hero_catch_move' ||
-          run.phase === 'enemy_attack' ||
-          run.phase === 'enemy_march')
+        curRun &&
+        (curRun.phase === 'shooting' ||
+          curRun.phase === 'hero_catch_move' ||
+          curRun.phase === 'enemy_attack' ||
+          curRun.phase === 'enemy_march')
       ) {
         setIsPaused(true);
       }
@@ -515,14 +555,17 @@ export const BattleScreen: React.FC = () => {
       if (!custom.detail) pauseIfActiveMotion();
     };
 
+    const onPageHide = () => {
+      const curRun = useGameStore.getState().activeRun;
+      if (curRun) {
+        useGameStore.getState().saveMidRunCheckpoint(curRun);
+      }
+    };
+
     const onBack = (ev: Event) => {
       ev.preventDefault();
       if (isDeckDrawerOpen) {
         setIsDeckDrawerOpen(false);
-        return;
-      }
-      if (isSealModalOpen) {
-        setIsSealModalOpen(false);
         return;
       }
       const run = useGameStore.getState().activeRun;
@@ -545,10 +588,6 @@ export const BattleScreen: React.FC = () => {
         setIsDeckDrawerOpen(false);
         return;
       }
-      if (isSealModalOpen) {
-        setIsSealModalOpen(false);
-        return;
-      }
       const run = st.activeRun;
       if (!run) return;
       if (
@@ -564,15 +603,17 @@ export const BattleScreen: React.FC = () => {
 
     document.addEventListener('visibilitychange', onVisChange);
     window.addEventListener('arcane-app-visibility', onNativeVis);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('arcane-back-press', onBack);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('visibilitychange', onVisChange);
       window.removeEventListener('arcane-app-visibility', onNativeVis);
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('arcane-back-press', onBack);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isDeckDrawerOpen, isSealModalOpen, returnToHome]);
+  }, [isDeckDrawerOpen, returnToHome]);
 
   const phase = activeRun?.phase ?? 'aiming';
   const pendingLevelUps = activeRun?.pendingLevelUps ?? 0;
@@ -585,7 +626,6 @@ export const BattleScreen: React.FC = () => {
       phase === 'defeat_climax' ||
       phase === 'defeat_screen'
     ) {
-      setIsSealModalOpen(false);
       setIsDeckDrawerOpen(false);
     }
   }, [phase]);
@@ -682,16 +722,45 @@ export const BattleScreen: React.FC = () => {
       : activeRun.ballDeck.length;
   const effectiveChilledLoss = Math.max(0, activeRun.ballDeck.length - effectiveBallCount);
 
-  const activeSvId: ServantId = activeRun.activeServantId ?? save.activeServantId ?? 'ruler_jeanne';
-  const activeSvMeta = SERVANT_META[activeSvId] ?? SERVANT_META.ruler_jeanne;
-  const npCharge = Math.max(0, Math.min(200, activeRun.servantNpCharge ?? 0));
-  const npReady = npCharge >= 100 && activeRun.phase === 'aiming' && !activeRun.pendingArcaneEvent;
-  const isOvercharged = npCharge >= 200;
-  const commandSealsLeft = activeRun.commandSealsLeft ?? 3;
+  const activeMageId: MageHeroId =
+    activeRun.activeMageId ?? save.activeMageId ?? 'arcane_apprentice';
+  const mageMeta = MAGE_HERO_META[activeMageId] ?? MAGE_HERO_META.arcane_apprentice;
+  const settledMageId: MageHeroId =
+    activeRun.activeMageId ?? save.activeMageId ?? 'arcane_apprentice';
+  const settledMageMeta =
+    MAGE_HERO_META[settledMageId] ?? MAGE_HERO_META.arcane_apprentice;
+  const chapterCfg = getChapterById(activeRun.chapterId);
+  const liveBoss = activeRun.monsters.find((m) => m.isBoss || m.isMiniBoss) ?? null;
+  const targetBossKind = liveBoss ? liveBoss.kind : chapterCfg.bossKind;
+  const isSchoolCountering =
+    computeMageSchoolVsBossMultiplier(activeMageId, targetBossKind) > 1;
 
-  const equippedCeMeta = activeRun.equippedCeId
-    ? CRAFT_ESSENCE_META[activeRun.equippedCeId]
-    : null;
+  const manaCharge = Math.max(0, Math.min(200, activeRun.manaCharge ?? 0));
+  const manaReady =
+    manaCharge >= 100 &&
+    (activeRun.phase === 'aiming' || activeRun.phase === 'shooting') &&
+    !activeRun.pendingArcaneEvent;
+  const isOvercharged = manaCharge >= 200;
+
+  const evadeCharges = activeRun.evadeCharges ?? 0;
+  const runRelics = activeRun.runRelics ?? [];
+
+  // Active Equipment Set Resonance & Relics for Build Drawer
+  const activeSetCounts: Record<GearSetId, number> = useMemo(() => {
+    if (activeRun.activeSetCounts) {
+      return {
+        frost_soul: activeRun.activeSetCounts.frost_soul ?? 0,
+        inferno_core: activeRun.activeSetCounts.inferno_core ?? 0,
+        arcane_storm: activeRun.activeSetCounts.arcane_storm ?? 0,
+        shadow_stalker: activeRun.activeSetCounts.shadow_stalker ?? 0,
+      };
+    }
+    return computeEquippedSetCounts(save.equipped);
+  }, [activeRun.activeSetCounts, save.equipped]);
+
+  const activeSetEntries = ALL_GEAR_SET_IDS.filter((id) => activeSetCounts[id] >= 2);
+  const activeRelicGears = activeRun.activeRelicGearIds ?? [];
+  const activeKeystones = activeRun.activeKeystoneIds ?? save.unlockedKeystones ?? [];
 
   const threat = computeIncomingThreat(activeRun);
   const hpMax = Math.max(1, activeRun.heroMaxHp);
@@ -711,16 +780,6 @@ export const BattleScreen: React.FC = () => {
   const wavePct = isEndlessMode
     ? ((((activeRun.wave - 1) % 5) + 1) / 5) * 100
     : Math.max(0, Math.min(100, (activeRun.wave / Math.max(1, activeRun.maxWaves)) * 100));
-
-  const manaReady =
-    activeRun.manaCharge >= 100 &&
-    (activeRun.phase === 'aiming' || activeRun.phase === 'shooting') &&
-    !activeRun.pendingArcaneEvent;
-
-  const canUseSealNow =
-    (activeRun.phase === 'aiming' || activeRun.phase === 'shooting') &&
-    !activeRun.pendingArcaneEvent &&
-    activeRun.heroHp > 0;
 
   const allSpecialBallIcons = activeRun.ballDeck
     .filter((k) => k !== 'normal')
@@ -754,63 +813,43 @@ export const BattleScreen: React.FC = () => {
   };
 
   const handleCastNova = () => {
-    if (!manaReady) return;
-    const casted = castActiveMageNova(activeRun);
-    if (casted) {
-      soundDirector.playFreeze();
-      soundDirector.playExplosion();
-      saveMidRunCheckpoint(activeRun);
-      setHudTick((n) => n + 1);
-    }
-  };
-
-  const handleCastNoblePhantasm = () => {
-    if (!npReady) {
-      if (npCharge >= 100 && activeRun.phase !== 'aiming') {
-        showBattleToast('弹珠回城后即可解放真名宝具！（或点右上【收球】立即释放）');
-      } else {
+    if (!manaReady) {
+      if (manaCharge < 100) {
         showBattleToast(
-          `宝具充能 ${Math.floor(npCharge)}/100%（满100%可解放真名，令咒可瞬间充能！）`,
+          `${mageMeta.ultIcon} ${mageMeta.ultName} 充能 ${Math.floor(manaCharge)}/100%（蓄至200%可触发超载解放！）`,
         );
+      } else {
+        showBattleToast('请在瞄准或弹珠飞行阶段释放专属奥义！');
       }
       return;
     }
-    const ocNow = npCharge >= 200;
-    const ok = castNoblePhantasm(activeRun);
-    if (!ok) return;
 
-    soundDirector.playNoblePhantasm();
-    setNpCutIn({
+    const wasOvercharged = manaCharge >= 200;
+    const casted = castActiveMageNova(activeRun);
+    if (!casted) return;
+
+    soundDirector.playFreeze();
+    soundDirector.playExplosion();
+    soundDirector.playStarStamp(wasOvercharged ? 3 : 2);
+    setUltCutIn({
       id: Date.now(),
-      servantId: activeSvId,
-      servantName: activeSvMeta.name,
-      trueName: activeSvMeta.npTrueName,
-      ruby: activeSvMeta.npRuby,
-      portraitPath: activeSvMeta.portraitPath,
-      themeColorHex: activeSvMeta.themeColorHex,
-      isOvercharged: ocNow,
+      mageId: activeMageId,
+      mageName: mageMeta.name,
+      schoolLabel: mageMeta.schoolLabel,
+      schoolIcon: mageMeta.schoolBadgeIcon,
+      ultName: mageMeta.ultName,
+      ultIcon: mageMeta.ultIcon,
+      spritePath: mageMeta.spritePath,
+      themeColorHex: mageMeta.themeColorHex,
+      isOvercharged: wasOvercharged,
     });
-    if (npCutInTimerRef.current !== null) window.clearTimeout(npCutInTimerRef.current);
-    npCutInTimerRef.current = window.setTimeout(() => {
-      setNpCutIn(null);
-    }, 1450);
+    if (ultCutInTimerRef.current !== null) {
+      window.clearTimeout(ultCutInTimerRef.current);
+    }
+    ultCutInTimerRef.current = window.setTimeout(() => {
+      setUltCutIn(null);
+    }, 1250);
 
-    saveMidRunCheckpoint(activeRun);
-    setHudTick((n) => n + 1);
-  };
-
-  const handleUseCommandSeal = (kind: 'np_full' | 'heal_purify' | 'miracle_oc') => {
-    const ok = useCommandSeal(activeRun, kind);
-    if (!ok) return;
-    soundDirector.playStarStamp(3);
-    setIsSealModalOpen(false);
-    showBattleToast(
-      kind === 'np_full'
-        ? '🩸 令咒发动：灵基充能 +100% NP!'
-        : kind === 'heal_purify'
-          ? '🩸 令咒发动：生命回满 & 净化圣盾!'
-          : '🌈 三划令咒奇迹：200% OC满蓄力 + 全屏冰封!',
-    );
     saveMidRunCheckpoint(activeRun);
     setHudTick((n) => n + 1);
   };
@@ -819,7 +858,7 @@ export const BattleScreen: React.FC = () => {
     const ok = resolveArcaneEventChoice(activeRun, choiceId);
     if (!ok) return;
     soundDirector.playStarStamp(2);
-    showBattleToast(`⛩️ 神龛祝福生效：${rewardText}`);
+    showBattleToast(`⚒️ 奇遇生效：${rewardText}`);
     saveMidRunCheckpoint(activeRun);
     setHudTick((n) => n + 1);
   };
@@ -857,7 +896,8 @@ export const BattleScreen: React.FC = () => {
   const totalVictoryGems = settlement?.totalGemGain ?? activeRun.gemsCollected;
   const totalVictoryCrystals =
     settlement?.totalCrystalGain ?? (activeRun.crystalsCollected ?? 0);
-  const bonusTickets = settlement?.bonusTickets ?? 0;
+  const bonusScrolls = settlement?.bonusScrolls ?? 0;
+  const mageShardsGained = settlement?.mageShardsGained ?? 0;
   const displayedVictoryGold = Math.round(totalVictoryGold * countUpProgress);
   const displayedVictoryGems = Math.round(totalVictoryGems * countUpProgress);
   const displayedVictoryCrystals = Math.round(totalVictoryCrystals * countUpProgress);
@@ -880,6 +920,18 @@ export const BattleScreen: React.FC = () => {
     activeRun.monsters,
   );
 
+  // Boss Break Gauge state for live Boss Break Feedback Banner
+  const showBossBreakStrip =
+    liveBoss !== null &&
+    ((liveBoss.breakMax ?? 0) > 0 || (liveBoss.bossStunnedTurns ?? 0) > 0);
+  const bossBreakPct =
+    liveBoss && (liveBoss.breakMax ?? 0) > 0
+      ? Math.max(
+          0,
+          Math.min(100, ((liveBoss.breakGauge ?? 0) / Math.max(1, liveBoss.breakMax!)) * 100),
+        )
+      : 0;
+
   return (
     <div
       data-testid="battle-screen"
@@ -897,7 +949,7 @@ export const BattleScreen: React.FC = () => {
       )}
 
       {/* ====================================================================
-          TOP SAFE-AREA HUD (Wave + XP/Modifier/Seals Row + Gold Pill + >=48px Controls)
+          TOP SAFE-AREA HUD (Wave + Gold + >=48px Controls | XP + Tactical Relics Bar)
          ==================================================================== */}
       <header className="z-20 flex flex-col gap-1">
         <div className="flex items-center justify-between gap-1.5">
@@ -1025,23 +1077,27 @@ export const BattleScreen: React.FC = () => {
           </JuicyButton>
         </div>
 
-        {/* Row 2: XP Level Bar + Clickable Modifier Badge + Master 3 Command Seals Button */}
-        <div className="flex items-center gap-1.5">
+        {/* Row 2: XP Level Bar + Top Tactical Strip & Run Relics Bar (hud-run-relics) */}
+        <div className="flex items-center gap-1">
           <div
             data-testid="battle-xp-bar"
             style={{
-              transform: xpPulse ? 'scale(1.16)' : 'scale(1)',
+              transform: xpPulse ? 'scale(1.12)' : 'scale(1)',
               transition: 'transform 190ms var(--spring-juicy)',
             }}
-            className={`flex min-w-0 flex-1 items-center gap-2 rounded-full border-2 border-[#100c20] bg-[#131a30]/95 px-2.5 py-0.5 shadow-[0_2px_0_#090c18] ${
+            className={`flex ${
+              (activeRun.runRelics?.length ?? 0) > 0
+                ? 'w-[88px] shrink-0'
+                : 'min-w-[92px] flex-1'
+            } items-center gap-1 rounded-full border-2 border-[#100c20] bg-[#131a30]/95 px-2 py-0.5 shadow-[0_2px_0_#090c18] ${
               xpPulse ? 'brightness-135 ring-2 ring-cyan-300' : ''
             }`}
           >
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px]">
-              <span className="sc-emoji text-[11px]">💠</span>
+            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap text-[10.5px]">
+              <span className="sc-emoji text-[10.5px]">💠</span>
               <span className="sc-pill-stroke text-cyan-300">Lv.{activeRun.level}</span>
             </span>
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#090d1b]">
+            <div className="h-2 min-w-[16px] flex-1 overflow-hidden rounded-full bg-[#090d1b]">
               <div
                 style={{ width: `${xpPct}%` }}
                 className="h-full rounded-full bg-gradient-to-r from-[#06b6d4] via-[#38bdf8] to-[#a5f3fc] transition-all duration-200"
@@ -1049,44 +1105,77 @@ export const BattleScreen: React.FC = () => {
             </div>
           </div>
 
-          {modifierId !== 'none' && (
+          {/* Top Tactical Strip & Run Relics Bar */}
+          <div
+            data-testid="hud-run-relics"
+            className="-my-2 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-2"
+          >
+            {/* Collected In-Run Relics Clickable Icon Pills (>=44x44px hit target) */}
+            {runRelics.map((relicId, idx) => {
+              const rMeta = RUN_RELIC_META[relicId];
+              if (!rMeta) return null;
+              return (
+                <button
+                  key={`${relicId}_${idx}`}
+                  type="button"
+                  data-testid={`run-relic-pill-${relicId}`}
+                  title={`${rMeta.name}：${rMeta.shortChip}`}
+                  aria-label={`检视遗物${rMeta.name}`}
+                  onClick={() => openQuickInspect(`run_relic:${relicId}`)}
+                  className="relative inline-flex min-h-[30px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-amber-300/80 bg-gradient-to-b from-[#3b215d] to-[#1d1135] px-1.5 py-0.5 text-[11px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-0.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
+                >
+                  <span className="sc-emoji text-xs leading-none">{rMeta.icon}</span>
+                </button>
+              );
+            })}
+
+            {/* Active Mage School Pill */}
             <button
               type="button"
-              data-testid="battle-modifier-badge"
-              onClick={() => openQuickInspect(`modifier:${modifierId}`)}
-              title={modifierMeta.descChip}
-              className={`relative inline-flex shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] px-2 py-0.5 text-[10px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] active:scale-95 ${modifierMeta.colorClass}`}
+              data-testid="battle-mage-school-pill"
+              onClick={() => openQuickInspect(`mage:${activeMageId}`)}
+              className="relative inline-flex min-h-[30px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#232f58] to-[#141c38] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-0.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
             >
-              <span className="sc-emoji text-[10px]">{modifierMeta.icon}</span>
-              <span className="sc-pill-stroke">{modifierMeta.name}</span>
+              <span className="sc-emoji text-[10px]">{mageMeta.schoolBadgeIcon}</span>
+              <span className="sc-pill-stroke text-cyan-200">{mageMeta.schoolLabel}</span>
+              {isSchoolCountering && (
+                <span className="sc-pill-stroke ml-0.5 text-[9px] text-amber-300">
+                  1.25×
+                </span>
+              )}
             </button>
-          )}
 
-          {/* Master Command Seals Button (御主三划令咒) */}
-          <button
-            type="button"
-            data-testid="btn-command-seal"
-            onClick={() => {
-              if (!canUseSealNow) {
-                showBattleToast('请在瞄准或发射阶段使用御主令咒！');
-                return;
-              }
-              setIsSealModalOpen(true);
-            }}
-            className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#100c20] px-2 py-0.5 text-[10px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] active:scale-95 ${
-              commandSealsLeft > 0 && canUseSealNow
-                ? 'bg-gradient-to-r from-[#881337] to-[#be123c] text-rose-100'
-                : 'bg-slate-800 text-slate-300'
-            }`}
-          >
-            <CommandSealIcon size={15} charges={commandSealsLeft} />
-            <span className="sc-pill-stroke">令咒×{commandSealsLeft}</span>
-          </button>
+            {modifierId !== 'none' && (
+              <button
+                type="button"
+                data-testid="battle-modifier-badge"
+                onClick={() => openQuickInspect(`modifier:${modifierId}`)}
+                title={modifierMeta.descChip}
+                className={`relative inline-flex min-h-[30px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-0.5 after:-inset-y-2.5 after:content-[''] active:scale-95 ${modifierMeta.colorClass}`}
+              >
+                <span className="sc-emoji text-[10px]">{modifierMeta.icon}</span>
+                <span className="sc-pill-stroke">{modifierMeta.name}</span>
+              </button>
+            )}
+
+            {/* Shadow Evade Charges Pill */}
+            {evadeCharges > 0 && (
+              <span
+                data-testid="battle-evade-pill"
+                className="inline-flex min-h-[30px] shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border-2 border-purple-300/75 bg-purple-900/90 px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18]"
+              >
+                <span className="sc-emoji text-[10px]">🌙</span>
+                <span className="sc-pill-stroke text-purple-100">
+                  闪避×{evadeCharges}
+                </span>
+              </span>
+            )}
+          </div>
         </div>
       </header>
 
       {/* ====================================================================
-          CENTER PIXIJS STAGE HOST + NP CUT-IN BANNER
+          CENTER PIXIJS STAGE HOST + BOSS BREAK BAR + MAGE ULTIMATE CUT-IN BANNER
          ==================================================================== */}
       <main className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#1f2642] bg-[#141022] shadow-[inset_0_0_24px_rgba(0,0,0,0.85)]">
         <img
@@ -1106,24 +1195,45 @@ export const BattleScreen: React.FC = () => {
           className="relative z-10 flex h-full w-full items-center justify-center overflow-hidden"
         />
 
-        {/* Active Chrono Garden / Evade Buff Mini Strip */}
-        {((activeRun.chronoGardenTurns ?? 0) > 0 || (activeRun.evadeCharges ?? 0) > 0) && (
-          <div className="pointer-events-none absolute top-2 right-2 z-20 flex flex-col items-end gap-1">
-            {(activeRun.chronoGardenTurns ?? 0) > 0 && (
-              <span className="inline-flex items-center gap-0.5 rounded-full border border-purple-300/75 bg-purple-900/90 px-2 py-0.5 text-[10px]">
-                <span className="sc-emoji text-[10px]">✨</span>
-                <span className="sc-pill-stroke text-purple-100">
-                  星庭结界 {activeRun.chronoGardenTurns}回
+        {/* Live Boss Star-Toughness Break Bar & Phase 2 Enrage Feedback Strip */}
+        {showBossBreakStrip && liveBoss && (
+          <div
+            data-testid="hud-boss-break-bar"
+            className="pointer-events-none absolute top-2 right-2 z-20 flex max-w-[230px] flex-col items-end gap-0.5"
+          >
+            {(liveBoss.bossStunnedTurns ?? 0) > 0 ? (
+              <div className="animate-badge-pip inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-amber-300 bg-gradient-to-r from-rose-600 via-amber-500 to-rose-600 px-2.5 py-0.5 text-[10px] shadow-md">
+                <span className="sc-emoji text-xs">💥</span>
+                <span className="sc-pill-stroke text-white">
+                  破防瘫痪 {liveBoss.bossStunnedTurns}回 · 承伤
+                  {activeRun.runRelics?.includes('relic_breaker_hammer') ? '205%' : '175%'}!
                 </span>
-              </span>
-            )}
-            {(activeRun.evadeCharges ?? 0) > 0 && (
-              <span className="inline-flex items-center gap-0.5 rounded-full border border-cyan-300/75 bg-sky-900/90 px-2 py-0.5 text-[10px]">
-                <span className="sc-emoji text-[10px]">🪽</span>
-                <span className="sc-pill-stroke text-cyan-100">
-                  幻术无敌 ×{activeRun.evadeCharges}
-                </span>
-              </span>
+              </div>
+            ) : (
+              <div className="flex w-44 flex-col gap-0.5 rounded-xl border-2 border-[#120c22] bg-[#0e1428]/92 px-2 py-1 shadow-md">
+                <div className="flex items-center justify-between gap-1 text-[9px] whitespace-nowrap">
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className="sc-emoji text-[10px]">🔨</span>
+                    <span className="sc-pill-stroke text-cyan-200">星辰韧性</span>
+                  </span>
+                  {liveBoss.phase2Triggered ? (
+                    <span className="sc-pill-stroke inline-flex items-center gap-0.5 text-rose-300">
+                      <span className="sc-emoji">🔥</span>
+                      <span>二阶段狂怒</span>
+                    </span>
+                  ) : (
+                    <span className="sc-pill-stroke text-amber-200">
+                      {Math.ceil(liveBoss.breakGauge ?? 0)}/{liveBoss.breakMax}
+                    </span>
+                  )}
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#070a14]">
+                  <div
+                    style={{ width: `${bossBreakPct}%` }}
+                    className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] via-[#fde047] to-[#f59e0b] transition-all duration-200"
+                  />
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -1138,48 +1248,60 @@ export const BattleScreen: React.FC = () => {
           </div>
         )}
 
-        {/* FGO Heroic Spirit Noble Phantasm True-Name Cut-In Banner! */}
-        {npCutIn && (
+        {/* 1,250ms Non-Blocking Playable Mage Ultimate Cut-In Banner! */}
+        {ultCutIn && (
           <div
-            key={npCutIn.id}
-            data-testid="np-cutin-banner"
-            className="animate-wave-warning pointer-events-none absolute inset-x-1.5 top-[22%] z-35 overflow-hidden rounded-2xl border-[3px] border-amber-300 bg-gradient-to-r from-[#0f172a]/96 via-[#1e1b4b]/96 to-[#311042]/96 shadow-[0_0_38px_rgba(250,204,21,0.75)]"
+            key={ultCutIn.id}
+            data-testid="ultimate-cutin-banner"
+            className={`animate-wave-warning pointer-events-none absolute inset-x-2 bottom-[18%] z-35 overflow-hidden rounded-2xl border-[3px] p-2.5 shadow-[0_0_38px_rgba(56,189,248,0.75)] ${
+              ultCutIn.isOvercharged
+                ? 'border-amber-300 bg-gradient-to-r from-[#2e1065]/96 via-[#7c2d12]/96 to-[#4c1d95]/96 shadow-[0_0_42px_rgba(250,204,21,0.85)]'
+                : 'border-cyan-300 bg-gradient-to-r from-[#0f172a]/96 via-[#1e2958]/96 to-[#2e1065]/96'
+            }`}
           >
-            <div className="flex items-center gap-3 p-2.5">
-              <div className="relative h-22 w-17 shrink-0 overflow-hidden rounded-xl border-2 border-amber-300 shadow-lg">
+            <div className="flex items-center gap-3">
+              <div
+                style={{ borderColor: ultCutIn.themeColorHex }}
+                className="relative flex h-18 w-18 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 bg-[#0b1022]/90 p-1 shadow-lg"
+              >
                 <img
-                  src={npCutIn.portraitPath}
-                  alt={npCutIn.servantName}
-                  className="h-full w-full object-cover object-top"
+                  src={ultCutIn.spritePath}
+                  alt={ultCutIn.mageName}
+                  className="h-full w-full object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.85)]"
                 />
               </div>
               <div className="flex min-w-0 flex-1 flex-col">
                 <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-500/90 px-2 py-0.5 text-[10px]">
+                  <span
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] ${
+                      ultCutIn.isOvercharged
+                        ? 'border-amber-200 bg-gradient-to-r from-amber-500 via-rose-500 to-purple-600'
+                        : 'border-cyan-200/80 bg-sky-600/90'
+                    }`}
+                  >
                     <span className="sc-emoji text-[10px]">
-                      {npCutIn.isOvercharged ? '🌈' : '⚡'}
+                      {ultCutIn.isOvercharged ? '⚡' : ultCutIn.ultIcon}
                     </span>
                     <span className="sc-pill-stroke text-white">
-                      {npCutIn.isOvercharged ? 'OVERCHARGE 200%!' : '真名宝具解放'}
+                      {ultCutIn.isOvercharged ? '200% 超载咏唱' : '专属奥义解放'}
                     </span>
                   </span>
-                  <span className="truncate text-[10px] font-bold tracking-wider text-sky-200/90 uppercase">
-                    {npCutIn.ruby}
-                  </span>
                 </div>
-                <span className="sc-title-stroke mt-1 truncate text-xl text-amber-200">
-                  {npCutIn.trueName}
+                <span className="sc-title-stroke mt-1 inline-flex items-center gap-1 truncate text-xl text-amber-200">
+                  <span className="sc-emoji">{ultCutIn.ultIcon}</span>
+                  <span className="truncate">{ultCutIn.ultName}</span>
                 </span>
-                <span className="sc-pill-stroke mt-0.5 text-[11px] text-slate-200">
-                  契约英灵 · {npCutIn.servantName}
+                <span className="sc-pill-stroke mt-0.5 inline-flex items-center gap-1 text-[11px] text-cyan-100">
+                  <span className="sc-emoji">{ultCutIn.schoolIcon}</span>
+                  <span>{ultCutIn.mageName}</span>
                 </span>
               </div>
             </div>
           </div>
         )}
 
-        {/* Sliding Huge Wave Warning Ribbon */}
-        {waveBanner && !npCutIn && (
+        {/* Sliding Huge Wave / Boss Phase 2 Warning Ribbon */}
+        {waveBanner && !ultCutIn && (
           <div
             key={waveBanner.id}
             data-testid="huge-wave-banner"
@@ -1198,7 +1320,7 @@ export const BattleScreen: React.FC = () => {
       </main>
 
       {/* ====================================================================
-          BOTTOM MAGE VITALITY + 3-SLOT TACTICAL FOOTER (BALL DECK | NOVA | NOBLE PHANTASM)
+          BOTTOM MAGE VITALITY + CLEAN 2-SLOT TACTICAL FOOTER (BALL DECK | UNIFIED MAGE ULTIMATE)
          ==================================================================== */}
       <footer className="z-20 flex flex-col gap-1.5 pt-0.5">
         {/* Player HP Bar + Striped Yellow/Red Incoming Threat Ghost Segment */}
@@ -1251,18 +1373,18 @@ export const BattleScreen: React.FC = () => {
                 data-testid={
                   threat.isLethal ? 'lethal-threat-pill' : 'incoming-threat-pill'
                 }
-                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] ${
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ${
                   threat.isLethal
                     ? 'animate-badge-pip border border-amber-200 bg-rose-600'
-                    : 'border border-black/65 bg-amber-500/95'
+                    : 'border border-amber-200/80 bg-[#92400e]/95'
                 }`}
               >
-                <span className="sc-emoji text-xs">
-                  {threat.isLethal ? '⚠️' : '⚡'}
+                <span className="sc-emoji flex h-4 w-4 items-center justify-center rounded-full bg-black/55 text-[10px] leading-none">
+                  ⚠️
                 </span>
                 <span
                   className={`sc-pill-stroke ${
-                    threat.isLethal ? 'text-amber-200' : 'text-white'
+                    threat.isLethal ? 'text-amber-200' : 'text-amber-100'
                   }`}
                 >
                   {threat.isLethal
@@ -1274,14 +1396,14 @@ export const BattleScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* 3-Slot Action Row: [🔮弹仓详情] + [❄️冰封新星] + [👑真名宝具 NP%] */}
+        {/* Clean 2-Slot Tactical Action Row: [🔮弹仓与构筑] + [🌟专属法师奥义 0..200%] */}
         <div className="grid grid-cols-12 items-center gap-1.5">
-          {/* Slot 1 (4 cols): Clickable Live Ball Deck & Combo Drawer Trigger */}
+          {/* Slot 1 (5 cols): Clickable Live Ball Deck & Build Drawer Trigger */}
           <button
             type="button"
             data-testid="ball-deck-badge"
             onClick={() => setIsDeckDrawerOpen(true)}
-            className="col-span-4 flex min-h-[52px] min-w-0 cursor-pointer items-center justify-between gap-1 overflow-hidden rounded-2xl border-2 border-[#100c20] bg-[#161e35] px-1.5 py-1 shadow-[0_4px_0_#0a0d1a] active:translate-y-0.5"
+            className="col-span-5 flex min-h-[54px] min-w-0 cursor-pointer items-center justify-between gap-1 overflow-hidden rounded-2xl border-2 border-[#100c20] bg-[#161e35] px-2 py-1 shadow-[0_4px_0_#0a0d1a] active:translate-y-0.5"
           >
             <div className="flex items-center gap-1 whitespace-nowrap">
               <span className="sc-emoji text-base leading-none">🔮</span>
@@ -1306,68 +1428,75 @@ export const BattleScreen: React.FC = () => {
                 </span>
               ))}
               {extraSpecialBallCount > 0 ? (
-                <span className="sc-pill-stroke rounded bg-black/55 px-1 py-0.5 text-[9px] leading-none text-amber-200">
-                  +{extraSpecialBallCount}
+                <span className="sc-pill-stroke rounded bg-black/55 px-1 py-0.5 text-[9.5px] leading-none text-amber-200">
+                  +{extraSpecialBallCount} 构筑▾
                 </span>
               ) : (
-                <span className="sc-pill-stroke text-[9px] text-slate-400">配方▾</span>
+                <span className="sc-pill-stroke text-[10px] text-amber-200">构筑▾</span>
               )}
             </div>
           </button>
 
-          {/* Slot 2 (4 cols): Active Arcane Nova */}
+          {/* Slot 2 (7 cols): Unified Playable Mage Ultimate Button (0%..100%..200%) */}
           <JuicyButton
-            data-testid="btn-arcane-nova"
-            variant={manaReady ? 'blue' : 'slate'}
+            data-testid="btn-cast-nova"
+            variant={isOvercharged ? 'gold' : manaReady ? 'blue' : 'slate'}
             size="md"
-            disabled={!manaReady}
             onClick={handleCastNova}
-            className={`col-span-4 min-h-[52px] w-full ${
-              manaReady ? 'rounded-2xl ring-2 ring-cyan-300' : ''
+            className={`col-span-7 min-h-[54px] w-full ${
+              isOvercharged && manaReady
+                ? 'rounded-2xl ring-2 ring-amber-300 shadow-[0_0_20px_rgba(250,204,21,0.72)]'
+                : manaReady
+                  ? 'rounded-2xl ring-2 ring-cyan-300 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
+                  : ''
             }`}
-            faceClassName="px-1.5 whitespace-nowrap"
-            labelClassName="gap-1 text-xs whitespace-nowrap"
+            faceClassName="skill-card-sheen relative justify-between overflow-hidden px-2.5 py-1 whitespace-nowrap"
+            labelClassName="w-full justify-between gap-1 text-xs whitespace-nowrap"
           >
-            <span className="sc-emoji text-sm">❄️</span>
-            <span>新星</span>
-            <span className="rounded-full bg-black/45 px-1.5 py-0.5 text-[10px] text-cyan-200">
-              {Math.floor(activeRun.manaCharge)}%
-            </span>
-          </JuicyButton>
+            <div className="flex min-w-0 flex-col items-start leading-tight">
+              <span className="inline-flex items-center gap-1">
+                <span className="sc-emoji text-sm">{mageMeta.ultIcon}</span>
+                <span className="truncate text-xs">{mageMeta.ultName}</span>
+              </span>
+              <span
+                className={`text-[9px] font-black ${
+                  isOvercharged
+                    ? 'text-rose-100'
+                    : manaReady
+                      ? 'text-amber-200'
+                      : 'text-slate-300'
+                }`}
+              >
+                {isOvercharged ? (
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className="sc-emoji">⚡</span>
+                    <span>200%超载解放!</span>
+                  </span>
+                ) : manaReady ? (
+                  '奥义就绪 · 点击释放'
+                ) : (
+                  '满100%释放 · 200%超载'
+                )}
+              </span>
+            </div>
 
-          {/* Slot 3 (4 cols): FGO Heroic Spirit Noble Phantasm (0..200% OC) */}
-          <JuicyButton
-            data-testid="btn-noble-phantasm"
-            variant={isOvercharged ? 'crimson' : npReady ? 'gold' : 'slate'}
-            size="md"
-            onClick={handleCastNoblePhantasm}
-            className={`col-span-4 min-h-[52px] w-full ${
-              npReady
-                ? 'rounded-2xl ring-2 ring-amber-300 shadow-[0_0_14px_rgba(250,204,21,0.55)]'
-                : ''
-            }`}
-            faceClassName="px-1.5 whitespace-nowrap"
-            labelClassName="gap-1 text-xs whitespace-nowrap"
-          >
-            <span className="sc-emoji text-sm">{activeSvMeta.classIcon}</span>
-            <span>{isOvercharged ? '过载' : '宝具'}</span>
             <span
-              className={`rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] ${
+              className={`shrink-0 rounded-full border border-[#120c22] px-2 py-0.5 text-[11px] ${
                 isOvercharged
-                  ? 'text-amber-200'
-                  : npReady
-                    ? 'text-yellow-200'
-                    : 'text-slate-300'
+                  ? 'bg-gradient-to-r from-rose-600 via-amber-500 to-purple-600 text-white'
+                  : manaReady
+                    ? 'bg-black/55 text-amber-200'
+                    : 'bg-black/45 text-cyan-200'
               }`}
             >
-              {Math.floor(npCharge)}%
+              {Math.floor(manaCharge)}%
             </span>
           </JuicyButton>
         </div>
       </footer>
 
       {/* ====================================================================
-          LIVE BALL DECK & AWAKENING COMBO PROGRESS DRAWER
+          LIVE BALL DECK, SET RESONANCE, RUN RELICS & AWAKENING COMBO DRAWER
          ==================================================================== */}
       {isDeckDrawerOpen && (
         <div
@@ -1377,21 +1506,22 @@ export const BattleScreen: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="sc-card flex max-h-[80dvh] w-full max-w-[400px] flex-col gap-3 overflow-y-auto p-4"
+            className="sc-card flex max-h-[82dvh] w-full max-w-[404px] flex-col gap-3 overflow-y-auto p-4"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <span className="sc-emoji text-lg">🔮</span>
                 <h3 className="sc-title-stroke text-lg text-amber-200">
-                  实时弹仓与觉醒合体配方
+                  实时弹仓与流派构筑总览
                 </h3>
               </div>
               <JuicyButton
                 data-testid="btn-close-deck-drawer"
                 variant="crimson"
                 size="icon"
+                aria-label="关闭弹仓与构筑总览"
                 onClick={() => setIsDeckDrawerOpen(false)}
-                className="min-h-[44px] min-w-[44px]"
+                className="min-h-[46px] min-w-[46px] shrink-0"
               >
                 ✕
               </JuicyButton>
@@ -1414,7 +1544,7 @@ export const BattleScreen: React.FC = () => {
                       key={kind}
                       type="button"
                       onClick={() => openQuickInspect(`ball:${kind}`)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-sky-400/50 bg-[#1c2748] px-2.5 py-1 text-xs active:scale-95"
+                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-sky-400/50 bg-[#1c2748] px-2.5 py-1 text-xs active:scale-95"
                     >
                       <span className="sc-emoji text-sm">{meta.icon}</span>
                       <span className="sc-pill-stroke text-white">{meta.name}</span>
@@ -1425,12 +1555,115 @@ export const BattleScreen: React.FC = () => {
               </div>
             </div>
 
+            {/* Active Equipment Set Resonance, S-Grade Relics & Collected Run Relics */}
+            <div className="rounded-2xl border-2 border-[#0f1428] bg-[#111830] p-2.5">
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="sc-pill-stroke text-purple-200">
+                  激活套装共鸣与局内秘术遗物（点击检视）
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {/* Active Mage Pill */}
+                <button
+                  type="button"
+                  onClick={() => openQuickInspect(`mage:${activeMageId}`)}
+                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-amber-300/60 bg-[#231d42] px-2.5 py-1 text-xs active:scale-95"
+                >
+                  <span className="sc-emoji text-sm">{mageMeta.schoolBadgeIcon}</span>
+                  <span className="sc-pill-stroke text-amber-200">
+                    {mageMeta.shortName} ★{activeRun.mageStars ?? 1}
+                  </span>
+                </button>
+
+                {/* Active Equipment Sets (2pc / 4pc) */}
+                {activeSetEntries.map((setId) => {
+                  const gs = GEAR_SET_META[setId];
+                  const cnt = activeSetCounts[setId];
+                  return (
+                    <button
+                      key={setId}
+                      type="button"
+                      onClick={() => openQuickInspect(`gear_set:${setId}`)}
+                      className={`inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1 text-xs active:scale-95 ${gs.badgeClass}`}
+                    >
+                      <span className="sc-emoji text-sm">{gs.icon}</span>
+                      <span className="sc-pill-stroke">
+                        {gs.shortName} {cnt >= 4 ? '4件' : '2件'}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {/* Equipped S-Grade Signature Relics */}
+                {activeRelicGears.map((rgId) => {
+                  const rg = RELIC_GEAR_META[rgId];
+                  if (!rg) return null;
+                  return (
+                    <button
+                      key={rgId}
+                      type="button"
+                      onClick={() => openQuickInspect(`relic_gear:${rgId}`)}
+                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-rose-400/75 bg-rose-950/70 px-2.5 py-1 text-xs active:scale-95"
+                    >
+                      <span className="sc-emoji text-sm">👑</span>
+                      <span className="sc-pill-stroke text-amber-200">{rg.name}</span>
+                    </button>
+                  );
+                })}
+
+                {/* Active Talent Keystones */}
+                {activeKeystones.map((ksId) => {
+                  const br = TALENT_BRANCH_META.find((b) => b.keystoneId === ksId);
+                  if (!br) return null;
+                  return (
+                    <button
+                      key={ksId}
+                      type="button"
+                      onClick={() => openQuickInspect(`keystone:${ksId}`)}
+                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-emerald-400/65 bg-emerald-950/65 px-2.5 py-1 text-xs active:scale-95"
+                    >
+                      <span className="sc-emoji text-sm">{br.keystoneIcon}</span>
+                      <span className="sc-pill-stroke text-emerald-200">
+                        {br.keystoneName}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {/* Collected In-Run Relics */}
+                {runRelics.map((rId, idx) => {
+                  const rl = RUN_RELIC_META[rId];
+                  if (!rl) return null;
+                  return (
+                    <button
+                      key={`${rId}_${idx}`}
+                      type="button"
+                      onClick={() => openQuickInspect(`run_relic:${rId}`)}
+                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-amber-300/75 bg-purple-950/80 px-2.5 py-1 text-xs active:scale-95"
+                    >
+                      <span className="sc-emoji text-sm">{rl.icon}</span>
+                      <span className="sc-pill-stroke text-amber-200">{rl.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeSetEntries.length === 0 &&
+                activeRelicGears.length === 0 &&
+                runRelics.length === 0 && (
+                  <p className="mt-1.5 text-[11px] font-bold text-slate-400">
+                    击败精英/首领或造访第6/13波工坊可获取局内秘术遗物！
+                  </p>
+                )}
+            </div>
+
             {/* 5 Mythic Dual-Ball Awakening Combo Recipes */}
             <div className="flex flex-col gap-1.5">
               <span className="inline-flex items-center gap-1 text-xs">
                 <span className="sc-emoji text-xs">🌟</span>
                 <span className="sc-pill-stroke text-amber-300">
-                  神话双球觉醒配方（集齐两种前置球后升级高概率刷出！）
+                  双球觉醒合体配方（集齐两种前置球后升级高概率刷出！）
                 </span>
               </span>
               {COMBO_RECIPES.map((rc) => {
@@ -1446,7 +1679,7 @@ export const BattleScreen: React.FC = () => {
                     key={rc.result}
                     type="button"
                     onClick={() => openQuickInspect(`ball:${rc.result}`)}
-                    className={`flex cursor-pointer items-center justify-between rounded-xl border-2 px-2.5 py-1.5 text-left active:scale-98 ${
+                    className={`flex min-h-[44px] cursor-pointer items-center justify-between rounded-xl border-2 px-2.5 py-1.5 text-left active:scale-98 ${
                       hasResult
                         ? 'border-amber-300 bg-amber-950/55'
                         : hasA && hasB
@@ -1490,103 +1723,7 @@ export const BattleScreen: React.FC = () => {
       )}
 
       {/* ====================================================================
-          MASTER 3 COMMAND SEALS MODAL (御主三划令咒秘仪)
-         ==================================================================== */}
-      {isSealModalOpen && (
-        <div
-          data-testid="modal-command-seal"
-          onClick={() => setIsSealModalOpen(false)}
-          className="safe-shell fixed inset-0 z-55 flex flex-col items-center justify-center bg-black/80 px-4 backdrop-blur-xs"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="sc-card flex w-full max-w-[366px] flex-col gap-3 p-4"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <CommandSealIcon size={26} charges={commandSealsLeft} />
-                <div>
-                  <h3 className="sc-title-stroke text-lg text-rose-200">
-                    御主三划令咒
-                  </h3>
-                  <p className="sc-pill-stroke text-[10px] text-slate-300">
-                    本局剩余 {commandSealsLeft}/3 划 · 每场战斗自动补满
-                  </p>
-                </div>
-              </div>
-              <JuicyButton
-                data-testid="btn-close-command-seal"
-                variant="crimson"
-                size="icon"
-                onClick={() => setIsSealModalOpen(false)}
-                className="min-h-[44px] min-w-[44px]"
-              >
-                ✕
-              </JuicyButton>
-            </div>
-
-            <JuicyButton
-              data-testid="btn-seal-np"
-              variant="blue"
-              size="md"
-              disabled={!canUseSealNow || commandSealsLeft < 1 || npCharge >= 200}
-              onClick={() => handleUseCommandSeal('np_full')}
-              className="w-full"
-              faceClassName="justify-between px-3 py-2 whitespace-nowrap"
-              labelClassName="w-full justify-between text-xs whitespace-nowrap"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <span className="sc-emoji text-sm">⚡</span>
-                <span>一划 · 灵基真名解放</span>
-              </span>
-              <span className="rounded-full bg-black/45 px-2 py-0.5 text-amber-200">
-                NP +100%
-              </span>
-            </JuicyButton>
-
-            <JuicyButton
-              data-testid="btn-seal-heal"
-              variant="green"
-              size="md"
-              disabled={!canUseSealNow || commandSealsLeft < 1}
-              onClick={() => handleUseCommandSeal('heal_purify')}
-              className="w-full"
-              faceClassName="justify-between px-3 py-2 whitespace-nowrap"
-              labelClassName="w-full justify-between text-xs whitespace-nowrap"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <span className="sc-emoji text-sm">💚</span>
-                <span>一划 · 圣痕完全修复</span>
-              </span>
-              <span className="rounded-full bg-black/45 px-2 py-0.5 text-emerald-200">
-                满血+净化+盾
-              </span>
-            </JuicyButton>
-
-            <JuicyButton
-              data-testid="btn-seal-miracle"
-              variant="crimson"
-              size="md"
-              disabled={!canUseSealNow || commandSealsLeft < 3}
-              onClick={() => handleUseCommandSeal('miracle_oc')}
-              className="w-full"
-              faceClassName="justify-between px-3 py-2 whitespace-nowrap"
-              labelClassName="w-full justify-between text-xs whitespace-nowrap"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <span className="sc-emoji text-sm">🌈</span>
-                <span>三划 · 星穹奇迹再临</span>
-              </span>
-              <span className="rounded-full bg-black/45 px-2 py-0.5 text-amber-200">
-                满血+200%OC+群冻
-              </span>
-            </JuicyButton>
-          </div>
-        </div>
-      )}
-
-      {/* ====================================================================
-          IN-RUN ARCANE ENCOUNTER SHRINE MODAL (Wave 6 / Wave 13)
+          WAVE 6 / 13 ARCANE WORKSHOP & SANCTUARY MODAL (modal-arcane-event)
          ==================================================================== */}
       {phase === 'aiming' && activeRun.pendingArcaneEvent && (
         <div
@@ -1594,7 +1731,7 @@ export const BattleScreen: React.FC = () => {
           className="safe-shell fixed inset-0 z-45 flex flex-col items-center justify-center bg-[#060814]/88 px-4 backdrop-blur-xs"
         >
           <div className="sc-card flex w-full max-w-[384px] flex-col overflow-hidden">
-            {/* Atmospheric Painted Shrine Diorama Header */}
+            {/* Atmospheric Painted Workshop / Altar Diorama Header */}
             <div className="relative h-34 w-full overflow-hidden border-b-2 border-[#120c22]">
               <img
                 src="/assets/diorama_event_altar.jpg"
@@ -1605,9 +1742,9 @@ export const BattleScreen: React.FC = () => {
               <div className="absolute inset-x-3 bottom-2 flex items-end justify-between">
                 <div>
                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-purple-700/90 px-2 py-0.5 text-[10px]">
-                    <span className="sc-emoji text-[10px]">⛩️</span>
+                    <span className="sc-emoji text-[10px]">⚒️</span>
                     <span className="sc-pill-stroke text-amber-200">
-                      秘境奇遇神龛 · 第 {activeRun.pendingArcaneEvent.wave} 波
+                      秘术工坊与圣坛 · 第 {activeRun.pendingArcaneEvent.wave} 波
                     </span>
                   </span>
                   <h3 className="sc-title-stroke mt-0.5 text-xl text-amber-200">
@@ -1647,18 +1784,22 @@ export const BattleScreen: React.FC = () => {
                   size="md"
                   onClick={() => handleResolveEventChoice(ch.id, ch.rewardChip)}
                   className="w-full"
-                  faceClassName="justify-between px-3 py-2 whitespace-nowrap"
-                  labelClassName="w-full justify-between text-xs whitespace-nowrap"
+                  faceClassName="px-3 py-2"
+                  labelClassName="w-full flex-col items-stretch gap-1"
                 >
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="sc-emoji text-base">{ch.icon}</span>
-                    <span>{ch.title}</span>
-                    <span className="rounded-full bg-black/45 px-2 py-0.5 text-[10px] text-rose-200">
-                      {ch.costChip}
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 text-left text-xs">
+                      <span className="sc-emoji shrink-0 text-base">{ch.icon}</span>
+                      <span className="leading-snug">{ch.title}</span>
+                    </span>
+                    <span className="shrink-0 rounded-full bg-black/45 px-2 py-0.5 text-[10px] leading-snug text-rose-200">
+                      {renderEmojiSafeText(ch.costChip)}
                     </span>
                   </span>
-                  <span className="rounded-full bg-black/55 px-2 py-0.5 text-[10px] text-amber-200">
-                    {renderEmojiSafeText(ch.rewardChip)}
+                  <span className="flex w-full items-center justify-start">
+                    <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-left text-[10.5px] leading-snug text-amber-200">
+                      {renderEmojiSafeText(ch.rewardChip)}
+                    </span>
                   </span>
                 </JuicyButton>
               ))}
@@ -1686,7 +1827,7 @@ export const BattleScreen: React.FC = () => {
                     key={id}
                     type="button"
                     onClick={() => openQuickInspect(`skill:${id}`)}
-                    className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border border-black/70 bg-[#232f52] px-2 py-0.5 text-xs active:scale-95"
+                    className="relative inline-flex min-h-[40px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-black/70 bg-[#232f52] px-2 py-0.5 text-xs after:absolute after:-inset-1 after:content-[''] active:scale-95"
                   >
                     <span className="sc-emoji text-xs">{def.icon}</span>
                     <span className="sc-pill-stroke text-[11px] text-amber-200">
@@ -1744,14 +1885,20 @@ export const BattleScreen: React.FC = () => {
                   <div
                     className={`flex w-full items-center justify-center gap-1 whitespace-nowrap bg-gradient-to-r py-1 ${
                       isAwakening
-                        ? 'from-[#f59e0b] via-[#fbbf24] to-[#d97706]'
+                        ? 'from-[#b45309] via-[#d97706] to-[#78350f]'
                         : theme.headerBg
                     }`}
                   >
-                    <span className="sc-emoji text-[11px]">
+                    <span
+                      className={`sc-emoji text-[11px] ${
+                        isAwakening
+                          ? 'flex h-4 w-4 items-center justify-center rounded-full bg-black/55 text-[10px]'
+                          : ''
+                      }`}
+                    >
                       {isAwakening ? '🌟' : theme.icon}
                     </span>
-                    <span className="sc-pill-stroke text-[10px]">
+                    <span className="sc-pill-stroke text-[10px] text-white">
                       {isAwakening ? '神话双球' : theme.label}
                     </span>
                   </div>
@@ -1759,10 +1906,12 @@ export const BattleScreen: React.FC = () => {
                   {isAwakening ? (
                     <span
                       data-testid="skill-awakening-pill"
-                      className="mt-1.5 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-b from-[#fff078] via-[#fbbf24] to-[#d97706] px-2 py-0.5 text-[10px] shadow-[0_0_12px_rgba(250,204,21,0.8)]"
+                      className="mt-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#b45309] via-[#d97706] to-[#92400e] px-2 py-0.5 text-[10px] shadow-[0_0_12px_rgba(250,204,21,0.8)]"
                     >
-                      <span className="sc-emoji text-[10px]">🌟</span>
-                      <span className="sc-pill-stroke text-white">觉醒合体!</span>
+                      <span className="sc-emoji flex h-3.5 w-3.5 items-center justify-center rounded-full bg-black/55 text-[9.5px] leading-none">
+                        🌟
+                      </span>
+                      <span className="sc-pill-stroke text-amber-100">觉醒合体!</span>
                     </span>
                   ) : (
                     <span
@@ -1788,7 +1937,7 @@ export const BattleScreen: React.FC = () => {
                     }`}
                   >
                     <span className="sc-emoji text-4xl">{skill.icon}</span>
-                    {/* Non-Misfiring [?] Quick-Inspect Badge on Icon Socket (Zero Collision with Top Pill!) */}
+                    {/* Non-Misfiring [?] Quick-Inspect Badge on Icon Socket */}
                     <button
                       type="button"
                       data-testid={`skill-inspect-${idx}`}
@@ -1799,7 +1948,7 @@ export const BattleScreen: React.FC = () => {
                         soundDirector.playButtonUp();
                         openQuickInspect(`skill:${skill.id}`);
                       }}
-                      className="absolute -top-1.5 -right-2.5 z-20 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border-2 border-black bg-[#0d1326] text-[11px] font-black text-sky-200 shadow-md after:absolute after:-inset-2 after:content-[''] active:scale-90"
+                      className="absolute -top-1.5 -right-2.5 z-20 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 border-black bg-[#0d1326] text-[11px] font-black text-sky-200 shadow-md after:absolute after:-inset-2.5 after:content-[''] active:scale-90"
                     >
                       ?
                     </button>
@@ -1810,16 +1959,16 @@ export const BattleScreen: React.FC = () => {
                   </span>
 
                   <span className="sc-pill-stroke mt-1.5 whitespace-nowrap rounded-full border border-emerald-950 bg-gradient-to-b from-[#34d399] to-[#059669] px-2 py-0.5 text-[11px] text-white shadow">
-                    {skill.deltaChip}
+                    {renderEmojiSafeText(skill.deltaChip)}
                   </span>
 
                   {skill.subChip && (
                     <span
-                      className={`mt-1 whitespace-nowrap text-[10px] font-bold ${
+                      className={`mt-1 inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] font-bold ${
                         isAwakening ? 'text-amber-200' : 'text-slate-300'
                       }`}
                     >
-                      {skill.subChip}
+                      {renderEmojiSafeText(skill.subChip)}
                     </span>
                   )}
                 </div>
@@ -1830,7 +1979,7 @@ export const BattleScreen: React.FC = () => {
       )}
 
       {/* ====================================================================
-          2,350ms STAGED VICTORY CEREMONY
+          2,350ms STAGED VICTORY CEREMONY (Native Mage Shards & Wish Scrolls!)
          ==================================================================== */}
       {phase === 'victory_ceremony' && (
         <div
@@ -1849,7 +1998,7 @@ export const BattleScreen: React.FC = () => {
                 e.stopPropagation();
               }
             }}
-            className="sc-card relative z-10 flex w-full max-w-[354px] flex-col items-center px-5 pt-7 pb-6"
+            className="sc-card relative z-10 flex w-full max-w-[358px] flex-col items-center px-5 pt-7 pb-6"
           >
             <div className="animate-ribbon-slam -mt-12 mb-3 whitespace-nowrap rounded-2xl border-[3px] border-[#120c22] bg-gradient-to-b from-[#fff078] via-[#fbbf24] to-[#d97706] px-8 py-2 shadow-[0_6px_0_#78350f]">
               <h2 className="sc-title-stroke text-3xl tracking-wider text-white">
@@ -1909,7 +2058,7 @@ export const BattleScreen: React.FC = () => {
             </div>
 
             {victoryElapsedMs >= 1340 && (
-              <div className="relative mb-4 flex w-full flex-wrap items-center justify-around gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#101629] px-3 py-2.5">
+              <div className="relative mb-3 flex w-full flex-wrap items-center justify-around gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#101629] px-3 py-2.5">
                 <div className="flex items-center gap-1 whitespace-nowrap">
                   <CoinIcon size={21} />
                   <span className="sc-title-stroke text-base text-amber-300">
@@ -1927,14 +2076,6 @@ export const BattleScreen: React.FC = () => {
                     <CrystalIcon size={20} />
                     <span className="sc-title-stroke text-base text-fuchsia-300">
                       +{displayedVictoryCrystals}
-                    </span>
-                  </div>
-                )}
-                {bonusTickets > 0 && (
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <TicketIcon size={20} />
-                    <span className="sc-title-stroke text-base text-amber-200">
-                      +{bonusTickets}
                     </span>
                   </div>
                 )}
@@ -1958,13 +2099,25 @@ export const BattleScreen: React.FC = () => {
               </div>
             )}
 
-            {settlement?.bondXpGained && settlement.bondXpGained > 0 && victoryElapsedMs >= 1340 && (
-              <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-amber-300/50 bg-[#1a1532] px-3 py-0.5 text-[11px]">
-                <span className="sc-emoji">❤️</span>
-                <span className="sc-pill-stroke text-amber-200">
-                  {activeSvMeta.name.split('·')[0]} 羁绊 +{settlement.bondXpGained}
-                  {settlement.bondLeveledUp ? ' · 羁绊升阶赠礼!' : ''}
-                </span>
+            {/* Native Mage Shards & Wish Scrolls Bonus Strip */}
+            {victoryElapsedMs >= 1340 && (mageShardsGained > 0 || bonusScrolls > 0) && (
+              <div className="mb-3 flex w-full flex-col items-center gap-1.5">
+                {mageShardsGained > 0 && (
+                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-300/55 bg-[#15223d] px-3 py-0.5 text-[11px]">
+                    <span className="sc-emoji">{settledMageMeta.schoolBadgeIcon}</span>
+                    <span className="sc-pill-stroke text-cyan-200">
+                      +{mageShardsGained} 枚【{settledMageMeta.shortName}魂晶】
+                    </span>
+                  </div>
+                )}
+                {bonusScrolls > 0 && (
+                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300/65 bg-[#261a38] px-3 py-0.5 text-[11px]">
+                    <TicketIcon size={15} />
+                    <span className="sc-pill-stroke text-amber-200">
+                      +{bonusScrolls} 张秘术祈愿券
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2024,7 +2177,7 @@ export const BattleScreen: React.FC = () => {
             )}
 
             {isEndlessMode ? (
-              <div className="mb-4 flex w-full flex-col gap-2">
+              <div className="mb-3 flex w-full flex-col gap-2">
                 <div className="flex items-center justify-center gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
                   <span className="sc-emoji text-base">🚩</span>
                   <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-200">
@@ -2060,7 +2213,7 @@ export const BattleScreen: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div className="mb-3 grid w-full grid-cols-2 gap-2">
+              <div className="mb-2.5 grid w-full grid-cols-2 gap-2">
                 <div className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
                   <span className="sc-emoji text-base">🚩</span>
                   <span className="sc-pill-stroke whitespace-nowrap text-xs text-slate-200">
@@ -2073,6 +2226,28 @@ export const BattleScreen: React.FC = () => {
                     +{activeRun.goldCollected} 已入袋
                   </span>
                 </div>
+              </div>
+            )}
+
+            {/* Native Mage Shards & Wish Scrolls Earned During Run */}
+            {(mageShardsGained > 0 || bonusScrolls > 0) && (
+              <div className="mb-2.5 flex flex-wrap items-center justify-center gap-1.5">
+                {mageShardsGained > 0 && (
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-cyan-300/55 bg-[#15223d] px-2.5 py-0.5 text-[11px]">
+                    <span className="sc-emoji text-xs">{settledMageMeta.schoolBadgeIcon}</span>
+                    <span className="sc-pill-stroke text-cyan-200">
+                      +{mageShardsGained} 枚【{settledMageMeta.shortName}魂晶】
+                    </span>
+                  </span>
+                )}
+                {bonusScrolls > 0 && (
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/65 bg-[#261a38] px-2.5 py-0.5 text-[11px]">
+                    <TicketIcon size={14} />
+                    <span className="sc-pill-stroke text-amber-200">
+                      +{bonusScrolls} 张秘术祈愿券
+                    </span>
+                  </span>
+                )}
               </div>
             )}
 
@@ -2114,20 +2289,20 @@ export const BattleScreen: React.FC = () => {
                 faceClassName="px-2 whitespace-nowrap"
                 labelClassName="text-xs whitespace-nowrap"
               >
-                <span className="sc-emoji">{isEndlessMode ? '🌟' : '🎒'}</span>
-                <span>{isEndlessMode ? '秘术养成' : '强化装备'}</span>
+                <span className="sc-emoji">{isEndlessMode ? '🐾' : '🛡️'}</span>
+                <span>{isEndlessMode ? '天赋魔宠' : '强化装备'}</span>
               </JuicyButton>
 
               <JuicyButton
                 variant="gold"
                 size="md"
-                onClick={() => returnToHome('servants')}
+                onClick={() => returnToHome('mages')}
                 className="w-full"
                 faceClassName="px-2 whitespace-nowrap"
                 labelClassName="text-xs whitespace-nowrap"
               >
-                <span className="sc-emoji">👑</span>
-                <span>培养英灵</span>
+                <span className="sc-emoji">🧙</span>
+                <span>培养法师</span>
               </JuicyButton>
             </div>
           </div>
@@ -2135,7 +2310,7 @@ export const BattleScreen: React.FC = () => {
       )}
 
       {/* ====================================================================
-          PAUSE MODAL (With Live Run Build Summary + Codex + Settings!)
+          PAUSE MODAL (With Live Native Mage & Run Build Summary + Codex + Settings!)
          ==================================================================== */}
       {isPaused &&
         phase !== 'victory_ceremony' &&
@@ -2151,22 +2326,16 @@ export const BattleScreen: React.FC = () => {
               <div className="rounded-2xl border-2 border-[#10162b] bg-[#0f162c] p-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="inline-flex items-center gap-1">
-                    <span className="sc-emoji text-xs">{activeSvMeta.classIcon}</span>
+                    <span className="sc-emoji text-xs">{mageMeta.schoolBadgeIcon}</span>
                     <span className="sc-pill-stroke text-amber-200">
-                      {activeSvMeta.name}
+                      {mageMeta.name} ★{activeRun.mageStars ?? 1}
                     </span>
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    {equippedCeMeta ? (
-                      <>
-                        <span className="sc-emoji text-xs">🎴</span>
-                        <span className="sc-pill-stroke text-sky-300">
-                          {equippedCeMeta.name}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="sc-pill-stroke text-slate-400">未佩戴礼装</span>
-                    )}
+                    <span className="sc-emoji text-xs">🏺</span>
+                    <span className="sc-pill-stroke text-sky-300">
+                      遗物 ×{runRelics.length}
+                    </span>
                   </span>
                 </div>
                 <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-center text-[10px]">

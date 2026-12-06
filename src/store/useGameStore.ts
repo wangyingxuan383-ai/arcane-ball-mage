@@ -3,6 +3,7 @@ import { soundDirector } from '../audio/SoundDirector';
 import {
   ALL_PET_IDS,
   CHAPTER_CONFIGS,
+  GEAR_META,
   PET_META,
   STAR_MILESTONES,
   type StarMilestoneDef,
@@ -10,6 +11,7 @@ import {
   type TalentMetaDef,
   computePieceStat,
   getChapterById,
+  getGearIconPath,
 } from '../core/catalog';
 import {
   CODEX_DISCOVERY_GEM_REWARD,
@@ -21,37 +23,55 @@ import { createCombatRun } from '../core/combatEngine';
 import {
   type CodexCategoryId,
   type CombatRunState,
-  type CraftEssenceId,
-  type CraftEssenceInstance,
+  type GearAffix,
+  type GearAffixKind,
   type GearItemData,
+  type GearSetId,
   type GearSlotId,
   type GearTier,
   MAX_INVENTORY_CAPACITY,
-  type OwnedServantState,
+  type MageHeroId,
+  type OwnedMageState,
   type PersistentSave,
   type PetId,
-  type ServantId,
+  type RelicGearId,
   type SimBall,
   type SummonBannerId,
   type SummonRollItem,
   TOTAL_CAMPAIGN_CHAPTERS,
+  type TalentKeystoneId,
   type TalentNodeId,
   type TutorialStepId,
 } from '../core/contracts';
 import {
-  ALL_CRAFT_ESSENCE_IDS,
-  ALL_SERVANT_IDS,
-  CRAFT_ESSENCE_META,
-  SERVANT_META,
+  ALL_AFFIX_KINDS,
+  ALL_GEAR_SET_IDS,
+  ALL_MAGE_IDS,
+  ALL_RELIC_GEAR_IDS,
+  EMBER_SHOP_ITEMS,
+  GEAR_AFFIX_META,
+  GEAR_SET_META,
+  MAGE_HERO_META,
+  MAGE_STAR_SHARD_COSTS,
+  RELIC_GEAR_META,
   SUMMON_BANNERS,
-} from '../core/servantCatalog';
+  TALENT_BRANCH_META,
+  computeMageLevelUpCost,
+  getAffixCountForTier,
+  rollDeterministicAffixes,
+  rollDeterministicSetId,
+} from '../core/mageArsenalCatalog';
 
 export const SAVE_STORAGE_KEY = 'arcane_ball_mage_save_v1';
 export const AUTOSAVE_RUN_KEY = 'arcane_ball_mage_autosave_run_v1';
 export const CHEST_GEM_COST = 100;
 export const SINGLE_SUMMON_GEM_COST = 30;
 export const TEN_SUMMON_GEM_COST = 300;
-export const MAX_CE_CAPACITY = 60;
+export const HARD_PITY_CAP = 50;
+export const REFORGE_GOLD_COST = 120;
+export const REFORGE_CRYSTAL_COST = 2;
+export const SET_CONVERT_GOLD_COST = 150;
+export const SET_CONVERT_CRYSTAL_COST = 2;
 
 export const ALL_GEAR_SLOTS: readonly GearSlotId[] = [
   'staff',
@@ -66,6 +86,80 @@ let uidCounter = 1;
 function makeGearUid(prefix = 'gear'): string {
   uidCounter += 1;
   return `${prefix}_${Date.now().toString(36)}_${uidCounter.toString(36)}`;
+}
+
+function hashUidString(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function enrichGearItemIfNeeded(item: GearItemData, seedHint?: number): GearItemData {
+  if (item.tier <= 1 && !item.relicId) {
+    return item;
+  }
+  const seed = seedHint ?? hashUidString(item.uid);
+  const relicMeta = item.relicId ? RELIC_GEAR_META[item.relicId] : undefined;
+  const setId = item.setId ?? relicMeta?.defaultSetId ?? rollDeterministicSetId(seed);
+  const affixes =
+    Array.isArray(item.affixes) && item.affixes.length > 0
+      ? item.affixes
+      : rollDeterministicAffixes(item.tier, seed + 17, Boolean(item.relicId));
+  return {
+    ...item,
+    setId,
+    affixes,
+  };
+}
+
+export function buildDefaultMagesRecord(): Record<MageHeroId, OwnedMageState> {
+  return {
+    arcane_apprentice: {
+      id: 'arcane_apprentice',
+      unlocked: true,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    frost_archmage: {
+      id: 'frost_archmage',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    ember_pyromancer: {
+      id: 'ember_pyromancer',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    shadow_trickster: {
+      id: 'shadow_trickster',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    storm_warder: {
+      id: 'storm_warder',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    void_chronomancer: {
+      id: 'void_chronomancer',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+  };
 }
 
 export function createStarterSave(): PersistentSave {
@@ -111,31 +205,13 @@ export function createStarterSave(): PersistentSave {
       fortune: 0,
       giant_slayer: 0,
     },
-    // v3.0 FGO 星界召唤与契约英灵初始配置（Lv.1/0破贞德提供+0/+0面板，100%保护首章基准测试，同时赠送10连呼符！）
-    summonTickets: 10,
-    starlight: 0,
+    unlockedKeystones: [],
+    activeMageId: 'arcane_apprentice',
+    mages: buildDefaultMagesRecord(),
+    wishScrolls: 10,
+    astralEmbers: 0,
     pityCounter: 0,
     totalSummons: 0,
-    activeServantId: 'ruler_jeanne',
-    servants: {
-      ruler_jeanne: {
-        id: 'ruler_jeanne',
-        level: 1,
-        ascension: 0,
-        npLevel: 1,
-        bondLevel: 1,
-        bondXp: 0,
-      },
-    },
-    craftEssences: [
-      {
-        uid: 'starter_ce_meridian',
-        ceId: 'ce_dragon_meridian',
-        limitBreak: 1,
-        level: 1,
-      },
-    ],
-    equippedCeUid: null,
     discoveredCodexIds: [],
     claimedCodexIds: [],
     tutorialStep: 'step1_drag_aim',
@@ -154,17 +230,18 @@ export function getGearUpgradeCost(item: GearItemData): number {
 
 export function getGearSmeltReward(item: GearItemData): { gold: number; crystals: number } {
   const lvBonus = Math.max(0, item.level - 1);
+  const relicBonusCrystals = item.relicId ? 10 : 0;
   switch (item.tier) {
     case 1:
-      return { gold: 45 + lvBonus * 35, crystals: 1 };
+      return { gold: 45 + lvBonus * 35, crystals: 1 + relicBonusCrystals };
     case 2:
-      return { gold: 110 + lvBonus * 50, crystals: 2 };
+      return { gold: 110 + lvBonus * 50, crystals: 2 + relicBonusCrystals };
     case 3:
-      return { gold: 260 + lvBonus * 70, crystals: 5 };
+      return { gold: 260 + lvBonus * 70, crystals: 5 + relicBonusCrystals };
     case 4:
-      return { gold: 600 + lvBonus * 95, crystals: 12 };
+      return { gold: 600 + lvBonus * 95, crystals: 12 + relicBonusCrystals };
     case 5:
-      return { gold: 1400 + lvBonus * 130, crystals: 28 };
+      return { gold: 1400 + lvBonus * 130, crystals: 28 + relicBonusCrystals };
   }
 }
 
@@ -176,7 +253,7 @@ export function countMergeableTriplets(save: PersistentSave): number {
     for (const tier of tiers) {
       let count = eq.tier === tier ? 1 : 0;
       for (const inv of save.inventory) {
-        if (!inv.locked && inv.slot === slot && inv.tier === tier) {
+        if (!inv.locked && !inv.relicId && inv.slot === slot && inv.tier === tier) {
           count += 1;
         }
       }
@@ -201,7 +278,6 @@ export function getBatchSmeltableItems(
   maxTier: 1 | 2,
   keepMergeable = false,
 ): GearItemData[] {
-  // Count unlocked slot+tier frequencies if player wants to preserve potential 3-in-1 triplets
   const freq = new Map<string, number>();
   if (keepMergeable) {
     for (const slot of ALL_GEAR_SLOTS) {
@@ -210,7 +286,7 @@ export function getBatchSmeltableItems(
       freq.set(key, (freq.get(key) ?? 0) + 1);
     }
     for (const it of save.inventory) {
-      if (!it.locked) {
+      if (!it.locked && !it.relicId) {
         const key = `${it.slot}:${it.tier}`;
         freq.set(key, (freq.get(key) ?? 0) + 1);
       }
@@ -218,7 +294,7 @@ export function getBatchSmeltableItems(
   }
 
   return save.inventory.filter((it) => {
-    if (it.locked) return false;
+    if (it.locked || it.relicId) return false;
     if (it.tier > maxTier) return false;
     const eq = save.equipped[it.slot];
     const inheritedCandidate: GearItemData = {
@@ -281,6 +357,17 @@ export function getTalentUpgradeCost(
   return { costGold, costCrystals };
 }
 
+export function getBranchTotalLevels(
+  save: PersistentSave,
+  nodeIds: readonly TalentNodeId[],
+): number {
+  let sum = 0;
+  for (const id of nodeIds) {
+    sum += save.talents?.[id] ?? 0;
+  }
+  return sum;
+}
+
 export function getTalentAndPetNotificationCount(save: PersistentSave): number {
   let petActions = 0;
   for (const pid of ALL_PET_IDS) {
@@ -309,83 +396,53 @@ export function getTalentAndPetNotificationCount(save: PersistentSave): number {
     }
   }
 
-  return petActions + (hasAffordableTalent ? 1 : 0);
+  let unlockableKeystones = 0;
+  const unlockedKs = save.unlockedKeystones ?? [];
+  for (const br of TALENT_BRANCH_META) {
+    if (unlockedKs.includes(br.keystoneId)) continue;
+    if (
+      getBranchTotalLevels(save, br.nodeIds) >= br.unlockTotalLevels &&
+      save.crystals >= br.unlockCrystals
+    ) {
+      unlockableKeystones += 1;
+    }
+  }
+
+  return petActions + (hasAffordableTalent ? 1 : 0) + unlockableKeystones;
 }
 
-// ============================================================================
-// FGO 星界英灵等级上限、灵基再临与红点提示辅助函数
-// ============================================================================
-
-export function getServantLevelCap(ascension: number): number {
-  const caps = [20, 40, 60, 70, 80] as const;
-  return caps[Math.max(0, Math.min(4, Math.floor(ascension)))] ?? 20;
-}
-
-export function getServantLevelUpCost(level: number): number {
-  return 90 + Math.max(0, level - 1) * 35;
-}
-
-export function getServantAscensionCost(
-  currentAscension: number,
-  rarity: 4 | 5,
-): { costGold: number; costCrystals: number } {
-  const step = Math.max(1, currentAscension + 1);
-  return {
-    costGold: step * (rarity === 5 ? 650 : 450),
-    costCrystals: step * (rarity === 5 ? 4 : 3),
-  };
-}
-
-export function getCeUpgradeCost(level: number): number {
-  return 75 + Math.max(0, level - 1) * 40;
-}
-
-export function getServantNotificationCount(save: PersistentSave): number {
+export function getMageNotificationCount(save: PersistentSave): number {
   let count = 0;
-  const servants = save.servants ?? {};
-  const activeId = save.activeServantId;
-  if (activeId && servants[activeId]) {
-    const sv = servants[activeId]!;
-    const meta = SERVANT_META[sv.id];
-    const cap = getServantLevelCap(sv.ascension);
-    if (sv.level < cap && save.gold >= getServantLevelUpCost(sv.level)) {
-      count += 1;
-    } else if (sv.level >= cap && sv.ascension < 4) {
-      const { costGold, costCrystals } = getServantAscensionCost(sv.ascension, meta.rarity);
-      if (save.gold >= costGold && save.crystals >= costCrystals) {
+  const mages = save.mages ?? buildDefaultMagesRecord();
+  for (const id of ALL_MAGE_IDS) {
+    const m = mages[id];
+    const meta = MAGE_HERO_META[id];
+    if (!m) continue;
+    if (!m.unlocked) {
+      if (meta.unlockShards > 0 && m.shards >= meta.unlockShards) {
+        count += 1;
+      }
+    } else if (m.stars < 5) {
+      const req = MAGE_STAR_SHARD_COSTS[m.stars as 1 | 2 | 3 | 4];
+      if (m.shards >= req) {
         count += 1;
       }
     }
   }
-  // Check if player has an unequipped CE while owning CEs, or duplicate CEs ready for MLB
-  const ces = save.craftEssences ?? [];
-  if (!save.equippedCeUid && ces.length > 0) {
-    count += 1;
-  }
-  const ceGroups = new Map<CraftEssenceId, CraftEssenceInstance[]>();
-  for (const c of ces) {
-    const arr = ceGroups.get(c.ceId) ?? [];
-    arr.push(c);
-    ceGroups.set(c.ceId, arr);
-  }
-  for (const group of ceGroups.values()) {
-    const hasUpgradeableBase = group.some((base) => {
-      if (base.limitBreak >= 5) return false;
-      return group.some(
-        (other) => other.uid !== base.uid && !other.locked && other.limitBreak < 5,
-      );
-    });
-    if (hasUpgradeableBase) {
+  const activeId = save.activeMageId ?? 'arcane_apprentice';
+  const activeState = mages[activeId];
+  if (activeState?.unlocked && activeState.level < 60) {
+    const cost = computeMageLevelUpCost(activeState.level);
+    if (save.gold >= cost.gold && save.crystals >= cost.crystals) {
       count += 1;
-      break;
     }
   }
   return count;
 }
 
 export function getSummonNotificationCount(save: PersistentSave): number {
-  const tickets = save.summonTickets ?? 0;
-  if (tickets > 0) return Math.min(99, tickets);
+  const scrolls = save.wishScrolls ?? 0;
+  if (scrolls > 0) return Math.min(99, scrolls);
   return save.gems >= TEN_SUMMON_GEM_COST ? 1 : 0;
 }
 
@@ -393,13 +450,18 @@ export function getCodexNotificationCount(save: PersistentSave): number {
   return getUnclaimedCodexIds(save).length;
 }
 
+type LegacyV3SavePatch = Partial<PersistentSave> & {
+  summonTickets?: number;
+  starlight?: number;
+};
+
 function loadSaveFromStorage(): PersistentSave {
   const fallback = createStarterSave();
   if (typeof window === 'undefined') return fallback;
   try {
     const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<PersistentSave>;
+    const parsed = JSON.parse(raw) as LegacyV3SavePatch;
     if (
       typeof parsed.gold !== 'number' ||
       typeof parsed.gems !== 'number' ||
@@ -443,41 +505,57 @@ function loadSaveFromStorage(): PersistentSave {
         ? candidateActivePet
         : 'ice_dragon';
 
-    const hydratedServants: Partial<Record<ServantId, OwnedServantState>> = {
-      ...fallback.servants,
-      ...(parsed.servants ?? {}),
-    };
-    if (!hydratedServants.ruler_jeanne) {
-      hydratedServants.ruler_jeanne = {
-        id: 'ruler_jeanne',
-        level: 1,
-        ascension: 0,
-        npLevel: 1,
-        bondLevel: 1,
-        bondXp: 0,
-      };
+    const hydratedMages: Record<MageHeroId, OwnedMageState> = buildDefaultMagesRecord();
+    if (parsed.mages) {
+      for (const id of ALL_MAGE_IDS) {
+        const incoming = parsed.mages[id];
+        if (incoming) {
+          hydratedMages[id] = {
+            id,
+            unlocked: id === 'arcane_apprentice' ? true : Boolean(incoming.unlocked),
+            level: Math.max(1, Math.min(60, incoming.level || 1)),
+            stars: Math.max(1, Math.min(5, incoming.stars || 1)) as 1 | 2 | 3 | 4 | 5,
+            shards: Math.max(0, incoming.shards || 0),
+          };
+        }
+      }
     }
 
-    const candidateServant = parsed.activeServantId;
-    const activeServantId: ServantId =
-      candidateServant &&
-      ALL_SERVANT_IDS.includes(candidateServant) &&
-      hydratedServants[candidateServant]
-        ? candidateServant
-        : 'ruler_jeanne';
+    const candidateMage = parsed.activeMageId;
+    const activeMageId: MageHeroId =
+      candidateMage &&
+      ALL_MAGE_IDS.includes(candidateMage) &&
+      hydratedMages[candidateMage]?.unlocked
+        ? candidateMage
+        : 'arcane_apprentice';
 
-    const hydratedCes: CraftEssenceInstance[] = Array.isArray(parsed.craftEssences)
-      ? parsed.craftEssences
-      : fallback.craftEssences ?? [];
+    // 平滑迁移旧版召唤券/星芒字段至祈愿券与星辉余烬，并补齐高阶装备套装词条
+    const wishScrolls =
+      typeof parsed.wishScrolls === 'number'
+        ? parsed.wishScrolls
+        : typeof parsed.summonTickets === 'number'
+          ? parsed.summonTickets
+          : (fallback.wishScrolls ?? 10);
+    const astralEmbers =
+      typeof parsed.astralEmbers === 'number'
+        ? parsed.astralEmbers
+        : typeof parsed.starlight === 'number'
+          ? parsed.starlight
+          : 0;
 
-    const equippedCeUid =
-      parsed.equippedCeUid && hydratedCes.some((c) => c.uid === parsed.equippedCeUid)
-        ? parsed.equippedCeUid
-        : null;
+    const hydratedEquipped: Record<GearSlotId, GearItemData> = {
+      staff: enrichGearItemIfNeeded(parsed.equipped.staff ?? fallback.equipped.staff),
+      robe: enrichGearItemIfNeeded(parsed.equipped.robe ?? fallback.equipped.robe),
+      ring: enrichGearItemIfNeeded(parsed.equipped.ring ?? fallback.equipped.ring),
+      crown: enrichGearItemIfNeeded(parsed.equipped.crown ?? fallback.equipped.crown),
+      bracer: enrichGearItemIfNeeded(parsed.equipped.bracer ?? fallback.equipped.bracer),
+      boots: enrichGearItemIfNeeded(parsed.equipped.boots ?? fallback.equipped.boots),
+    };
+    const hydratedInventory = parsed.inventory.map((it) => enrichGearItemIfNeeded(it));
 
     const hydratedSave: PersistentSave = {
-      ...fallback,
-      ...parsed,
+      gold: parsed.gold,
+      gems: parsed.gems,
       crystals: typeof parsed.crystals === 'number' ? parsed.crystals : fallback.crystals,
       unlockedChapter,
       selectedChapter,
@@ -490,14 +568,8 @@ function loadSaveFromStorage(): PersistentSave {
         typeof parsed.endlessBestWave === 'number'
           ? parsed.endlessBestWave
           : fallback.endlessBestWave,
-      equipped: {
-        staff: parsed.equipped.staff ?? fallback.equipped.staff,
-        robe: parsed.equipped.robe ?? fallback.equipped.robe,
-        ring: parsed.equipped.ring ?? fallback.equipped.ring,
-        crown: parsed.equipped.crown ?? fallback.equipped.crown,
-        bracer: parsed.equipped.bracer ?? fallback.equipped.bracer,
-        boots: parsed.equipped.boots ?? fallback.equipped.boots,
-      },
+      equipped: hydratedEquipped,
+      inventory: hydratedInventory,
       autoSmeltTier1WhenFull: Boolean(parsed.autoSmeltTier1WhenFull),
       activePetId,
       unlockedPets: hydratedPets,
@@ -505,18 +577,18 @@ function loadSaveFromStorage(): PersistentSave {
         ...fallback.talents,
         ...(parsed.talents ?? {}),
       },
-      summonTickets:
-        typeof parsed.summonTickets === 'number'
-          ? parsed.summonTickets
-          : (fallback.summonTickets ?? 10),
-      starlight: typeof parsed.starlight === 'number' ? parsed.starlight : 0,
-      pityCounter: typeof parsed.pityCounter === 'number' ? parsed.pityCounter : 0,
+      unlockedKeystones: Array.isArray(parsed.unlockedKeystones) ? parsed.unlockedKeystones : [],
+      activeMageId,
+      mages: hydratedMages,
+      wishScrolls,
+      astralEmbers,
+      pityCounter:
+        typeof parsed.pityCounter === 'number'
+          ? Math.max(0, Math.min(HARD_PITY_CAP - 1, parsed.pityCounter))
+          : 0,
       totalSummons: typeof parsed.totalSummons === 'number' ? parsed.totalSummons : 0,
-      activeServantId,
-      servants: hydratedServants,
-      craftEssences: hydratedCes,
-      equippedCeUid,
       claimedCodexIds: Array.isArray(parsed.claimedCodexIds) ? parsed.claimedCodexIds : [],
+      tutorialStep: parsed.tutorialStep ?? fallback.tutorialStep,
       soundMuted: Boolean(parsed.soundMuted),
       hapticsEnabled: typeof parsed.hapticsEnabled === 'boolean' ? parsed.hapticsEnabled : true,
       showDamageNumbers:
@@ -569,6 +641,7 @@ function loadAutoSavedRun(): CombatRunState | null {
       parsed.phase === 'victory_ceremony' ||
       parsed.phase === 'defeat_screen' ||
       parsed.phase === 'defeat_climax' ||
+      parsed.phase === 'boss_death_climax' ||
       (parsed.phase === 'skill_picker' &&
         (!Array.isArray(parsed.skillChoices) || parsed.skillChoices.length === 0))
     ) {
@@ -581,6 +654,51 @@ function loadAutoSavedRun(): CombatRunState | null {
           piercedIds: new Set<string>(Array.isArray(b.piercedIds) ? b.piercedIds : []),
         }))
       : [];
+    const resolvedMageId: MageHeroId =
+      parsed.activeMageId && ALL_MAGE_IDS.includes(parsed.activeMageId)
+        ? parsed.activeMageId
+        : 'arcane_apprentice';
+
+    const rawSetCounts = parsed.activeSetCounts as Partial<Record<GearSetId, unknown>> | undefined;
+    const activeSetCounts: Record<GearSetId, number> = {
+      frost_soul:
+        typeof rawSetCounts?.frost_soul === 'number' && Number.isFinite(rawSetCounts.frost_soul)
+          ? rawSetCounts.frost_soul
+          : 0,
+      inferno_core:
+        typeof rawSetCounts?.inferno_core === 'number' && Number.isFinite(rawSetCounts.inferno_core)
+          ? rawSetCounts.inferno_core
+          : 0,
+      arcane_storm:
+        typeof rawSetCounts?.arcane_storm === 'number' && Number.isFinite(rawSetCounts.arcane_storm)
+          ? rawSetCounts.arcane_storm
+          : 0,
+      shadow_stalker:
+        typeof rawSetCounts?.shadow_stalker === 'number' &&
+        Number.isFinite(rawSetCounts.shadow_stalker)
+          ? rawSetCounts.shadow_stalker
+          : 0,
+    };
+    const activeRelicGearIds: RelicGearId[] = Array.isArray(parsed.activeRelicGearIds)
+      ? parsed.activeRelicGearIds.filter((id): id is RelicGearId =>
+          ALL_RELIC_GEAR_IDS.includes(id as RelicGearId),
+        )
+      : [];
+    const validKeystoneIds = TALENT_BRANCH_META.map((b) => b.keystoneId);
+    const activeKeystoneIds: TalentKeystoneId[] = Array.isArray(parsed.activeKeystoneIds)
+      ? parsed.activeKeystoneIds.filter((id): id is TalentKeystoneId =>
+          validKeystoneIds.includes(id as TalentKeystoneId),
+        )
+      : [];
+    const resolvedActivePetId: PetId | null =
+      parsed.activePetId === undefined
+        ? 'ice_dragon'
+        : parsed.activePetId === null
+          ? null
+          : ALL_PET_IDS.includes(parsed.activePetId)
+            ? parsed.activePetId
+            : 'ice_dragon';
+
     return {
       ...(parsed as SerializedRunState),
       mode: parsed.mode ?? (parsed.chapterId === 0 ? 'endless_tower' : 'campaign'),
@@ -598,50 +716,101 @@ function loadAutoSavedRun(): CombatRunState | null {
         typeof parsed.goldDropMultiplier === 'number' ? parsed.goldDropMultiplier : 1,
       chilledBallPenalty:
         typeof parsed.chilledBallPenalty === 'number' ? parsed.chilledBallPenalty : 0,
-      activePetId: parsed.activePetId ?? 'ice_dragon',
+      activeMageId: resolvedMageId,
+      mageStars:
+        typeof parsed.mageStars === 'number'
+          ? (Math.max(1, Math.min(5, parsed.mageStars)) as 1 | 2 | 3 | 4 | 5)
+          : 1,
+      activeSetCounts,
+      activeRelicGearIds,
+      activeKeystoneIds,
+      runRelics: Array.isArray(parsed.runRelics) ? parsed.runRelics : [],
+      freezeChanceBonus:
+        typeof parsed.freezeChanceBonus === 'number' && Number.isFinite(parsed.freezeChanceBonus)
+          ? parsed.freezeChanceBonus
+          : 0,
+      reactionDamageBonus:
+        typeof parsed.reactionDamageBonus === 'number' &&
+        Number.isFinite(parsed.reactionDamageBonus)
+          ? parsed.reactionDamageBonus
+          : 0,
+      flankDamageBonus:
+        typeof parsed.flankDamageBonus === 'number' && Number.isFinite(parsed.flankDamageBonus)
+          ? parsed.flankDamageBonus
+          : 0,
+      bossBreakMultiplier:
+        typeof parsed.bossBreakMultiplier === 'number' &&
+        Number.isFinite(parsed.bossBreakMultiplier)
+          ? parsed.bossBreakMultiplier
+          : 1,
+      ultChargeMultiplier:
+        typeof parsed.ultChargeMultiplier === 'number' &&
+        Number.isFinite(parsed.ultChargeMultiplier)
+          ? parsed.ultChargeMultiplier
+          : 1,
+      waveStartShieldRatio:
+        typeof parsed.waveStartShieldRatio === 'number' &&
+        Number.isFinite(parsed.waveStartShieldRatio)
+          ? parsed.waveStartShieldRatio
+          : 0,
+      launchIntervalMs:
+        typeof parsed.launchIntervalMs === 'number' &&
+        Number.isFinite(parsed.launchIntervalMs) &&
+        parsed.launchIntervalMs > 0
+          ? parsed.launchIntervalMs
+          : MAGE_HERO_META[resolvedMageId].launchIntervalMs,
+      activePetId: resolvedActivePetId,
       petLevel: typeof parsed.petLevel === 'number' ? parsed.petLevel : 1,
       petCastCd: typeof parsed.petCastCd === 'number' ? parsed.petCastCd : 2,
       crystalsCollected:
         typeof parsed.crystalsCollected === 'number' ? parsed.crystalsCollected : 0,
-      activeServantId:
-        parsed.activeServantId && ALL_SERVANT_IDS.includes(parsed.activeServantId)
-          ? parsed.activeServantId
-          : 'ruler_jeanne',
-      servantAscension:
-        typeof parsed.servantAscension === 'number' ? parsed.servantAscension : 0,
-      servantNpLevel: typeof parsed.servantNpLevel === 'number' ? parsed.servantNpLevel : 1,
-      servantCardType:
-        parsed.servantCardType ??
-        SERVANT_META[
-          parsed.activeServantId && ALL_SERVANT_IDS.includes(parsed.activeServantId)
-            ? parsed.activeServantId
-            : 'ruler_jeanne'
-        ].cardType,
-      equippedCeId: parsed.equippedCeId ?? null,
-      equippedCeLimitBreak:
-        typeof parsed.equippedCeLimitBreak === 'number' ? parsed.equippedCeLimitBreak : 1,
-      servantNpCharge: typeof parsed.servantNpCharge === 'number' ? parsed.servantNpCharge : 0,
-      npDamageBonus: typeof parsed.npDamageBonus === 'number' ? parsed.npDamageBonus : 0,
-      npGainMultiplier:
-        typeof parsed.npGainMultiplier === 'number' ? parsed.npGainMultiplier : 1,
-      reactionDamageBonus:
-        typeof parsed.reactionDamageBonus === 'number' ? parsed.reactionDamageBonus : 0,
-      damageTakenReduction:
-        typeof parsed.damageTakenReduction === 'number' ? parsed.damageTakenReduction : 0.18,
-      commandSealsLeft:
-        typeof parsed.commandSealsLeft === 'number' ? parsed.commandSealsLeft : 3,
-      chronoGardenTurns:
-        typeof parsed.chronoGardenTurns === 'number' ? parsed.chronoGardenTurns : 0,
       evadeCharges: typeof parsed.evadeCharges === 'number' ? parsed.evadeCharges : 0,
-      quickStarCritBonus:
-        typeof parsed.quickStarCritBonus === 'number' ? parsed.quickStarCritBonus : 0,
+      overchargeTempLightning: Boolean(parsed.overchargeTempLightning),
+      overchargePierceCrit: Boolean(parsed.overchargePierceCrit),
+      isFreeUltVolley: Boolean(parsed.isFreeUltVolley),
+      isFreeWaveAdvance: Boolean(parsed.isFreeWaveAdvance),
+      barrelExplosionsCount:
+        typeof parsed.barrelExplosionsCount === 'number' &&
+        Number.isFinite(parsed.barrelExplosionsCount)
+          ? parsed.barrelExplosionsCount
+          : 0,
+      arcaneStormTriggeredThisTurn: Boolean(parsed.arcaneStormTriggeredThisTurn),
+      chainBloomUsedThisTurn: Boolean(parsed.chainBloomUsedThisTurn),
+      aegisRipostePrimed: Boolean(parsed.aegisRipostePrimed),
+      killsTowardVampireFang:
+        typeof parsed.killsTowardVampireFang === 'number' &&
+        Number.isFinite(parsed.killsTowardVampireFang)
+          ? parsed.killsTowardVampireFang
+          : 0,
+      volleyLaunchedCount:
+        typeof parsed.volleyLaunchedCount === 'number' &&
+        Number.isFinite(parsed.volleyLaunchedCount) &&
+        parsed.volleyLaunchedCount >= 0
+          ? Math.floor(parsed.volleyLaunchedCount)
+          : parsed.phase === 'shooting'
+            ? hydratedBalls.filter((b) => !b.isMiniClone).length
+            : 0,
+      volleyTotalCount:
+        typeof parsed.volleyTotalCount === 'number' &&
+        Number.isFinite(parsed.volleyTotalCount) &&
+        parsed.volleyTotalCount >= 1
+          ? Math.floor(parsed.volleyTotalCount)
+          : Math.max(
+              1,
+              (parsed.phase === 'shooting'
+                ? hydratedBalls.filter((b) => !b.isMiniClone).length
+                : 0) + (Array.isArray(parsed.launchQueue) ? parsed.launchQueue.length : 0),
+              parsed.ballDeck.length,
+            ),
+      volleyHourglassStartIdx:
+        typeof parsed.volleyHourglassStartIdx === 'number' &&
+        Number.isFinite(parsed.volleyHourglassStartIdx) &&
+        parsed.volleyHourglassStartIdx >= 0
+          ? Math.floor(parsed.volleyHourglassStartIdx)
+          : null,
+      userSpeedScale: parsed.userSpeedScale === 2 ? 2 : 1,
       pendingArcaneEvent: parsed.pendingArcaneEvent ?? null,
       lastDamageCause: parsed.lastDamageCause,
-      isFreeNpVolley: Boolean(parsed.isFreeNpVolley),
-      isFreeWaveAdvance: Boolean(parsed.isFreeWaveAdvance),
-      auroriaOcTurnBuff: Boolean(parsed.auroriaOcTurnBuff),
-      activeVolleyQuickCrit:
-        typeof parsed.activeVolleyQuickCrit === 'number' ? parsed.activeVolleyQuickCrit : 0,
       balls: hydratedBalls,
       events: [],
     };
@@ -676,31 +845,26 @@ export interface SettlementSummary {
   bonusGold: number;
   bonusGems: number;
   bonusCrystals: number;
-  bonusTickets?: number;
-  bondXpGained?: number;
-  bondLeveledUp?: boolean;
+  bonusScrolls?: number;
+  mageShardsGained?: number;
   totalGoldGain: number;
   totalGemGain: number;
   totalCrystalGain: number;
 }
 
-export type LobbyTabId = 'adventure' | 'gear' | 'servants' | 'summon' | 'talents';
+export type LobbyTabId = 'adventure' | 'mages' | 'summon' | 'gear' | 'talents';
 
-export type StarlightExchangeKey =
-  | 'ticket_1'
-  | 'crystal_5'
-  | 'ce_kaleidoscope'
-  | 'ssr_saber_auroria'
-  | 'ssr_archer_gilgamesh'
-  | 'ssr_caster_chronos';
+export type GearTargetLocation =
+  | { location: 'equipped'; slot: GearSlotId }
+  | { location: 'bag'; uid: string };
 
 export interface SummonBatchResult {
   ok: boolean;
   rolls: SummonRollItem[];
-  ticketsSpent: number;
+  scrollsSpent: number;
   gemsSpent: number;
   highestRarity: 3 | 4 | 5;
-  hasSsrServant: boolean;
+  hasMythicDrop: boolean;
 }
 
 export interface GameStoreState {
@@ -714,7 +878,6 @@ export interface GameStoreState {
   autoSavedRun: CombatRunState | null;
   freeChestAvailable: boolean;
 
-  // 全局弹层状态（设置面板 / 全景百科 / 任意元素悬浮快检）
   settingsOpen: boolean;
   codexOpen: boolean;
   codexCategory: CodexCategoryId;
@@ -728,7 +891,7 @@ export interface GameStoreState {
     skipped: boolean;
     goldGranted: number;
     gemsGranted: number;
-    ticketsGranted: number;
+    scrollsGranted: number;
   };
   startBattle: (chapterId?: number) => void;
   startEndlessTower: () => void;
@@ -759,8 +922,12 @@ export interface GameStoreState {
     ok: boolean;
     newLevel: number;
   };
+  unlockTalentKeystone: (keystoneId: TalentKeystoneId) => {
+    ok: boolean;
+    label: string;
+  };
 
-  // 40 格装备阁、锁定保护、单件/批量熔炼、一键整理与连升5级闭环
+  // 40 格装备阁、套装印记转换、副词条洗练炉、锁定保护与熔炼闭环
   upgradeEquippedSlot: (
     slot: GearSlotId,
     maxSteps?: number,
@@ -775,6 +942,11 @@ export interface GameStoreState {
   sortInventory: () => void;
   setAutoSmeltTier1: (enabled: boolean) => void;
   mergeThreeInOne: () => { merged: boolean; resultItem: GearItemData | null };
+  reforgeGearAffixes: (target: GearTargetLocation) => { ok: boolean; updated: GearItemData | null };
+  convertGearSet: (
+    target: GearTargetLocation,
+    desiredSetId?: GearSetId,
+  ) => { ok: boolean; updated: GearItemData | null };
   openTreasureChest: () => {
     ok: boolean;
     item: GearItemData | null;
@@ -786,28 +958,18 @@ export interface GameStoreState {
     smeltedReward?: { gold: number; crystals: number };
   };
 
-  // FGO 星界召唤祭坛、保底与星芒兑换商店
-  performSummon: (bannerId: SummonBannerId, count: 1 | 10) => SummonBatchResult;
-  exchangeStarlight: (key: StarlightExchangeKey) => { ok: boolean; label: string };
+  // 多流派秘术法师切换、魂晶解锁、升级与 ★1->★5 升星觉醒
+  selectMage: (mageId: MageHeroId) => boolean;
+  unlockMageWithShards: (mageId: MageHeroId) => { ok: boolean; label: string };
+  levelUpMage: (
+    mageId: MageHeroId,
+    maxSteps?: 1 | 5,
+  ) => { ok: boolean; newLevel: number; steps: number; goldSpent: number; crystalSpent: number };
+  awakenMageStar: (mageId: MageHeroId) => { ok: boolean; newStars: number };
 
-  // 英灵灵基再临、升级与概念礼装满破养成
-  selectServant: (servantId: ServantId) => boolean;
-  levelUpServant: (
-    servantId: ServantId,
-    maxSteps?: 1 | 5,
-  ) => { ok: boolean; newLevel: number; steps: number; goldSpent: number };
-  ascendServant: (servantId: ServantId) => { ok: boolean; newAscension: number };
-  equipCraftEssence: (uid: string | null) => void;
-  toggleLockCraftEssence: (uid: string) => boolean;
-  upgradeCraftEssence: (
-    uid: string,
-    maxSteps?: 1 | 5,
-  ) => { ok: boolean; newLevel: number; goldSpent: number };
-  limitBreakCraftEssence: (targetUid: string) => {
-    ok: boolean;
-    newLimitBreak: number;
-    consumedCount: number;
-  };
+  // 原生世界观【星界祈愿圣坛】与星辉余烬商店
+  performSummon: (bannerId: SummonBannerId, count: 1 | 10) => SummonBatchResult;
+  exchangeEmberShop: (shopItemId: string) => { ok: boolean; label: string };
 
   // 万象百科与任意元素悬浮快检
   openCodex: (category?: CodexCategoryId, entryId?: string | null) => void;
@@ -839,6 +1001,12 @@ function collectDiscoveredIdsFromRun(save: PersistentSave, run: CombatRunState):
   for (const m of run.monsters) {
     if (CODEX_ENTRY_MAP.has(`monster:${m.kind}`)) set.add(`monster:${m.kind}`);
   }
+  for (const p of run.props) {
+    if (CODEX_ENTRY_MAP.has(`prop:${p.kind}`)) set.add(`prop:${p.kind}`);
+  }
+  for (const r of run.runRelics ?? []) {
+    if (CODEX_ENTRY_MAP.has(`run_relic:${r}`)) set.add(`run_relic:${r}`);
+  }
   if (run.modifierId !== 'none' && CODEX_ENTRY_MAP.has(`modifier:${run.modifierId}`)) {
     set.add(`modifier:${run.modifierId}`);
   }
@@ -848,6 +1016,9 @@ function collectDiscoveredIdsFromRun(save: PersistentSave, run: CombatRunState):
   }
   for (const skId of Object.keys(run.ownedSkills)) {
     if (CODEX_ENTRY_MAP.has(`skill:${skId}`)) set.add(`skill:${skId}`);
+  }
+  if (CODEX_ENTRY_MAP.has(`mage:${run.activeMageId}`)) {
+    set.add(`mage:${run.activeMageId}`);
   }
   return Array.from(set);
 }
@@ -957,7 +1128,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const goldGranted = firstTimeSkip ? 420 : 0;
     const gemsGranted = firstTimeSkip ? 70 : 0;
     const crystalsGranted = firstTimeSkip ? 2 : 0;
-    const ticketsGranted = firstTimeSkip ? 3 : 0;
+    const scrollsGranted = firstTimeSkip ? 3 : 0;
 
     persistAutoSavedRun(null);
     soundDirector.startBgm('lobby');
@@ -967,7 +1138,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       gold: save.gold + goldGranted,
       gems: save.gems + gemsGranted,
       crystals: save.crystals + crystalsGranted,
-      summonTickets: (save.summonTickets ?? 0) + ticketsGranted,
+      wishScrolls: (save.wishScrolls ?? 0) + scrollsGranted,
       unlockedChapter: Math.max(2, save.unlockedChapter),
       selectedChapter: 2,
       bestWaves: {
@@ -995,7 +1166,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       skipped: true,
       goldGranted,
       gemsGranted,
-      ticketsGranted,
+      scrollsGranted,
     };
   },
 
@@ -1040,7 +1211,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   startEndlessTower: () => {
     const { save, activeRun, autoSavedRun, runInstanceId, settledRunInstanceId } = get();
-
     const unsettled =
       activeRun && settledRunInstanceId !== runInstanceId
         ? activeRun
@@ -1133,7 +1303,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   saveMidRunCheckpoint: (run) => {
     if (run.heroHp <= 0) return;
-    if (run.phase !== 'aiming' && run.phase !== 'skill_picker') return;
+    if (
+      run.phase !== 'aiming' &&
+      run.phase !== 'skill_picker' &&
+      run.phase !== 'shooting' &&
+      run.phase !== 'hero_catch_move' &&
+      run.phase !== 'enemy_attack' &&
+      run.phase !== 'enemy_march'
+    ) {
+      return;
+    }
 
     persistAutoSavedRun(run);
     const { save } = get();
@@ -1181,39 +1360,30 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     persistAutoSavedRun(null);
 
-    // 计算出战英灵羁绊成长（满条升阶奖励 +30💎 & +1🎫星轨呼符）
-    const activeSvId = save.activeServantId;
-    const nextServants: Partial<Record<ServantId, OwnedServantState>> = {
-      ...(save.servants ?? {}),
+    // 出战法师实战历练产出专属魂晶碎片，用于 ★1 -> ★5 升星觉醒！
+    const activeMageId: MageHeroId =
+      run.activeMageId && ALL_MAGE_IDS.includes(run.activeMageId)
+        ? run.activeMageId
+        : (save.activeMageId ?? 'arcane_apprentice');
+    const baseMages = save.mages ?? buildDefaultMagesRecord();
+    const nextMages: Partial<Record<MageHeroId, OwnedMageState>> = { ...baseMages };
+    const curMage = nextMages[activeMageId] ?? {
+      id: activeMageId,
+      unlocked: true,
+      level: 1,
+      stars: 1,
+      shards: 0,
     };
-    let bondXpGained = 0;
-    let bondLeveledUp = false;
-    let bondBonusGems = 0;
-    let bondBonusTickets = 0;
-
-    if (activeSvId && nextServants[activeSvId]) {
-      const sv = { ...nextServants[activeSvId]! };
-      if (sv.bondLevel < 5) {
-        bondXpGained =
-          outcome === 'victory'
-            ? 55 + Math.min(90, run.chapterId * 4)
-            : Math.max(12, run.wave * 2);
-        sv.bondXp += bondXpGained;
-        while (sv.bondLevel < 5) {
-          const threshold = Math.max(1, sv.bondLevel) * 140;
-          if (sv.bondXp < threshold) break;
-          sv.bondXp -= threshold;
-          sv.bondLevel = Math.min(5, sv.bondLevel + 1);
-          bondLeveledUp = true;
-          bondBonusGems += 30;
-          bondBonusTickets += 1;
-        }
-        if (sv.bondLevel >= 5) {
-          sv.bondXp = 0;
-        }
-      }
-      nextServants[activeSvId] = sv;
-    }
+    const mageShardsGained =
+      outcome === 'victory'
+        ? 4 + Math.min(6, Math.floor(run.chapterId / 4))
+        : run.wave >= 8
+          ? 2
+          : 1;
+    nextMages[activeMageId] = {
+      ...curMage,
+      shards: curMage.shards + mageShardsGained,
+    };
 
     const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
 
@@ -1221,9 +1391,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       const clearedFloors = Math.max(0, run.wave - (outcome === 'defeat' ? 1 : 0));
       const nextEndlessBest = Math.max(save.endlessBestWave, clearedFloors);
       const bonusGold = clearedFloors * 35;
-      const bonusGems = Math.floor(clearedFloors / 3) * 10 + bondBonusGems;
+      const bonusGems = Math.floor(clearedFloors / 3) * 10;
       const bonusCrystals = Math.floor(clearedFloors / 5) * 2;
-      const bonusTickets = (clearedFloors >= 15 ? 1 : 0) + bondBonusTickets;
+      const bonusScrolls = clearedFloors >= 15 ? 1 : 0;
       const totalGoldGain = Math.max(0, Math.round(run.goldCollected + bonusGold));
       const totalGemGain = Math.max(0, Math.round((run.gemsCollected ?? 0) + bonusGems));
       const totalCrystalGain = Math.max(
@@ -1245,10 +1415,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         gold: save.gold + totalGoldGain,
         gems: save.gems + totalGemGain,
         crystals: save.crystals + totalCrystalGain,
-        summonTickets: (save.summonTickets ?? 0) + bonusTickets,
+        wishScrolls: (save.wishScrolls ?? 0) + bonusScrolls,
         endlessBestWave: nextEndlessBest,
         unlockedPets: nextUnlockedPets,
-        servants: nextServants,
+        mages: nextMages,
         discoveredCodexIds: nextDiscovered,
       };
 
@@ -1259,9 +1429,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         bonusGold,
         bonusGems,
         bonusCrystals,
-        bonusTickets,
-        bondXpGained,
-        bondLeveledUp,
+        bonusScrolls,
+        mageShardsGained,
         totalGoldGain,
         totalGemGain,
         totalCrystalGain,
@@ -1284,13 +1453,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const prevStars = save.chapterStars[run.chapterId] ?? 0;
     const isFirstClear = outcome === 'victory' && prevStars === 0;
-    const bonusTickets =
-      (isFirstClear ? (chapterCfg.stageIndexInRealm % 5 === 0 ? 2 : 1) : 0) + bondBonusTickets;
+    const bonusScrolls = isFirstClear ? (chapterCfg.stageIndexInRealm % 5 === 0 ? 2 : 1) : 0;
 
     const bonusGold = outcome === 'victory' ? 180 + run.chapterId * 90 : 0;
-    const bonusGems =
-      (outcome === 'victory' ? chapterCfg.clearGems + (earnedStars - 1) * 15 : 0) +
-      bondBonusGems;
+    const bonusGems = outcome === 'victory' ? chapterCfg.clearGems + (earnedStars - 1) * 15 : 0;
     const bonusCrystals = outcome === 'victory' ? chapterCfg.clearCrystals : 0;
 
     const totalGoldGain = Math.max(0, Math.round(run.goldCollected + bonusGold));
@@ -1331,10 +1497,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       gold: save.gold + totalGoldGain,
       gems: save.gems + totalGemGain,
       crystals: save.crystals + totalCrystalGain,
-      summonTickets: (save.summonTickets ?? 0) + bonusTickets,
+      wishScrolls: (save.wishScrolls ?? 0) + bonusScrolls,
       unlockedChapter: nextUnlocked,
       unlockedPets: nextUnlockedPets,
-      servants: nextServants,
+      mages: nextMages,
       discoveredCodexIds: nextDiscovered,
       bestWaves: {
         ...save.bestWaves,
@@ -1354,9 +1520,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       bonusGold,
       bonusGems,
       bonusCrystals,
-      bonusTickets,
-      bondXpGained,
-      bondLeveledUp,
+      bonusScrolls,
+      mageShardsGained,
       totalGoldGain,
       totalGemGain,
       totalCrystalGain,
@@ -1384,12 +1549,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     const slot = ALL_GEAR_SLOTS[Math.floor(Math.random() * ALL_GEAR_SLOTS.length)] ?? 'staff';
-    const dropped: GearItemData = {
-      uid: makeGearUid(`star_${starsRequired}_${slot}_t${ms.guaranteedGearTier}`),
+    const uid = makeGearUid(`star_${starsRequired}_${slot}_t${ms.guaranteedGearTier}`);
+    const dropped = enrichGearItemIfNeeded({
+      uid,
       slot,
       tier: ms.guaranteedGearTier,
       level: 1,
-    };
+    });
 
     const currentEq = save.equipped[slot];
     const currentEqStat = computePieceStat(currentEq);
@@ -1398,14 +1564,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       level: Math.max(1, currentEq.level),
     };
     const candidateStat = computePieceStat(candidateAtSlotLevel);
-    // 软溢出保护：星数里程碑奖励高阶神装绝不因 40/40 满包而吞没丢失！
     const nextInventory = [...save.inventory];
 
     let finalItem = dropped;
     let autoEquipped = false;
     let nextEquipped = save.equipped;
 
-    if (candidateStat > currentEqStat) {
+    if (candidateStat > currentEqStat && !currentEq.locked && !currentEq.relicId) {
       nextInventory.unshift({ ...currentEq, level: 1 });
       nextEquipped = {
         ...save.equipped,
@@ -1542,6 +1707,38 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return { ok: true, newLevel: nextLv };
   },
 
+  unlockTalentKeystone: (keystoneId) => {
+    const { save } = get();
+    const branch = TALENT_BRANCH_META.find((b) => b.keystoneId === keystoneId);
+    if (!branch) return { ok: false, label: '未知法则基石' };
+    const unlocked = save.unlockedKeystones ?? [];
+    if (unlocked.includes(keystoneId)) {
+      return { ok: true, label: `${branch.keystoneName} 已激活` };
+    }
+    const branchLv = getBranchTotalLevels(save, branch.nodeIds);
+    if (branchLv < branch.unlockTotalLevels) {
+      return {
+        ok: false,
+        label: `需${branch.name}合计达到 Lv.${branch.unlockTotalLevels}（当前 Lv.${branchLv}）`,
+      };
+    }
+    if (save.crystals < branch.unlockCrystals) {
+      return { ok: false, label: `秘术晶石不足（需 ${branch.unlockCrystals} 颗）` };
+    }
+
+    const nextDiscovered = new Set(save.discoveredCodexIds ?? []);
+    nextDiscovered.add(`keystone:${keystoneId}`);
+    const nextSave: PersistentSave = {
+      ...save,
+      crystals: save.crystals - branch.unlockCrystals,
+      unlockedKeystones: [...unlocked, keystoneId],
+      discoveredCodexIds: Array.from(nextDiscovered),
+    };
+    persistSaveToStorage(nextSave);
+    set({ save: nextSave });
+    return { ok: true, label: `法则基石【${branch.keystoneName}】已觉醒！` };
+  },
+
   upgradeEquippedSlot: (slot, maxSteps = 1) => {
     const { save } = get();
     let workingPiece = { ...save.equipped[slot] };
@@ -1555,7 +1752,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     let totalSpent = 0;
     let stepsUpgraded = 0;
 
-    for (let i = 0; i < stepsLimit; i++) {
+    for (let i = 0; i < stepsLimit; i += 1) {
       const stepCost = getGearUpgradeCost(workingPiece);
       if (goldLeft < stepCost) break;
       goldLeft -= stepCost;
@@ -1699,6 +1896,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (Boolean(a.locked) !== Boolean(b.locked)) {
         return a.locked ? -1 : 1;
       }
+      if (Boolean(a.relicId) !== Boolean(b.relicId)) {
+        return a.relicId ? -1 : 1;
+      }
       if (b.tier !== a.tier) return b.tier - a.tier;
       if (slotOrder[a.slot] !== slotOrder[b.slot]) {
         return slotOrder[a.slot] - slotOrder[b.slot];
@@ -1733,8 +1933,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const eqMatches = eq.tier === tier;
           if (requireEquipped && !eqMatches) continue;
 
+          // 背包中的 S级神装与加锁装备绝不作为合成狗粮消耗；若穿戴位本身是S神装则可吸收普通同阶装升阶！
           const matchingBag = save.inventory.filter(
-            (it) => !it.locked && it.slot === slot && it.tier === tier,
+            (it) => !it.locked && !it.relicId && it.slot === slot && it.tier === tier,
           );
           const totalCount = (eqMatches ? 1 : 0) + matchingBag.length;
           if (totalCount < 3) continue;
@@ -1747,13 +1948,62 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             eqMatches ? eq.level : 1,
             ...consumedBag.map((it) => it.level),
           );
+          const preservedRelicId: RelicGearId | undefined =
+            (eqMatches ? eq.relicId : undefined) ??
+            consumedBag.find((it) => it.relicId)?.relicId;
+          const preservedSetId: GearSetId | undefined =
+            (eqMatches ? eq.setId : undefined) ??
+            consumedBag.find((it) => it.setId)?.setId;
+          const preservedLocked =
+            (eqMatches ? eq.locked : undefined) || Boolean(preservedRelicId) || undefined;
+          const baseAffixes = eqMatches
+            ? eq.affixes
+            : consumedBag.find((it) => it.affixes?.length)?.affixes;
+
           const nextTier = (tier + 1) as GearTier;
-          let forgedItem: GearItemData = {
-            uid: makeGearUid(`merged_${slot}_t${nextTier}`),
+          const newUid = makeGearUid(`merged_${slot}_t${nextTier}`);
+          const isRelic = Boolean(preservedRelicId);
+          const targetCount = getAffixCountForTier(nextTier, isRelic);
+          const existing: GearAffix[] = [];
+          const usedKinds = new Set<GearAffixKind>();
+          if (Array.isArray(baseAffixes)) {
+            for (const af of baseAffixes) {
+              if (af && !usedKinds.has(af.kind) && existing.length < targetCount) {
+                usedKinds.add(af.kind);
+                existing.push({ kind: af.kind, value: af.value });
+              }
+            }
+          }
+          if (existing.length < targetCount) {
+            let s = ((hashUidString(newUid) + 17) * 1664525 + 1013904223) >>> 0;
+            const nextRand = () => {
+              s = (s * 1664525 + 1013904223) >>> 0;
+              return s / 0x100000000;
+            };
+            const pool = ALL_AFFIX_KINDS.filter((k) => !usedKinds.has(k));
+            const tierScale = Math.min(1, (nextTier - 1) / 4 + (isRelic ? 0.22 : 0));
+            while (existing.length < targetCount && pool.length > 0) {
+              const pickIdx = Math.floor(nextRand() * pool.length);
+              const kind = pool.splice(pickIdx, 1)[0]!;
+              usedKinds.add(kind);
+              const meta = GEAR_AFFIX_META[kind];
+              const raw =
+                meta.minVal + (meta.maxVal - meta.minVal) * (0.35 + 0.65 * nextRand() * tierScale);
+              const rounded = Math.max(0.02, Math.round(raw * 100) / 100);
+              existing.push({ kind, value: rounded });
+            }
+          }
+
+          let forgedItem = enrichGearItemIfNeeded({
+            uid: newUid,
             slot,
             tier: nextTier,
             level: maxLevel,
-          };
+            ...(preservedLocked ? { locked: true } : {}),
+            relicId: preservedRelicId,
+            setId: preservedSetId,
+            ...(existing.length > 0 ? { affixes: existing } : {}),
+          });
 
           let nextEquippedSlot = eq;
           const nextInventory = save.inventory.filter((it) => !consumedIds.has(it.uid));
@@ -1765,7 +2015,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
           if (eqMatches) {
             nextEquippedSlot = forgedItem;
-          } else if (computePieceStat(forgedWithSlotLevel) > computePieceStat(eq)) {
+          } else if (
+            computePieceStat(forgedWithSlotLevel) > computePieceStat(eq) &&
+            !eq.locked &&
+            !eq.relicId
+          ) {
             forgedItem = forgedWithSlotLevel;
             nextEquippedSlot = forgedWithSlotLevel;
             nextInventory.unshift({ ...eq, level: 1 });
@@ -1796,6 +2050,115 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return { merged: false, resultItem: null };
   },
 
+  reforgeGearAffixes: (target) => {
+    const { save } = get();
+    if (save.gold < REFORGE_GOLD_COST || save.crystals < REFORGE_CRYSTAL_COST) {
+      return { ok: false, updated: null };
+    }
+
+    const seed = Math.floor(Math.random() * 1_000_000_000) + Date.now();
+    if (target.location === 'equipped') {
+      const piece = save.equipped[target.slot];
+      if (!piece || (piece.tier < 2 && !piece.relicId)) {
+        return { ok: false, updated: null };
+      }
+      const updated: GearItemData = {
+        ...piece,
+        setId: piece.setId ?? rollDeterministicSetId(seed),
+        affixes: rollDeterministicAffixes(piece.tier, seed, Boolean(piece.relicId)),
+      };
+      const nextSave: PersistentSave = {
+        ...save,
+        gold: save.gold - REFORGE_GOLD_COST,
+        crystals: save.crystals - REFORGE_CRYSTAL_COST,
+        equipped: {
+          ...save.equipped,
+          [target.slot]: updated,
+        },
+      };
+      persistSaveToStorage(nextSave);
+      set({ save: nextSave });
+      return { ok: true, updated };
+    }
+
+    const idx = save.inventory.findIndex((it) => it.uid === target.uid);
+    if (idx < 0) return { ok: false, updated: null };
+    const piece = save.inventory[idx]!;
+    if (piece.tier < 2 && !piece.relicId) {
+      return { ok: false, updated: null };
+    }
+    const updated: GearItemData = {
+      ...piece,
+      setId: piece.setId ?? rollDeterministicSetId(seed),
+      affixes: rollDeterministicAffixes(piece.tier, seed, Boolean(piece.relicId)),
+    };
+    const nextInv = [...save.inventory];
+    nextInv[idx] = updated;
+    const nextSave: PersistentSave = {
+      ...save,
+      gold: save.gold - REFORGE_GOLD_COST,
+      crystals: save.crystals - REFORGE_CRYSTAL_COST,
+      inventory: nextInv,
+    };
+    persistSaveToStorage(nextSave);
+    set({ save: nextSave });
+    return { ok: true, updated };
+  },
+
+  convertGearSet: (target, desiredSetId) => {
+    const { save } = get();
+    if (save.gold < SET_CONVERT_GOLD_COST || save.crystals < SET_CONVERT_CRYSTAL_COST) {
+      return { ok: false, updated: null };
+    }
+
+    const resolveNextSet = (cur?: GearSetId): GearSetId => {
+      if (desiredSetId && desiredSetId !== cur) return desiredSetId;
+      const curIdx = cur ? ALL_GEAR_SET_IDS.indexOf(cur) : -1;
+      return ALL_GEAR_SET_IDS[(curIdx + 1) % ALL_GEAR_SET_IDS.length]!;
+    };
+
+    if (target.location === 'equipped') {
+      const piece = save.equipped[target.slot];
+      if (!piece || (piece.tier < 2 && !piece.relicId)) {
+        return { ok: false, updated: null };
+      }
+      const nextSet = resolveNextSet(piece.setId);
+      const updated = enrichGearItemIfNeeded({ ...piece, setId: nextSet });
+      const nextSave: PersistentSave = {
+        ...save,
+        gold: save.gold - SET_CONVERT_GOLD_COST,
+        crystals: save.crystals - SET_CONVERT_CRYSTAL_COST,
+        equipped: {
+          ...save.equipped,
+          [target.slot]: updated,
+        },
+      };
+      persistSaveToStorage(nextSave);
+      set({ save: nextSave });
+      return { ok: true, updated };
+    }
+
+    const idx = save.inventory.findIndex((it) => it.uid === target.uid);
+    if (idx < 0) return { ok: false, updated: null };
+    const piece = save.inventory[idx]!;
+    if (piece.tier < 2 && !piece.relicId) {
+      return { ok: false, updated: null };
+    }
+    const nextSet = resolveNextSet(piece.setId);
+    const updated = enrichGearItemIfNeeded({ ...piece, setId: nextSet });
+    const nextInv = [...save.inventory];
+    nextInv[idx] = updated;
+    const nextSave: PersistentSave = {
+      ...save,
+      gold: save.gold - SET_CONVERT_GOLD_COST,
+      crystals: save.crystals - SET_CONVERT_CRYSTAL_COST,
+      inventory: nextInv,
+    };
+    persistSaveToStorage(nextSave);
+    set({ save: nextSave });
+    return { ok: true, updated };
+  },
+
   openTreasureChest: () => {
     const { save, freeChestAvailable } = get();
     const costGems = freeChestAvailable ? 0 : CHEST_GEM_COST;
@@ -1803,7 +2166,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return { ok: false, item: null, costGems, autoEquipped: false, deltaStat: 0 };
     }
 
-    // 40 格背包容量门禁检查：满仓时绝不暗扣宝石吞装备！
     const isBagFull = save.inventory.length >= MAX_INVENTORY_CAPACITY;
     if (isBagFull && !save.autoSmeltTier1WhenFull) {
       return {
@@ -1816,12 +2178,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       };
     }
 
-    // 若满仓且开启自动分解白绿装，先检查背包是否有可腾出空位的未锁定 1 阶绿装
     const workingInventory = [...save.inventory];
     let bonusSmeltGold = 0;
     let bonusSmeltCrystals = 0;
     if (isBagFull && save.autoSmeltTier1WhenFull) {
-      const sacrificeIdx = workingInventory.findIndex((it) => !it.locked && it.tier === 1);
+      const sacrificeIdx = workingInventory.findIndex(
+        (it) => !it.locked && !it.relicId && it.tier === 1,
+      );
       if (sacrificeIdx < 0) {
         return {
           ok: false,
@@ -1840,14 +2203,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     const slot = ALL_GEAR_SLOTS[Math.floor(Math.random() * ALL_GEAR_SLOTS.length)] ?? 'staff';
     const roll = Math.random();
-    const tier: GearTier = roll < 0.52 ? 1 : roll < 0.88 ? 2 : 3;
-
-    const dropped: GearItemData = {
-      uid: makeGearUid(`chest_${slot}_t${tier}`),
+    const tier: GearTier = roll < 0.48 ? 1 : roll < 0.85 ? 2 : 3;
+    const uid = makeGearUid(`chest_${slot}_t${tier}`);
+    const dropped = enrichGearItemIfNeeded({
+      uid,
       slot,
       tier,
       level: 1,
-    };
+    });
 
     const currentEq = save.equipped[slot];
     const currentEqStat = computePieceStat(currentEq);
@@ -1857,7 +2220,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     };
     const candidateStat = computePieceStat(candidateAtSlotLevel);
 
-    if (candidateStat > currentEqStat) {
+    if (
+      candidateStat > currentEqStat &&
+      !currentEq.locked &&
+      !currentEq.relicId &&
+      !(currentEq.tier >= 3 && Boolean(currentEq.setId))
+    ) {
       const archivedOld: GearItemData = {
         ...currentEq,
         level: 1,
@@ -1915,205 +2283,475 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   // ==========================================================================
-  // FGO 星界圣遗物召唤（呼符优先抵扣 + 60抽SSR硬保底 + 10连保底★4+英灵 + 银转金演出）
+  // 多流派秘术法师角色切换、魂晶招募、升级与 ★1->★5 升星觉醒
+  // ==========================================================================
+  selectMage: (mageId) => {
+    const { save } = get();
+    const mages = save.mages ?? buildDefaultMagesRecord();
+    if (!mages[mageId]?.unlocked) return false;
+    const nextSave: PersistentSave = {
+      ...save,
+      activeMageId: mageId,
+    };
+    persistSaveToStorage(nextSave);
+    set({ save: nextSave });
+    return true;
+  },
+
+  unlockMageWithShards: (mageId) => {
+    const { save } = get();
+    const mages = { ...(save.mages ?? buildDefaultMagesRecord()) };
+    const meta = MAGE_HERO_META[mageId];
+    const cur = mages[mageId] ?? {
+      id: mageId,
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    };
+    if (cur.unlocked) return { ok: true, label: `${meta.name} 已在编队中` };
+    if (cur.shards < meta.unlockShards) {
+      return {
+        ok: false,
+        label: `魂晶不足（需 ${meta.unlockShards} 枚，当前 ${cur.shards} 枚）`,
+      };
+    }
+
+    mages[mageId] = {
+      ...cur,
+      unlocked: true,
+      shards: cur.shards - meta.unlockShards,
+    };
+    const nextDiscovered = new Set(save.discoveredCodexIds ?? []);
+    nextDiscovered.add(`mage:${mageId}`);
+
+    const nextSave: PersistentSave = {
+      ...save,
+      activeMageId: mageId,
+      mages,
+      discoveredCodexIds: Array.from(nextDiscovered),
+    };
+    persistSaveToStorage(nextSave);
+    set({ save: nextSave });
+    return { ok: true, label: `成功唤醒出战法师【${meta.name}】！` };
+  },
+
+  levelUpMage: (mageId, maxSteps = 1) => {
+    const { save } = get();
+    const mages = { ...(save.mages ?? buildDefaultMagesRecord()) };
+    const cur = mages[mageId];
+    if (!cur?.unlocked || cur.level >= 60) {
+      return { ok: false, newLevel: cur?.level ?? 1, steps: 0, goldSpent: 0, crystalSpent: 0 };
+    }
+
+    let lv = cur.level;
+    let goldLeft = save.gold;
+    let crystalsLeft = save.crystals;
+    let goldSpent = 0;
+    let crystalSpent = 0;
+    let steps = 0;
+
+    for (let i = 0; i < maxSteps && lv < 60; i += 1) {
+      const cost = computeMageLevelUpCost(lv);
+      if (goldLeft < cost.gold || crystalsLeft < cost.crystals) break;
+      goldLeft -= cost.gold;
+      crystalsLeft -= cost.crystals;
+      goldSpent += cost.gold;
+      crystalSpent += cost.crystals;
+      lv += 1;
+      steps += 1;
+    }
+
+    if (steps === 0) {
+      return { ok: false, newLevel: cur.level, steps: 0, goldSpent: 0, crystalSpent: 0 };
+    }
+
+    mages[mageId] = { ...cur, level: lv };
+    const nextSave: PersistentSave = {
+      ...save,
+      gold: goldLeft,
+      crystals: crystalsLeft,
+      mages,
+    };
+    persistSaveToStorage(nextSave);
+    set({ save: nextSave });
+    return { ok: true, newLevel: lv, steps, goldSpent, crystalSpent };
+  },
+
+  awakenMageStar: (mageId) => {
+    const { save } = get();
+    const mages = { ...(save.mages ?? buildDefaultMagesRecord()) };
+    const cur = mages[mageId];
+    if (!cur?.unlocked || cur.stars >= 5) {
+      return { ok: false, newStars: cur?.stars ?? 1 };
+    }
+    const reqShards = MAGE_STAR_SHARD_COSTS[cur.stars as 1 | 2 | 3 | 4];
+    if (cur.shards < reqShards) {
+      return { ok: false, newStars: cur.stars };
+    }
+
+    const nextStars = (cur.stars + 1) as 1 | 2 | 3 | 4 | 5;
+    mages[mageId] = {
+      ...cur,
+      stars: nextStars,
+      shards: cur.shards - reqShards,
+    };
+    const nextSave: PersistentSave = {
+      ...save,
+      mages,
+    };
+    persistSaveToStorage(nextSave);
+    set({ save: nextSave });
+    return { ok: true, newStars: nextStars };
+  },
+
+  // ==========================================================================
+  // 原生世界观【星界祈愿圣坛】：抽取可操控法师角色、S级传世神装与元素魔宠
+  // 50抽★5硬保底 · 10连必得★4+法师/S神装/魔宠 · 重复法师自动转化为升星魂晶
   // ==========================================================================
   performSummon: (bannerId, count) => {
     const { save } = get();
     const banner = SUMMON_BANNERS.find((b) => b.id === bannerId) ?? SUMMON_BANNERS[0]!;
-    const availTickets = save.summonTickets ?? 0;
+    const availScrolls = save.wishScrolls ?? 0;
 
-    let ticketsSpent = 0;
+    let scrollsSpent = 0;
     let gemsSpent = 0;
 
     if (count === 1) {
-      if (availTickets >= 1) {
-        ticketsSpent = 1;
+      if (availScrolls >= 1) {
+        scrollsSpent = 1;
       } else if (save.gems >= SINGLE_SUMMON_GEM_COST) {
         gemsSpent = SINGLE_SUMMON_GEM_COST;
       } else {
         return {
           ok: false,
           rolls: [],
-          ticketsSpent: 0,
+          scrollsSpent: 0,
           gemsSpent: 0,
           highestRarity: 3,
-          hasSsrServant: false,
+          hasMythicDrop: false,
         };
       }
+    } else if (availScrolls >= 10) {
+      scrollsSpent = 10;
     } else {
-      if (availTickets >= 10) {
-        ticketsSpent = 10;
+      const neededGems = (10 - availScrolls) * SINGLE_SUMMON_GEM_COST;
+      if (save.gems >= neededGems) {
+        scrollsSpent = availScrolls;
+        gemsSpent = neededGems;
       } else {
-        const neededGems = (10 - availTickets) * SINGLE_SUMMON_GEM_COST;
-        if (save.gems >= neededGems) {
-          ticketsSpent = availTickets;
-          gemsSpent = neededGems;
-        } else {
-          return {
-            ok: false,
-            rolls: [],
-            ticketsSpent: 0,
-            gemsSpent: 0,
-            highestRarity: 3,
-            hasSsrServant: false,
-          };
-        }
+        return {
+          ok: false,
+          rolls: [],
+          scrollsSpent: 0,
+          gemsSpent: 0,
+          highestRarity: 3,
+          hasMythicDrop: false,
+        };
       }
     }
 
-    const ssrServantPool = ALL_SERVANT_IDS.filter((id) => SERVANT_META[id].rarity === 5);
-    const srServantPool = ALL_SERVANT_IDS.filter((id) => SERVANT_META[id].rarity === 4);
-    const ssrCePool = ALL_CRAFT_ESSENCE_IDS.filter((id) => CRAFT_ESSENCE_META[id].rarity === 5);
-    const srCePool = ALL_CRAFT_ESSENCE_IDS.filter((id) => CRAFT_ESSENCE_META[id].rarity === 4);
-    const rCePool = ALL_CRAFT_ESSENCE_IDS.filter((id) => CRAFT_ESSENCE_META[id].rarity === 3);
+    const mythicMagePool = ALL_MAGE_IDS.filter((id) => MAGE_HERO_META[id].rarity === 5);
+    const epicMagePool = ALL_MAGE_IDS.filter((id) => MAGE_HERO_META[id].rarity === 4);
 
-    const nextServants: Partial<Record<ServantId, OwnedServantState>> = {
-      ...(save.servants ?? {}),
+    const nextMages: Record<MageHeroId, OwnedMageState> = {
+      ...buildDefaultMagesRecord(),
+      ...(save.mages ?? {}),
     };
-    const nextCes: CraftEssenceInstance[] = [...(save.craftEssences ?? [])];
+    const nextPets: Record<PetId, number> = { ...save.unlockedPets };
+    const nextInventory: GearItemData[] = [...save.inventory];
     const nextDiscovered = new Set<string>(save.discoveredCodexIds ?? []);
+    let bonusGoldFromFullBag = 0;
+    let bonusCrystalsFromFullBag = 0;
 
     let pity = save.pityCounter ?? 0;
-    let starlightGain = 0;
-    let hasAnyServantInBatch = false;
-    let hasSsrServant = false;
+    let embersGain = 0;
+    let hasEpicOrAboveInBatch = false;
+    let hasMythicDrop = false;
     let highestRarity: 3 | 4 | 5 = 3;
     const rolls: SummonRollItem[] = [];
 
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < count; i += 1) {
       pity += 1;
-      const ssrServantChance =
-        pity >= 60 ? 1.0 : pity >= 45 ? 0.03 + (pity - 44) * 0.045 : 0.03;
-      const forceServantGuarantee = count === 10 && i === 9 && !hasAnyServantInBatch;
+      const mythicChance =
+        pity >= HARD_PITY_CAP ? 1.0 : pity >= 36 ? 0.045 + (pity - 35) * 0.055 : 0.045;
+      const forceEpicGuarantee = count === 10 && i === 9 && !hasEpicOrAboveInBatch;
 
       const u = Math.random();
-      let kind: 'servant' | 'ce';
-      let rarity: 3 | 4 | 5;
-
-      if (u < ssrServantChance) {
-        kind = 'servant';
+      let rarity: 3 | 4 | 5 = 3;
+      if (u < mythicChance) {
         rarity = 5;
-      } else if (forceServantGuarantee || u < ssrServantChance + 0.095) {
-        kind = 'servant';
+      } else if (forceEpicGuarantee || u < mythicChance + 0.2) {
         rarity = 4;
-      } else if (u < ssrServantChance + 0.095 + 0.085) {
-        kind = 'ce';
-        rarity = 5;
-      } else if (u < ssrServantChance + 0.095 + 0.085 + 0.24) {
-        kind = 'ce';
-        rarity = 4;
-      } else {
-        kind = 'ce';
-        rarity = 3;
       }
 
       if (rarity > highestRarity) {
         highestRarity = rarity;
       }
 
-      if (kind === 'servant') {
-        hasAnyServantInBatch = true;
-        if (rarity === 5) {
-          pity = 0;
-          hasSsrServant = true;
-        }
-        const rateUpList = rarity === 5 ? banner.featuredSsr : banner.featuredSr;
-        const fullPool = rarity === 5 ? ssrServantPool : srServantPool;
-        const useRateUp = rateUpList.length > 0 && Math.random() < 0.72;
-        const svId = useRateUp ? pickRandomFrom(rateUpList) : pickRandomFrom(fullPool);
-        const isRateUp = rateUpList.includes(svId);
-        const isSparkFlip = Math.random() < 0.24;
+      if (rarity === 5) {
+        pity = 0;
+        hasMythicDrop = true;
+        hasEpicOrAboveInBatch = true;
+        const isSparkFlip = Math.random() < 0.25;
 
-        const existing = nextServants[svId];
-        let isNew = false;
-        let npUpgradedTo: number | undefined;
-        let starlightGranted = 0;
+        const mageWeight =
+          banner.id === 'banner_archmages' ? 0.68 : banner.id === 'banner_relics' ? 0.32 : 0.52;
 
-        if (!existing) {
-          isNew = true;
-          starlightGranted = rarity === 5 ? 5 : 2;
-          nextServants[svId] = {
-            id: svId,
-            level: 1,
-            ascension: 0,
-            npLevel: 1,
-            bondLevel: 1,
-            bondXp: 0,
-          };
-        } else if (existing.npLevel < 5) {
-          const nextNp = (existing.npLevel + 1) as 1 | 2 | 3 | 4 | 5;
-          npUpgradedTo = nextNp;
-          starlightGranted = rarity === 5 ? 15 : 5;
-          nextServants[svId] = {
-            ...existing,
-            npLevel: nextNp,
-          };
-        } else {
-          starlightGranted = rarity === 5 ? 40 : 15;
-        }
+        if (Math.random() < mageWeight) {
+          const upMages = banner.featuredMages.filter((id) => MAGE_HERO_META[id].rarity === 5);
+          const pickedMageId =
+            upMages.length > 0 && Math.random() < 0.75
+              ? pickRandomFrom(upMages)
+              : pickRandomFrom(mythicMagePool);
+          const meta = MAGE_HERO_META[pickedMageId];
+          const cur = nextMages[pickedMageId];
+          const isRateUp = banner.featuredMages.includes(pickedMageId);
+          let isNew = false;
+          let shardsGranted: number | undefined;
+          let subLabel = `${meta.schoolLabel} · 新法师入队`;
 
-        starlightGain += starlightGranted;
-        nextDiscovered.add(`servant:${svId}`);
+          if (!cur.unlocked) {
+            isNew = true;
+            nextMages[pickedMageId] = { ...cur, unlocked: true };
+          } else {
+            shardsGranted = 30;
+            nextMages[pickedMageId] = { ...cur, shards: cur.shards + 30 };
+            subLabel = `重复转化 · 魂晶 +30`;
+          }
+          const embersGranted = isNew ? 8 : 15;
+          embersGain += embersGranted;
+          nextDiscovered.add(`mage:${pickedMageId}`);
 
-        rolls.push({
-          kind: 'servant',
-          id: svId,
-          rarity,
-          isNew,
-          isRateUp,
-          isSparkFlip,
-          npUpgradedTo,
-          starlightGranted,
-        });
-      } else {
-        const ceId =
-          rarity === 5
-            ? Math.random() < 0.7
-              ? banner.featuredCe
-              : pickRandomFrom(ssrCePool)
-            : rarity === 4
-              ? pickRandomFrom(srCePool)
-              : pickRandomFrom(rCePool);
-        const isNew = !nextCes.some((c) => c.ceId === ceId);
-        const isRateUp = ceId === banner.featuredCe;
-        let starlightGranted = rarity === 5 ? 8 : rarity === 4 ? 3 : 1;
-
-        if (nextCes.length < MAX_CE_CAPACITY || rarity >= 4) {
-          nextCes.unshift({
-            uid: makeGearUid(`ce_${ceId}`),
-            ceId,
-            limitBreak: 1,
-            level: 1,
+          rolls.push({
+            kind: 'mage',
+            id: pickedMageId,
+            name: meta.name,
+            spritePath: meta.spritePath,
+            rarity: 5,
+            isNew,
+            isRateUp,
+            isSparkFlip,
+            shardsGranted,
+            embersGranted,
+            subLabel,
           });
         } else {
-          // ★3 礼装满仓自动转化为 +2 星芒圣晶
-          starlightGranted += 2;
+          // S级传世神装（软溢出进背包并默认加锁防误熔炼！）
+          const pickedRelicId =
+            banner.featuredRelics.length > 0 && Math.random() < 0.75
+              ? pickRandomFrom(banner.featuredRelics)
+              : pickRandomFrom(ALL_RELIC_GEAR_IDS);
+          const rMeta = RELIC_GEAR_META[pickedRelicId];
+          const isRateUp = banner.featuredRelics.includes(pickedRelicId);
+          const alreadyOwned =
+            save.equipped[rMeta.slot]?.relicId === pickedRelicId ||
+            nextInventory.some((g) => g.relicId === pickedRelicId);
+
+          const relicPiece = enrichGearItemIfNeeded({
+            uid: makeGearUid(`s_relic_${pickedRelicId}`),
+            slot: rMeta.slot,
+            tier: 4,
+            level: 1,
+            locked: true,
+            relicId: pickedRelicId,
+            setId: rMeta.defaultSetId,
+          });
+          nextInventory.unshift(relicPiece);
+          const embersGranted = 10;
+          embersGain += embersGranted;
+          nextDiscovered.add(`relic_gear:${pickedRelicId}`);
+
+          rolls.push({
+            kind: 'relic_gear',
+            id: pickedRelicId,
+            name: rMeta.name,
+            spritePath: rMeta.spritePath,
+            rarity: 5,
+            isNew: !alreadyOwned,
+            isRateUp,
+            isSparkFlip,
+            embersGranted,
+            gearGranted: relicPiece,
+            subLabel: rMeta.morphTitle,
+          });
         }
+      } else if (rarity === 4) {
+        hasEpicOrAboveInBatch = true;
+        const subRoll = Math.random();
+        if (subRoll < 0.42) {
+          const upEpics = banner.featuredMages.filter((id) => MAGE_HERO_META[id].rarity === 4);
+          const pickedMageId =
+            upEpics.length > 0 && Math.random() < 0.72
+              ? pickRandomFrom(upEpics)
+              : pickRandomFrom(epicMagePool);
+          const meta = MAGE_HERO_META[pickedMageId];
+          const cur = nextMages[pickedMageId];
+          let isNew = false;
+          let shardsGranted: number | undefined;
+          let subLabel = `${meta.schoolLabel} · 新法师入队`;
 
-        starlightGain += starlightGranted;
-        nextDiscovered.add(`ce:${ceId}`);
+          if (!cur.unlocked) {
+            isNew = true;
+            nextMages[pickedMageId] = { ...cur, unlocked: true };
+          } else {
+            shardsGranted = 18;
+            nextMages[pickedMageId] = { ...cur, shards: cur.shards + 18 };
+            subLabel = `重复转化 · 魂晶 +18`;
+          }
+          const embersGranted = 4;
+          embersGain += embersGranted;
+          nextDiscovered.add(`mage:${pickedMageId}`);
 
-        rolls.push({
-          kind: 'ce',
-          id: ceId,
-          rarity,
-          isNew,
-          isRateUp,
-          isSparkFlip: false,
-          starlightGranted,
-        });
+          rolls.push({
+            kind: 'mage',
+            id: pickedMageId,
+            name: meta.name,
+            spritePath: meta.spritePath,
+            rarity: 4,
+            isNew,
+            isRateUp: banner.featuredMages.includes(pickedMageId),
+            isSparkFlip: Math.random() < 0.14,
+            shardsGranted,
+            embersGranted,
+            subLabel,
+          });
+        } else if (subRoll < 0.72) {
+          const pickedPetId =
+            banner.featuredPets.length > 0 && Math.random() < 0.7
+              ? pickRandomFrom(banner.featuredPets)
+              : pickRandomFrom(ALL_PET_IDS);
+          const pMeta = PET_META[pickedPetId];
+          const prevLv = nextPets[pickedPetId] ?? 0;
+          const isNew = prevLv <= 0;
+          const nextLv = prevLv <= 0 ? 1 : prevLv + 1;
+          nextPets[pickedPetId] = nextLv;
+          const embersGranted = 4;
+          embersGain += embersGranted;
+          nextDiscovered.add(`pet:${pickedPetId}`);
+
+          rolls.push({
+            kind: 'pet',
+            id: pickedPetId,
+            name: pMeta.name,
+            spritePath: pMeta.spritePath,
+            rarity: 4,
+            isNew,
+            isRateUp: banner.featuredPets.includes(pickedPetId),
+            isSparkFlip: false,
+            petUpgradedTo: nextLv,
+            embersGranted,
+            subLabel: isNew ? '新契约魔宠解锁' : `灵兽直升 Lv.${nextLv}`,
+          });
+        } else {
+          // 史诗紫阶套装装备
+          const slot = pickRandomFrom(ALL_GEAR_SLOTS);
+          const epicGear = enrichGearItemIfNeeded({
+            uid: makeGearUid(`summon_epic_${slot}`),
+            slot,
+            tier: 3,
+            level: 1,
+          });
+          const addedToBag = nextInventory.length < MAX_INVENTORY_CAPACITY;
+          if (addedToBag) {
+            nextInventory.unshift(epicGear);
+          } else {
+            bonusGoldFromFullBag += 260;
+            bonusCrystalsFromFullBag += 5;
+          }
+          const embersGranted = 3;
+          embersGain += embersGranted;
+          if (epicGear.setId) nextDiscovered.add(`gear_set:${epicGear.setId}`);
+          const setShort = epicGear.setId ? GEAR_SET_META[epicGear.setId].shortName : '套装';
+
+          rolls.push({
+            kind: 'set_gear',
+            id: epicGear.uid,
+            name: GEAR_META[slot].name,
+            spritePath: getGearIconPath(epicGear),
+            rarity: 4,
+            isNew: false,
+            isRateUp: false,
+            isSparkFlip: false,
+            embersGranted,
+            gearGranted: epicGear,
+            subLabel: addedToBag ? `${setShort}·史诗` : '满仓+5晶石',
+          });
+        }
+      } else {
+        // ★3：法师升星魂晶礼盒 或 稀有蓝阶套装装备
+        if (Math.random() < 0.55) {
+          const targetMageId =
+            banner.featuredMages.length > 0 && Math.random() < 0.65
+              ? pickRandomFrom(banner.featuredMages)
+              : pickRandomFrom(ALL_MAGE_IDS);
+          const meta = MAGE_HERO_META[targetMageId];
+          const cur = nextMages[targetMageId];
+          const shardAmt = 5;
+          nextMages[targetMageId] = { ...cur, shards: cur.shards + shardAmt };
+          embersGain += 1;
+
+          rolls.push({
+            kind: 'mage',
+            id: `shard_${targetMageId}`,
+            name: `${meta.shortName}魂晶 ×${shardAmt}`,
+            spritePath: meta.spritePath,
+            rarity: 3,
+            isNew: false,
+            isRateUp: banner.featuredMages.includes(targetMageId),
+            isSparkFlip: false,
+            shardsGranted: shardAmt,
+            embersGranted: 1,
+            subLabel: `当前 ${cur.shards + shardAmt}/${cur.unlocked ? (cur.stars < 5 ? MAGE_STAR_SHARD_COSTS[cur.stars as 1 | 2 | 3 | 4] : 'MAX') : meta.unlockShards}`,
+          });
+        } else {
+          const slot = pickRandomFrom(ALL_GEAR_SLOTS);
+          const rareGear = enrichGearItemIfNeeded({
+            uid: makeGearUid(`summon_rare_${slot}`),
+            slot,
+            tier: 2,
+            level: 1,
+          });
+          const addedToBag = nextInventory.length < MAX_INVENTORY_CAPACITY;
+          if (addedToBag) {
+            nextInventory.unshift(rareGear);
+          } else {
+            bonusGoldFromFullBag += 110;
+            bonusCrystalsFromFullBag += 2;
+          }
+          if (rareGear.setId) nextDiscovered.add(`gear_set:${rareGear.setId}`);
+          const setShort = rareGear.setId ? GEAR_SET_META[rareGear.setId].shortName : '套装';
+          embersGain += 1;
+
+          rolls.push({
+            kind: 'set_gear',
+            id: rareGear.uid,
+            name: GEAR_META[slot].name,
+            spritePath: getGearIconPath(rareGear),
+            rarity: 3,
+            isNew: false,
+            isRateUp: false,
+            isSparkFlip: false,
+            embersGranted: 1,
+            gearGranted: rareGear,
+            subLabel: addedToBag ? `${setShort}·稀有` : '满仓+2晶石',
+          });
+        }
       }
     }
 
     const nextSave: PersistentSave = {
       ...save,
-      summonTickets: availTickets - ticketsSpent,
+      gold: save.gold + bonusGoldFromFullBag,
+      crystals: save.crystals + bonusCrystalsFromFullBag,
+      wishScrolls: availScrolls - scrollsSpent,
       gems: save.gems - gemsSpent,
-      starlight: (save.starlight ?? 0) + starlightGain,
+      astralEmbers: (save.astralEmbers ?? 0) + embersGain,
       pityCounter: pity,
       totalSummons: (save.totalSummons ?? 0) + count,
-      servants: nextServants,
-      craftEssences: nextCes,
+      mages: nextMages,
+      unlockedPets: nextPets,
+      inventory: nextInventory,
       discoveredCodexIds: Array.from(nextDiscovered),
     };
 
@@ -2123,323 +2761,75 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return {
       ok: true,
       rolls,
-      ticketsSpent,
+      scrollsSpent,
       gemsSpent,
       highestRarity,
-      hasSsrServant,
+      hasMythicDrop,
     };
   },
 
-  exchangeStarlight: (key) => {
+  exchangeEmberShop: (shopItemId) => {
     const { save } = get();
-    const curStarlight = save.starlight ?? 0;
-
-    const costMap: Record<StarlightExchangeKey, number> = {
-      ticket_1: 10,
-      crystal_5: 12,
-      ce_kaleidoscope: 45,
-      ssr_saber_auroria: 80,
-      ssr_archer_gilgamesh: 80,
-      ssr_caster_chronos: 80,
-    };
-    const cost = costMap[key];
-    if (curStarlight < cost) {
-      return { ok: false, label: '星芒圣晶不足' };
+    const item = EMBER_SHOP_ITEMS.find((it) => it.id === shopItemId);
+    if (!item) return { ok: false, label: '商品不存在' };
+    const curEmbers = save.astralEmbers ?? 0;
+    if (curEmbers < item.costEmbers) {
+      return { ok: false, label: '星辉余烬不足' };
     }
 
     const nextDiscovered = new Set<string>(save.discoveredCodexIds ?? []);
     let nextSave: PersistentSave = {
       ...save,
-      starlight: curStarlight - cost,
+      astralEmbers: curEmbers - item.costEmbers,
     };
     let label = '';
 
-    if (key === 'ticket_1') {
+    if (item.rewardKind === 'wish_scroll') {
       nextSave = {
         ...nextSave,
-        summonTickets: (save.summonTickets ?? 0) + 1,
+        wishScrolls: (save.wishScrolls ?? 0) + item.amount,
       };
-      label = '兑换成功：星轨呼符 +1';
-    } else if (key === 'crystal_5') {
+      label = `兑换成功：秘术祈愿券 +${item.amount}`;
+    } else if (item.rewardKind === 'crystals') {
       nextSave = {
         ...nextSave,
-        crystals: save.crystals + 5,
+        crystals: save.crystals + item.amount,
       };
-      label = '兑换成功：秘术晶石 +5';
-    } else if (key === 'ce_kaleidoscope') {
-      nextDiscovered.add('ce:ce_kaleidoscope');
+      label = `兑换成功：秘术晶石 +${item.amount}`;
+    } else if (item.rewardKind === 'mage_shards' && item.targetMageId) {
+      const mages = { ...buildDefaultMagesRecord(), ...(save.mages ?? {}) };
+      const cur = mages[item.targetMageId];
+      const meta = MAGE_HERO_META[item.targetMageId];
+      mages[item.targetMageId] = {
+        ...cur,
+        shards: cur.shards + item.amount,
+      };
+      nextSave = { ...nextSave, mages };
+      label = `兑换成功：${meta.shortName}魂晶 +${item.amount}`;
+    } else if (item.rewardKind === 'relic_random') {
+      const relicId = pickRandomFrom(ALL_RELIC_GEAR_IDS);
+      const rMeta = RELIC_GEAR_META[relicId];
+      const piece = enrichGearItemIfNeeded({
+        uid: makeGearUid(`ember_relic_${relicId}`),
+        slot: rMeta.slot,
+        tier: 4,
+        level: 1,
+        locked: true,
+        relicId,
+        setId: rMeta.defaultSetId,
+      });
+      nextDiscovered.add(`relic_gear:${relicId}`);
       nextSave = {
         ...nextSave,
-        craftEssences: [
-          {
-            uid: makeGearUid('ce_shop_kaleidoscope'),
-            ceId: 'ce_kaleidoscope',
-            limitBreak: 1,
-            level: 1,
-          },
-          ...(save.craftEssences ?? []),
-        ],
+        inventory: [piece, ...save.inventory],
         discoveredCodexIds: Array.from(nextDiscovered),
       };
-      label = '兑换成功：★5 万华星盘';
-    } else {
-      const svId: ServantId =
-        key === 'ssr_saber_auroria'
-          ? 'saber_auroria'
-          : key === 'ssr_archer_gilgamesh'
-            ? 'archer_gilgamesh'
-            : 'caster_chronos';
-      const svMeta = SERVANT_META[svId];
-      const nextServants = { ...(save.servants ?? {}) };
-      const existing = nextServants[svId];
-      if (!existing) {
-        nextServants[svId] = {
-          id: svId,
-          level: 1,
-          ascension: 0,
-          npLevel: 1,
-          bondLevel: 1,
-          bondXp: 0,
-        };
-        label = `契约缔结：★5 ${svMeta.name}`;
-      } else if (existing.npLevel < 5) {
-        const nextNp = (existing.npLevel + 1) as 1 | 2 | 3 | 4 | 5;
-        nextServants[svId] = { ...existing, npLevel: nextNp };
-        label = `${svMeta.name} 宝具升至 Lv.${nextNp}!`;
-      } else {
-        return { ok: false, label: '该英灵宝具已达 Lv.5 满阶' };
-      }
-      nextDiscovered.add(`servant:${svId}`);
-      nextSave = {
-        ...nextSave,
-        servants: nextServants,
-        discoveredCodexIds: Array.from(nextDiscovered),
-      };
+      label = `开启圣匣获得【${rMeta.name}】！已放入装备阁`;
     }
 
     persistSaveToStorage(nextSave);
     set({ save: nextSave });
     return { ok: true, label };
-  },
-
-  // ==========================================================================
-  // 英灵灵基培养与概念礼装满破
-  // ==========================================================================
-  selectServant: (servantId) => {
-    const { save } = get();
-    if (!save.servants?.[servantId]) return false;
-    const nextSave: PersistentSave = {
-      ...save,
-      activeServantId: servantId,
-    };
-    persistSaveToStorage(nextSave);
-    set({ save: nextSave });
-    return true;
-  },
-
-  levelUpServant: (servantId, maxSteps = 1) => {
-    const { save } = get();
-    const sv = save.servants?.[servantId];
-    if (!sv) return { ok: false, newLevel: 1, steps: 0, goldSpent: 0 };
-
-    const cap = getServantLevelCap(sv.ascension);
-    if (sv.level >= cap) {
-      return { ok: false, newLevel: sv.level, steps: 0, goldSpent: 0 };
-    }
-
-    let curLv = sv.level;
-    let goldLeft = save.gold;
-    let goldSpent = 0;
-    let steps = 0;
-
-    for (let i = 0; i < maxSteps && curLv < cap; i++) {
-      const cost = getServantLevelUpCost(curLv);
-      if (goldLeft < cost) break;
-      goldLeft -= cost;
-      goldSpent += cost;
-      curLv += 1;
-      steps += 1;
-    }
-
-    if (steps === 0) {
-      return { ok: false, newLevel: sv.level, steps: 0, goldSpent: 0 };
-    }
-
-    const nextSave: PersistentSave = {
-      ...save,
-      gold: goldLeft,
-      servants: {
-        ...(save.servants ?? {}),
-        [servantId]: {
-          ...sv,
-          level: curLv,
-        },
-      },
-    };
-    persistSaveToStorage(nextSave);
-    set({ save: nextSave });
-    return { ok: true, newLevel: curLv, steps, goldSpent };
-  },
-
-  ascendServant: (servantId) => {
-    const { save } = get();
-    const sv = save.servants?.[servantId];
-    if (!sv || sv.ascension >= 4) {
-      return { ok: false, newAscension: sv?.ascension ?? 0 };
-    }
-    const cap = getServantLevelCap(sv.ascension);
-    if (sv.level < cap) {
-      return { ok: false, newAscension: sv.ascension };
-    }
-    const meta = SERVANT_META[servantId];
-    const { costGold, costCrystals } = getServantAscensionCost(sv.ascension, meta.rarity);
-    if (save.gold < costGold || save.crystals < costCrystals) {
-      return { ok: false, newAscension: sv.ascension };
-    }
-
-    const nextAsc = (sv.ascension + 1) as 0 | 1 | 2 | 3 | 4;
-    const nextSave: PersistentSave = {
-      ...save,
-      gold: save.gold - costGold,
-      crystals: save.crystals - costCrystals,
-      servants: {
-        ...(save.servants ?? {}),
-        [servantId]: {
-          ...sv,
-          ascension: nextAsc,
-        },
-      },
-    };
-    persistSaveToStorage(nextSave);
-    set({ save: nextSave });
-    return { ok: true, newAscension: nextAsc };
-  },
-
-  equipCraftEssence: (uid) => {
-    const { save } = get();
-    if (uid !== null && !(save.craftEssences ?? []).some((c) => c.uid === uid)) {
-      return;
-    }
-    const nextSave: PersistentSave = {
-      ...save,
-      equippedCeUid: uid,
-    };
-    persistSaveToStorage(nextSave);
-    set({ save: nextSave });
-  },
-
-  toggleLockCraftEssence: (uid) => {
-    const { save } = get();
-    const ces = save.craftEssences ?? [];
-    const idx = ces.findIndex((c) => c.uid === uid);
-    if (idx < 0) return false;
-    const target = ces[idx]!;
-    const nextLocked = !target.locked;
-    const nextCes = [...ces];
-    nextCes[idx] = { ...target, locked: nextLocked };
-    const nextSave: PersistentSave = {
-      ...save,
-      craftEssences: nextCes,
-    };
-    persistSaveToStorage(nextSave);
-    set({ save: nextSave });
-    return nextLocked;
-  },
-
-  upgradeCraftEssence: (uid, maxSteps = 1) => {
-    const { save } = get();
-    const ces = save.craftEssences ?? [];
-    const idx = ces.findIndex((c) => c.uid === uid);
-    if (idx < 0) return { ok: false, newLevel: 1, goldSpent: 0 };
-    const target = ces[idx]!;
-    if (target.level >= 20) return { ok: false, newLevel: target.level, goldSpent: 0 };
-
-    let curLv = target.level;
-    let goldLeft = save.gold;
-    let goldSpent = 0;
-
-    for (let i = 0; i < maxSteps && curLv < 20; i++) {
-      const cost = getCeUpgradeCost(curLv);
-      if (goldLeft < cost) break;
-      goldLeft -= cost;
-      goldSpent += cost;
-      curLv += 1;
-    }
-
-    if (curLv === target.level) {
-      return { ok: false, newLevel: target.level, goldSpent: 0 };
-    }
-
-    const nextCes = [...ces];
-    nextCes[idx] = { ...target, level: curLv };
-    const nextSave: PersistentSave = {
-      ...save,
-      gold: goldLeft,
-      craftEssences: nextCes,
-    };
-    persistSaveToStorage(nextSave);
-    set({ save: nextSave });
-    return { ok: true, newLevel: curLv, goldSpent };
-  },
-
-  limitBreakCraftEssence: (targetUid) => {
-    const { save } = get();
-    const ces = save.craftEssences ?? [];
-    const base = ces.find((c) => c.uid === targetUid);
-    if (!base || base.limitBreak >= 5) {
-      return { ok: false, newLimitBreak: base?.limitBreak ?? 1, consumedCount: 0 };
-    }
-
-    const neededLb = 5 - base.limitBreak;
-    const fodder = ces
-      .filter(
-        (c) =>
-          c.uid !== targetUid &&
-          c.ceId === base.ceId &&
-          !c.locked &&
-          c.limitBreak < 5,
-      )
-      .sort((a, b) => {
-        const aEq = save.equippedCeUid === a.uid ? 1 : 0;
-        const bEq = save.equippedCeUid === b.uid ? 1 : 0;
-        if (aEq !== bEq) return aEq - bEq;
-        if (a.limitBreak !== b.limitBreak) return a.limitBreak - b.limitBreak;
-        return a.level - b.level;
-      });
-    if (fodder.length === 0) {
-      return { ok: false, newLimitBreak: base.limitBreak, consumedCount: 0 };
-    }
-
-    let gainedLb = 0;
-    let maxLevel = base.level;
-    const consumedUids = new Set<string>();
-    let wasEquippedConsumed = false;
-
-    for (const f of fodder) {
-      if (gainedLb >= neededLb) break;
-      consumedUids.add(f.uid);
-      gainedLb += f.limitBreak;
-      maxLevel = Math.max(maxLevel, f.level);
-      if (save.equippedCeUid === f.uid) {
-        wasEquippedConsumed = true;
-      }
-    }
-
-    const newLb = Math.min(5, base.limitBreak + gainedLb) as 1 | 2 | 3 | 4 | 5;
-    const nextCes = ces
-      .filter((c) => !consumedUids.has(c.uid))
-      .map((c) =>
-        c.uid === targetUid ? { ...c, limitBreak: newLb, level: maxLevel } : c,
-      );
-
-    const nextSave: PersistentSave = {
-      ...save,
-      craftEssences: nextCes,
-      equippedCeUid: wasEquippedConsumed ? targetUid : save.equippedCeUid,
-    };
-    persistSaveToStorage(nextSave);
-    set({ save: nextSave });
-    return { ok: true, newLimitBreak: newLb, consumedCount: consumedUids.size };
   },
 
   // ==========================================================================
@@ -2524,9 +2914,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return { count: unclaimed.length, gems: totalGems };
   },
 
-  // ==========================================================================
-  // 设置中心与新手引导偏好
-  // ==========================================================================
   openSettings: () => {
     set({ settingsOpen: true });
   },

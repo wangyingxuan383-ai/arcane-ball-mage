@@ -798,8 +798,8 @@ export class SoundDirector {
   }
 
   /**
-   * FGO 星界法阵高速旋转上升泛音：
-   * 'blue'    -> 湛蓝灵子晶簇上扬琶音
+   * 星界祈愿星盘高速旋转上升泛音：
+   * 'blue'    -> 湛蓝星辉晶簇上扬琶音
    * 'gold'    -> 璀璨金环共鸣泛音
    * 'rainbow' -> 叠加辉煌七彩大七和弦 (Cmaj9) 与雷鸣低音震动！
    */
@@ -1007,10 +1007,10 @@ export class SoundDirector {
   }
 
   /**
-   * 英灵真名宝具解放音效：
-   * 庄严蓄力低频轰鸣 + 破界星剑圣咏上扬泛音与多段触感震动
+   * 秘术法师专属奥义超载解放音效：
+   * 庄严蓄力低频轰鸣 + 破界星辉圣咏上扬泛音与多段触感震动
    */
-  public playNoblePhantasm(): void {
+  public playMageUltimate(): void {
     this.vibrate([28, 20, 36, 22, 56]);
     const ctx = this.getReadyContext();
     if (!ctx || !this.masterGain) return;

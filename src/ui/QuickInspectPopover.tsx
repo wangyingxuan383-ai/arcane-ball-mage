@@ -287,11 +287,11 @@ export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClos
                 )}
               </div>
 
-              <h3 className="sc-text-stroke truncate text-base text-white">
+              <h3 className="sc-text-stroke text-base leading-tight break-keep text-white">
                 {renderEmojiSafeText(entry.title)}
               </h3>
 
-              <p className="line-clamp-2 text-xs font-bold leading-snug text-slate-200/95">
+              <p className="text-xs font-bold leading-snug break-keep text-slate-200/95">
                 {renderEmojiSafeText(entry.subtitle)}
               </p>
             </div>
@@ -303,8 +303,8 @@ export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClos
             size="icon"
             aria-label="关闭检视"
             onClick={handleClose}
-            className="min-h-[44px] min-w-[44px] shrink-0 whitespace-nowrap"
-            faceClassName="min-h-[44px] min-w-[44px] whitespace-nowrap"
+            className="min-h-[46px] min-w-[46px] shrink-0 whitespace-nowrap"
+            faceClassName="whitespace-nowrap"
             labelClassName="whitespace-nowrap"
           >
             ✕
@@ -329,29 +329,29 @@ export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClos
         {entry.formula && (
           <div
             data-testid="inspect-formula-bar"
-            className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)] items-center gap-1 rounded-2xl border-2 border-[#120c22] bg-[#0a0f20]/95 p-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)]"
+            className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.15fr)] items-stretch gap-1 rounded-2xl border-2 border-[#120c22] bg-[#0a0f20]/95 p-2 shadow-[inset_0_2px_6px_rgba(0,0,0,0.65)]"
           >
-            <div className="flex min-w-0 flex-col items-center rounded-xl border border-white/10 bg-[#151e38] px-1.5 py-1 text-center">
+            <div className="flex min-w-0 flex-col items-center justify-center rounded-xl border border-white/10 bg-[#151e38] px-1.5 py-1 text-center">
               <span className="sc-emoji text-lg leading-none">{entry.formula.leftIcon}</span>
-              <span className="mt-0.5 w-full truncate text-[10px] font-extrabold text-slate-200">
+              <span className="mt-0.5 w-full break-keep text-center text-[10px] leading-tight font-extrabold text-slate-200">
                 {renderEmojiSafeText(entry.formula.leftLabel)}
               </span>
             </div>
 
-            <span className="sc-pill-stroke shrink-0 text-xs text-amber-300">+</span>
+            <span className="sc-pill-stroke shrink-0 self-center text-xs text-amber-300">+</span>
 
-            <div className="flex min-w-0 flex-col items-center rounded-xl border border-white/10 bg-[#151e38] px-1.5 py-1 text-center">
+            <div className="flex min-w-0 flex-col items-center justify-center rounded-xl border border-white/10 bg-[#151e38] px-1.5 py-1 text-center">
               <span className="sc-emoji text-lg leading-none">{entry.formula.rightIcon}</span>
-              <span className="mt-0.5 w-full truncate text-[10px] font-extrabold text-slate-200">
+              <span className="mt-0.5 w-full break-keep text-center text-[10px] leading-tight font-extrabold text-slate-200">
                 {renderEmojiSafeText(entry.formula.rightLabel)}
               </span>
             </div>
 
-            <span className="sc-pill-stroke shrink-0 text-xs text-cyan-300">➔</span>
+            <span className="sc-pill-stroke shrink-0 self-center text-xs text-cyan-300">➔</span>
 
-            <div className="flex min-w-0 flex-col items-center rounded-xl border-2 border-amber-400/75 bg-gradient-to-b from-amber-500/25 to-purple-900/50 px-1.5 py-1 text-center shadow-[0_0_10px_rgba(251,191,36,0.2)]">
+            <div className="flex min-w-0 flex-col items-center justify-center rounded-xl border-2 border-amber-400/75 bg-gradient-to-b from-amber-500/25 to-purple-900/50 px-1.5 py-1 text-center shadow-[0_0_10px_rgba(251,191,36,0.2)]">
               <span className="sc-emoji text-lg leading-none">{entry.formula.resultIcon}</span>
-              <span className="mt-0.5 w-full truncate text-[10px] font-black text-amber-200">
+              <span className="mt-0.5 w-full break-keep text-center text-[10px] leading-tight font-black text-amber-200">
                 {renderEmojiSafeText(entry.formula.resultLabel)}
               </span>
             </div>
@@ -436,7 +436,7 @@ export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClos
           >
             <GemIcon size={15} />
             <span className="sc-pill-stroke text-amber-200">
-              +{CODEX_DISCOVERY_GEM_REWARD} 圣晶石已收入囊中！
+              +{CODEX_DISCOVERY_GEM_REWARD} 秘术宝石已收入囊中！
             </span>
           </div>
         ) : null}

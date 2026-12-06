@@ -846,7 +846,8 @@ test.describe('Arcane Ball Mage — Full 200-Chapter, Props, Pets, Combos & Endl
     });
 
     // =========================================================================
-    // 16–25. v3.0 Polish, 40-Slot Vault, 7-Tab Codex, FGO Summon & Combat Depth!
+    // 16–30. v4.0 Orthogonal Systems: Vault Reforge/Sets/S-Relics, 7-Tab Native Codex,
+    // Native Sanctuary Summon, 6 Playable Mages, Keystones, Boss Break, Portals & Workshop!
     // =========================================================================
 
     // 16. Return to Lobby -> Open Settings Modal & Verify Toggles
@@ -861,7 +862,7 @@ test.describe('Arcane Ball Mage — Full 200-Chapter, Props, Pets, Combos & Endl
     await page.getByTestId('btn-open-settings').click();
     await page.waitForSelector('[data-testid="modal-settings"]');
     await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '16_v3_settings_modal.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '16_v4_settings_modal.png') });
     await page.evaluate(() => {
       const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
         .__ARCANE_DEBUG__;
@@ -873,23 +874,23 @@ test.describe('Arcane Ball Mage — Full 200-Chapter, Props, Pets, Combos & Endl
     await page.getByTestId('btn-lobby-boss-inspect').click();
     await page.waitForSelector('[data-testid="popover-quick-inspect"]');
     await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '17_v3_quick_inspect_popover.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '17_v4_quick_inspect_popover.png') });
 
     await page.getByTestId('btn-inspect-open-codex').click();
     await page.waitForSelector('[data-testid="modal-codex"]');
     await page.waitForTimeout(220);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '18_v3_codex_bestiary_detail.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '18_v4_codex_bestiary_detail.png') });
 
-    // Switch to Balls & Reactions tabs in Codex to verify visual A + B -> C formula cards!
+    // Switch to Reactions tab in Codex to verify visual A + B -> C formula cards!
     await page.getByTestId('codex-tab-reactions').click();
     await page.waitForTimeout(180);
     await page.getByTestId('codex-entry-reaction:melt').click();
     await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '19_v3_codex_reaction_formula.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '19_v4_codex_reaction_formula.png') });
     await page.getByTestId('btn-codex-close').click();
     await page.waitForTimeout(180);
 
-    // 20. 40-Slot Equipment Vault: Bag Compare Modal & Batch Smelt Furnace Modal
+    // 20 & 21. 40-Slot Equipment Vault: S-Grade Signature Relic + Set Resonance + Sub-Affix Reforge + Batch Smelt
     await page.evaluate(() => {
       const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
         .__ARCANE_DEBUG__;
@@ -897,23 +898,68 @@ test.describe('Arcane Ball Mage — Full 200-Chapter, Props, Pets, Combos & Endl
       dbg.store.setState((s) => ({
         save: {
           ...s.save,
+          gold: 12000,
+          crystals: 35,
+          equipped: {
+            ...s.save.equipped,
+            staff: {
+              uid: 'eq_s_staff',
+              slot: 'staff',
+              tier: 4,
+              level: 6,
+              relicId: 'relic_staff_eternal',
+              setId: 'frost_soul',
+              affixes: [
+                { kind: 'crit_rate', value: 0.06 },
+                { kind: 'boss_break', value: 0.15 },
+                { kind: 'ult_charge', value: 0.12 },
+              ],
+            },
+            robe: {
+              uid: 'eq_s_robe',
+              slot: 'robe',
+              tier: 4,
+              level: 5,
+              relicId: 'relic_robe_astral',
+              setId: 'frost_soul',
+              affixes: [
+                { kind: 'wave_shield', value: 0.06 },
+                { kind: 'reaction_dmg', value: 0.14 },
+              ],
+            },
+          },
           inventory: [
-            { uid: 'cmp_epic_staff', slot: 'staff', tier: 3, level: 1, locked: true },
+            {
+              uid: 'cmp_s_ring',
+              slot: 'ring',
+              tier: 4,
+              level: 1,
+              locked: true,
+              relicId: 'relic_ring_ouroboros',
+              setId: 'frost_soul',
+              affixes: [
+                { kind: 'crit_rate', value: 0.07 },
+                { kind: 'flank_dmg', value: 0.14 },
+                { kind: 'atk_pct', value: 0.08 },
+              ],
+            },
             { uid: 'smelt_green_1', slot: 'ring', tier: 1, level: 1 },
             { uid: 'smelt_green_2', slot: 'boots', tier: 1, level: 1 },
-            { uid: 'smelt_blue_1', slot: 'bracer', tier: 2, level: 1 },
+            { uid: 'smelt_blue_1', slot: 'bracer', tier: 2, level: 1, setId: 'arcane_storm' },
           ],
         },
       }));
     });
     await page.getByTestId('tab-gear').click();
     await page.waitForSelector('[data-testid="equipment-sheet"]');
+    await expect(page.getByTestId('gear-set-resonance-bar')).toBeVisible();
     await page.waitForTimeout(200);
     await page.getByTestId('bag-item-0').click();
     await page.waitForSelector('[data-testid="modal-bag-compare"]');
     await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '20_v3_bag_compare_modal.png') });
-    // Close compare modal via Escape or backdrop and open Batch Smelt Modal
+    await page.screenshot({ path: path.join(AUDIT_DIR, '20_v4_s_relic_reforge_compare.png') });
+    await page.getByTestId('btn-reforge-affixes').click();
+    await page.waitForTimeout(180);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(180);
     if (await page.getByTestId('modal-bag-compare').isVisible()) {
@@ -923,11 +969,11 @@ test.describe('Arcane Ball Mage — Full 200-Chapter, Props, Pets, Combos & Endl
     await page.getByTestId('btn-open-batch-smelt').click();
     await page.waitForSelector('[data-testid="modal-batch-smelt"]');
     await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '21_v3_batch_smelt_furnace.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '21_v4_batch_smelt_furnace.png') });
     await page.getByTestId('btn-confirm-batch-smelt').click();
     await page.waitForTimeout(220);
 
-    // 22 & 23. FGO Summon Altar + 10-Pull Rainbow SSR Pity Ceremony & 5x2 Saint-Graph Results Grid!
+    // 22, 23, 24. Native Arcane Sanctuary Summon Altar + 50-Pull Hard Pity Rainbow Spin + 5x2 Grid + Ember Shop!
     await page.evaluate(() => {
       const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
         .__ARCANE_DEBUG__;
@@ -935,29 +981,37 @@ test.describe('Arcane Ball Mage — Full 200-Chapter, Props, Pets, Combos & Endl
       dbg.store.setState((s) => ({
         save: {
           ...s.save,
-          summonTickets: 10,
-          pityCounter: 55, // Guarantee a ★5 SSR Servant inside this 10-pull!
+          wishScrolls: 10,
+          astralEmbers: 68,
+          pityCounter: 49, // Guarantees a ★5 Playable Archmage or S-Grade Signature Relic!
         },
       }));
     });
     await page.getByTestId('tab-summon').click();
-    await page.waitForSelector('[data-testid="sheet-summon-altar"]');
+    await page.waitForSelector('[data-testid="summon-altar-sheet"]');
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '22_v3_fgo_summon_altar.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '22_v4_native_summon_sanctuary.png') });
 
     await page.getByTestId('btn-summon-10').click();
     await page.waitForSelector('[data-testid="summon-ceremony-overlay"]');
     await page.waitForTimeout(450);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '23_v3_fgo_summon_rainbow_spin.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '23_v4_summon_astrolabe_rainbow.png') });
 
-    await page.getByTestId('btn-skip-summon-anim').click();
-    await page.waitForSelector('[data-testid="summon-results-grid"]');
+    await page.getByTestId('btn-skip-ceremony').click();
+    await page.waitForSelector('[data-testid="summon-10pull-grid"]');
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '24_v3_fgo_summon_10pull_results.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '24_v4_summon_10pull_results.png') });
     await page.getByTestId('btn-close-summon-results').click();
     await page.waitForTimeout(200);
 
-    // 25 & 26. Servant Ascension Sheet & Craft Essence MLB Sheet!
+    await page.getByTestId('btn-open-ember-shop').click();
+    await page.waitForSelector('[data-testid="modal-ember-shop"]');
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(AUDIT_DIR, '25_v4_ember_exchange_shop.png') });
+    await page.getByTestId('btn-close-ember-shop').click();
+    await page.waitForTimeout(180);
+
+    // 26. Playable Mage Roster Sheet: Switch Active On-Field Hero to Frost Archmage (瑟琳 ★3)!
     await page.evaluate(() => {
       const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
         .__ARCANE_DEBUG__;
@@ -966,38 +1020,52 @@ test.describe('Arcane Ball Mage — Full 200-Chapter, Props, Pets, Combos & Endl
         save: {
           ...s.save,
           gold: 25000,
-          crystals: 40,
-          activeServantId: 'saber_auroria',
-          servants: {
-            ...s.save.servants,
-            saber_auroria: {
-              id: 'saber_auroria',
-              level: 60,
-              ascension: 3,
-              npLevel: 2,
-              bondLevel: 3,
-              bondXp: 120,
+          crystals: 50,
+          activeMageId: 'frost_archmage',
+          mages: {
+            ...s.save.mages,
+            frost_archmage: {
+              id: 'frost_archmage',
+              unlocked: true,
+              level: 28,
+              stars: 3,
+              shards: 42,
+            },
+            ember_pyromancer: {
+              id: 'ember_pyromancer',
+              unlocked: true,
+              level: 18,
+              stars: 2,
+              shards: 20,
             },
           },
-          equippedCeUid: 'demo_kscope_mlb',
-          craftEssences: [
-            { uid: 'demo_kscope_mlb', ceId: 'ce_kaleidoscope', limitBreak: 5, level: 20, locked: true },
-            { uid: 'demo_grail_1', ceId: 'ce_black_grail', limitBreak: 2, level: 10 },
-            { uid: 'demo_moon_1', ceId: 'ce_moon_victor', limitBreak: 1, level: 5 },
-          ],
+          unlockedPets: {
+            ...s.save.unlockedPets,
+            ice_dragon: 6,
+            flame_fox: 10,
+          },
+          talents: {
+            ...s.save.talents,
+            might: 5,
+            precision: 3,
+            giant_slayer: 3,
+          },
         },
       }));
     });
-    await page.getByTestId('tab-servants').click();
-    await page.waitForSelector('[data-testid="sheet-servants"]');
+    await page.getByTestId('tab-mages').click();
+    await page.waitForSelector('[data-testid="mage-roster-sheet"]');
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '25_v3_servant_cultivation_ssr.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '26_v4_playable_mage_roster.png') });
 
-    await page.getByTestId('subtab-craft-essences').click();
+    // Also unlock Destruction Keystone in Talents & Pets Tab!
+    await page.getByTestId('tab-talents').click();
+    await page.waitForSelector('[data-testid="talent-pet-sheet"]');
+    await page.getByTestId('btn-unlock-keystone-keystone_overdrive').click();
     await page.waitForTimeout(220);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '26_v3_craft_essence_mlb.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '27_v4_branching_talent_keystones.png') });
 
-    // 27, 28, 29. In-Stage Tactical Depth: Live Ball Deck Drawer, Command Seals -> 200% OC Noble Phantasm Cut-In, & Wave 6 Shrine!
+    // 28, 29, 30. In-Stage Depth: Frost Archmage On-Field Sprite + Boss Break Bar + Portals/Heal Crystal + Run Relics + 200% Overcharge Cut-In + Arcane Ball Workshop!
     await page.evaluate(() => {
       const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
         .__ARCANE_DEBUG__;
@@ -1005,42 +1073,135 @@ test.describe('Arcane Ball Mage — Full 200-Chapter, Props, Pets, Combos & Endl
       dbg.store.setState((s) => ({
         save: {
           ...s.save,
-          unlockedChapter: Math.max(3, s.save.unlockedChapter),
-          selectedChapter: 2,
+          unlockedChapter: Math.max(4, s.save.unlockedChapter),
+          selectedChapter: 3,
+          activeMageId: 'frost_archmage',
         },
       }));
-      dbg.store.getState().startBattle(2);
+      dbg.store.getState().startBattle(3);
       const run = dbg.store.getState().activeRun;
       if (run) {
-        run.ballDeck = ['normal', 'normal', 'lightning', 'ice', 'fire', 'split', 'blizzard'];
+        run.wave = 10;
+        run.manaCharge = 200; // Ready for 200% Overcharge Ultimate!
+        run.evadeCharges = 1;
+        run.runRelics = ['relic_prism_core', 'relic_backstab_dagger', 'relic_breaker_hammer'];
+        run.ballDeck = ['normal', 'ice', 'lightning', 'fire', 'split', 'blizzard'];
+        run.props = [
+          {
+            id: 'demo_portal_in',
+            kind: 'portal_in',
+            col: 1,
+            row: 5,
+            hp: 99,
+            maxHp: 99,
+            turnsLeft: 5,
+            linkedPropId: 'demo_portal_out',
+          },
+          {
+            id: 'demo_portal_out',
+            kind: 'portal_out',
+            col: 4,
+            row: 0,
+            hp: 99,
+            maxHp: 99,
+            turnsLeft: 5,
+          },
+          {
+            id: 'demo_heal_crystal',
+            kind: 'heal_crystal',
+            col: 4,
+            row: 4,
+            hp: 3,
+            maxHp: 3,
+            turnsLeft: 6,
+          },
+        ];
+        run.monsters = [
+          {
+            id: 'demo_break_boss',
+            kind: 'boss_minotaur',
+            name: '炼狱碎岩牛魔',
+            isBoss: true,
+            isMiniBoss: false,
+            col: 2,
+            row: 1,
+            gridW: 2,
+            gridH: 2,
+            hp: 42000,
+            maxHp: 68000,
+            atk: 480,
+            isRanged: false,
+            hasFrontShield: false,
+            isHealer: false,
+            explodesOnDeath: false,
+            breakGauge: 38,
+            breakMax: 100,
+            bossStunnedTurns: 0,
+            phase2Triggered: true,
+            actionCd: 1,
+            actionPeriod: 2,
+            bossSlamCols: [2, 3],
+            bossTurnCounter: 2,
+            frozenTurns: 0,
+            burnTurns: 2,
+            burnTickDmg: 180,
+            prevCol: 2,
+            prevRow: 1,
+            spawnStaggerIndex: 0,
+          },
+          {
+            id: 'demo_elite_guard',
+            kind: 'orc_shield',
+            name: '持盾兽人卫',
+            isBoss: false,
+            isMiniBoss: false,
+            isElite: true,
+            affixes: ['aegis_shield', 'berserk'],
+            divineShield: true,
+            col: 0,
+            row: 2,
+            gridW: 1,
+            gridH: 1,
+            hp: 3600,
+            maxHp: 4200,
+            atk: 310,
+            isRanged: false,
+            hasFrontShield: true,
+            isHealer: false,
+            explodesOnDeath: false,
+            actionCd: 2,
+            actionPeriod: 2,
+            bossSlamCols: null,
+            bossTurnCounter: 0,
+            frozenTurns: 0,
+            burnTurns: 0,
+            burnTickDmg: 0,
+            prevCol: 0,
+            prevRow: 2,
+            spawnStaggerIndex: 1,
+          },
+        ];
       }
     });
     await page.waitForSelector('[data-testid="battle-screen"]');
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(450);
 
-    // Open Live Ball Deck & Combo Recipes Drawer
+    // 28. Open Live Ball Deck, Set Resonance & Run Relics Build Drawer
     await page.getByTestId('ball-deck-badge').click();
     await page.waitForSelector('[data-testid="modal-ball-deck-drawer"]');
     await page.waitForTimeout(220);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '27_v3_battle_ball_deck_drawer.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '28_v4_battle_build_drawer.png') });
     await page.getByTestId('btn-close-deck-drawer').click();
     await page.waitForTimeout(180);
 
-    // Open Command Seals Modal -> Trigger 3-Seal Miracle 200% Overcharge -> Cast Saber Excalibur Noble Phantasm!
-    await page.getByTestId('btn-command-seal').click();
-    await page.waitForSelector('[data-testid="modal-command-seal"]');
-    await page.waitForTimeout(200);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '28_v3_battle_command_seals.png') });
-
-    await page.getByTestId('btn-seal-miracle').click();
-    await page.waitForTimeout(200);
-    await page.getByTestId('btn-noble-phantasm').click();
-    await page.waitForSelector('[data-testid="np-cutin-banner"]');
+    // 29. Cast Frost Archmage 200% Overcharge Ultimate (`凛冬绝零风暴`) -> Capture Cut-In + Boss Break + Portals!
+    await page.getByTestId('btn-cast-nova').click();
+    await page.waitForSelector('[data-testid="ultimate-cutin-banner"]');
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '29_v3_battle_np_overcharge_cutin.png') });
+    await page.screenshot({ path: path.join(AUDIT_DIR, '29_v4_mage_overcharge_cutin_boss_break.png') });
     await page.waitForTimeout(1300);
 
-    // Trigger Wave 6 In-Run Arcane Encounter Shrine Modal!
+    // 30. Trigger Wave 6 Arcane Ball Workshop Modal (Deck Culling / Ball Fusion / Relic Forge)!
     await page.evaluate(() => {
       const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
         .__ARCANE_DEBUG__;
@@ -1049,42 +1210,42 @@ test.describe('Arcane Ball Mage — Full 200-Chapter, Props, Pets, Combos & Endl
       run.phase = 'aiming';
       run.wave = 6;
       run.pendingArcaneEvent = {
-        eventId: 'altar_blood_grail',
+        eventId: 'workshop_deck_forge',
         wave: 6,
-        title: '鲜血圣杯祭坛',
-        subtitle: '古老圣杯渴求魔力献祭，换取禁忌星界神威',
+        title: '秘术弹珠工坊',
+        subtitle: '古代矮人留下的奥术熔炉仍在运转，可精简提纯弹仓或直接聚变高阶觉醒魔球。',
         choices: [
           {
-            id: 'blood_power',
-            title: '血契神威',
-            costChip: '献祭22%当前血',
-            rewardChip: '全弹伤害+38%·暴击+12%',
-            icon: '🩸',
+            id: 'cull_normal_boost',
+            title: '弹仓精炼提纯',
+            costChip: '剔除1颗普通球',
+            rewardChip: '全弹永久伤害 +22%',
+            icon: '⚒️',
             variant: 'crimson',
           },
           {
-            id: 'blood_awaken_ball',
-            title: '禁忌圣球',
-            costChip: '献祭18%当前血',
-            rewardChip: '随机获得1颗神话合体球',
-            icon: '🌟',
-            variant: 'gold',
+            id: 'awaken_ball_fusion',
+            title: '高阶魔球聚变',
+            costChip: '炉火灌注',
+            rewardChip: '直得1颗觉醒合体魔球',
+            icon: '🔮',
+            variant: 'purple',
           },
           {
-            id: 'blood_purify',
-            title: '净化圣泉',
-            costChip: '稳健无代价',
-            rewardChip: '恢复25%生命 & +35% NP',
-            icon: '💚',
-            variant: 'green',
+            id: 'forge_random_relic',
+            title: '锻造秘术遗物',
+            costChip: '无代价稳健增益',
+            rewardChip: '随机获得1件局内遗物',
+            icon: '🏺',
+            variant: 'gold',
           },
         ],
       };
     });
     await page.waitForSelector('[data-testid="modal-arcane-event"]');
     await page.waitForTimeout(250);
-    await page.screenshot({ path: path.join(AUDIT_DIR, '30_v3_battle_arcane_shrine_event.png') });
-    await page.getByTestId('event-choice-2').click();
+    await page.screenshot({ path: path.join(AUDIT_DIR, '30_v4_battle_arcane_workshop.png') });
+    await page.getByTestId('event-choice-0').click();
     await page.waitForTimeout(200);
 
     expect(consoleErrors).toEqual([]);

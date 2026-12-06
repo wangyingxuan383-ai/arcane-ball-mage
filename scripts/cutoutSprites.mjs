@@ -152,7 +152,7 @@ for (const file of fs.readdirSync(rawDir)) {
     }
   }
 
-  const isIcon = file.startsWith('icon_');
+  const isIcon = file.startsWith('icon_') || file.startsWith('relic_');
   const isPet = file.startsWith('pet_');
   const outSize = file.includes('boss_') ? 448 : isIcon || isPet ? 256 : 320;
   const outPng = new PNG({ width: outSize, height: outSize });

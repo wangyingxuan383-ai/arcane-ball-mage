@@ -11,7 +11,8 @@ import {
   Sprite,
   Texture,
 } from 'pixi.js';
-import type { MonsterKind, PetId } from '../core/contracts';
+import type { MageHeroId, MonsterKind, PetId } from '../core/contracts';
+import { MAGE_HERO_META } from '../core/mageArsenalCatalog';
 import {
   clamp,
   clamp01,
@@ -21,7 +22,25 @@ import {
   Spring1D,
 } from './SpringAndTween';
 
-export const HERO_SPRITE_PATH = '/assets/sprites/sprite_hero_mage.png';
+export const MAGE_SPRITE_PATHS: Record<MageHeroId, string> = {
+  arcane_apprentice: MAGE_HERO_META.arcane_apprentice.spritePath,
+  frost_archmage: MAGE_HERO_META.frost_archmage.spritePath,
+  ember_pyromancer: MAGE_HERO_META.ember_pyromancer.spritePath,
+  shadow_trickster: MAGE_HERO_META.shadow_trickster.spritePath,
+  storm_warder: MAGE_HERO_META.storm_warder.spritePath,
+  void_chronomancer: MAGE_HERO_META.void_chronomancer.spritePath,
+};
+
+export const MAGE_THEME_COLORS: Record<MageHeroId, number> = {
+  arcane_apprentice: 0x38bdf8,
+  frost_archmage: 0x0ea5e9,
+  ember_pyromancer: 0xf97316,
+  shadow_trickster: 0xa855f7,
+  storm_warder: 0xfacc15,
+  void_chronomancer: 0xc084fc,
+};
+
+export const HERO_SPRITE_PATH = MAGE_SPRITE_PATHS.arcane_apprentice;
 export const CHEST_SPRITE_PATH = '/assets/sprites/icon_chest_gold.png';
 
 export const MONSTER_SPRITE_PATHS: Record<MonsterKind, string> = {
@@ -96,7 +115,11 @@ export interface MonsterHudStatus {
   divineShield?: boolean;
   berserkTriggered?: boolean;
   superconductTurns?: number;
-  npVulnerableTurns?: number;
+  arcaneVulnTurns?: number;
+  breakGauge?: number;
+  breakMax?: number;
+  bossStunnedTurns?: number;
+  phase2Triggered?: boolean;
 }
 
 export class GroundedPuppet {
@@ -129,6 +152,13 @@ export class GroundedPuppet {
   private readonly hpBarGraphic = new Graphics();
   private readonly actionBadgeContainer = new Container();
   private readonly actionBadgeBg = new Graphics();
+  private readonly breakBadgeContainer = new Container();
+  private readonly breakBadgeBg = new Graphics();
+  private breakBadgeText: BitmapText | null = null;
+  private readonly escapeBadgeContainer = new Container();
+  private readonly escapeBadgeBg = new Graphics();
+  private escapeBadgeText: BitmapText | null = null;
+  private lastEscapeBadgeVal = -1;
 
   private readonly shadowLayer: RenderLayer;
   private readonly displaySize: number;
@@ -186,20 +216,23 @@ export class GroundedPuppet {
   private divineShield = false;
   private berserkTriggered = false;
   private superconductTurns = 0;
-  private npVulnerableTurns = 0;
+  private arcaneVulnTurns = 0;
+  private breakGauge = 0;
+  private breakMax = 0;
+  private bossStunnedTurns = 0;
+  private phase2Triggered = false;
   private inDangerRow = false;
   private hpRatio = 1;
   private hpLagRatio = 1;
   private actionCd = 2;
 
-  // 法师专属法杖朝向与奥义满格光环
+  // 法师专属法杖朝向与奥义满格/200%超载光环
   private heroAimAngle = -Math.PI * 0.5;
   private heroAimActive = false;
   private heroManaRatio = 0;
   private heroShieldActive = false;
-  private heroNpRatio = 0;
   private heroEvadeCharges = 0;
-  private heroChronoGarden = false;
+  private heroThemeColor = 0x38bdf8;
   private petThemeColor = 0x38bdf8;
 
   public worldX: number;
@@ -284,10 +317,10 @@ export class GroundedPuppet {
     this.drawStaticStoneSkinRim();
     this.drawStaticIceBlock();
 
-    // 怪物头顶血条与 [1!] 紧急出手红章（英雄与伴飞魔宠不挂载怪物血条）
+    // 怪物头顶血条、首领星辰韧性条与 [1!] 紧急出手红章
     if (!this.isHero && !this.isPet) {
       this.elevationNode.addChild(this.overheadHudContainer);
-      this.overheadHudContainer.position.set(0, -this.displaySize * (this.isBoss ? 0.93 : 0.88));
+      this.overheadHudContainer.position.set(0, -this.displaySize * (this.isBoss ? 0.94 : 0.88));
       this.overheadHudContainer.addChild(this.hpBarGraphic);
 
       this.drawActionBadgeBg();
@@ -310,6 +343,51 @@ export class GroundedPuppet {
       this.actionBadgeContainer.position.set(barHalfW + 15, -3);
       this.actionBadgeContainer.visible = false;
       this.overheadHudContainer.addChild(this.actionBadgeContainer);
+
+      this.redrawEscapeBadgeBg(false);
+      this.escapeBadgeContainer.addChild(this.escapeBadgeBg);
+      try {
+        this.escapeBadgeText = new BitmapText({
+          text: '逃3',
+          style: {
+            fontFamily: 'CombatCritFont',
+            fontSize: 15,
+          },
+        });
+        this.escapeBadgeText.anchor.set(0.5, 0.5);
+        this.escapeBadgeText.position.set(0, -0.5);
+        this.escapeBadgeContainer.addChild(this.escapeBadgeText);
+      } catch {
+        this.escapeBadgeText = null;
+      }
+      this.escapeBadgeContainer.position.set(0, -18);
+      this.escapeBadgeContainer.visible = false;
+      this.overheadHudContainer.addChild(this.escapeBadgeContainer);
+
+      if (this.isBoss) {
+        this.breakBadgeBg
+          .roundRect(-34, -10, 68, 20, 10)
+          .fill({ color: 0x090d1b, alpha: 0.92 })
+          .stroke({ color: 0x38bdf8, width: 2 });
+        this.breakBadgeContainer.addChild(this.breakBadgeBg);
+        try {
+          this.breakBadgeText = new BitmapText({
+            text: '💥破防',
+            style: {
+              fontFamily: 'CombatCritFont',
+              fontSize: 15,
+            },
+          });
+          this.breakBadgeText.anchor.set(0.5, 0.5);
+          this.breakBadgeText.position.set(0, -0.5);
+          this.breakBadgeContainer.addChild(this.breakBadgeText);
+        } catch {
+          this.breakBadgeText = null;
+        }
+        this.breakBadgeContainer.position.set(0, 22);
+        this.breakBadgeContainer.visible = false;
+        this.overheadHudContainer.addChild(this.breakBadgeContainer);
+      }
     }
 
     this.root.position.set(this.worldX, this.worldY);
@@ -320,18 +398,18 @@ export class GroundedPuppet {
     }
   }
 
-  public setTexture(tex: Texture): void {
-    const scaleFactor = this.displaySize / Math.max(1, tex.height);
-    this.bodySprite.texture = tex;
+  public setTexture(
+    texture: Texture,
+    whiteSilhouette: Texture = getWhiteSilhouetteTexture(texture),
+  ): void {
+    const scaleFactor = this.displaySize / Math.max(1, texture.height);
+    this.bodySprite.texture = texture;
     this.bodySprite.scale.set(scaleFactor);
-    this.whiteFlashSprite.texture = getWhiteSilhouetteTexture(tex);
+    this.whiteFlashSprite.texture = whiteSilhouette;
     this.whiteFlashSprite.width = this.bodySprite.width;
     this.whiteFlashSprite.height = this.bodySprite.height;
   }
 
-  /**
-   * 立即设置地面坐标（法师跟手快跑或初始化时使用）
-   */
   public setWorldGroundPos(x: number, y: number, runningLift = 0): void {
     this.worldX = x;
     this.worldY = y;
@@ -344,9 +422,6 @@ export class GroundedPuppet {
     }
   }
 
-  /**
-   * 启动抛物线摇摆跳步下压 / 位移
-   */
   public startHopTo(targetX: number, targetY: number, durationMs = 340, peakHeight = 16): void {
     if (
       Math.abs(targetX - this.hopTargetX) < 0.5 &&
@@ -364,9 +439,6 @@ export class GroundedPuppet {
     this.hopWaddleSign *= -1;
   }
 
-  /**
-   * 触发受击反馈：70ms 纯白剪影 -> 20ms 绯红残影 + A0=0.30 阻尼果冻回弹 + 顿帧高频微颤
-   */
   public triggerHit(
     dirX: number,
     dirY: number,
@@ -382,7 +454,6 @@ export class GroundedPuppet {
     this.hitRecoilDirX = dirX / len;
     this.hitRecoilDirY = dirY / len;
 
-    // A0 = 0.30, omega = 38, zeta = 0.26 脚底锚定体积守恒果冻震荡
     const amp = isShieldBlocked ? -0.14 : isHeavy ? -0.34 : -0.3;
     this.hitSquashSpring.value = amp;
     this.hitSquashSpring.velocity = 0;
@@ -390,10 +461,6 @@ export class GroundedPuppet {
     this.victimShakeRemainingMs = isHeavy ? 115 : 65;
   }
 
-  /**
-   * 触发 400ms 四段式蓄力扑击发力链：
-   * 0-110ms 后撤蓄力(-12px) -> 110-165ms 极速前扑(+24px) -> 165-225ms 惯性前冲 -> 225-400ms backOut复位
-   */
   public triggerAttackLunge(targetX: number, targetY: number): void {
     const dx = targetX - this.worldX;
     const dy = targetY - this.worldY;
@@ -403,9 +470,6 @@ export class GroundedPuppet {
     this.attackElapsedMs = 0;
   }
 
-  /**
-   * 启动 110ms 死亡蓄压沸腾膨胀 (0.84x -> 1.25x)
-   */
   public startDeathSwell(): void {
     if (this.deathSwellElapsedMs >= 0) return;
     this.deathSwellElapsedMs = 0;
@@ -429,22 +493,48 @@ export class GroundedPuppet {
     this.divineShield = Boolean(status.divineShield);
     this.berserkTriggered = Boolean(status.berserkTriggered);
     this.superconductTurns = status.superconductTurns ?? 0;
-    this.npVulnerableTurns = status.npVulnerableTurns ?? 0;
+    this.arcaneVulnTurns = status.arcaneVulnTurns ?? 0;
+    this.breakGauge = status.breakGauge ?? 0;
+    this.breakMax = status.breakMax ?? 0;
+    this.bossStunnedTurns = status.bossStunnedTurns ?? 0;
+    this.phase2Triggered = Boolean(status.phase2Triggered);
     this.actionCd = status.actionCd;
     this.inDangerRow = status.inDangerRow;
 
     const showTreasureAura = this.escapeTurnsLeft > 0;
-    this.eliteUnderAuraGraphic.visible = this.isElite;
+    this.eliteUnderAuraGraphic.visible = this.isElite || this.phase2Triggered;
     this.divineShieldGraphic.visible = this.divineShield;
     this.debuffSparkGraphic.visible =
-      this.berserkTriggered || this.superconductTurns > 0 || this.npVulnerableTurns > 0;
+      this.berserkTriggered ||
+      this.phase2Triggered ||
+      this.superconductTurns > 0 ||
+      this.arcaneVulnTurns > 0 ||
+      this.bossStunnedTurns > 0;
     this.treasureUnderAuraGraphic.visible = showTreasureAura;
     this.treasureSparkleGraphic.visible = showTreasureAura;
     this.stoneSkinGraphic.visible = this.stoneSkinActive;
     this.iceBlockGraphic.visible = this.frozenTurns > 0;
     this.burnEmbersGraphic.visible = this.burnTurns > 0;
     this.shieldArcGraphic.visible = this.hasFrontShield;
-    this.actionBadgeContainer.visible = this.actionCd === 1 && this.frozenTurns <= 0;
+    this.actionBadgeContainer.visible =
+      this.actionCd === 1 && this.frozenTurns <= 0 && this.bossStunnedTurns <= 0;
+    const showEscapeBadge =
+      !this.isBoss && this.escapeTurnsLeft >= 1 && this.escapeTurnsLeft <= 3;
+    this.escapeBadgeContainer.visible = showEscapeBadge;
+    if (showEscapeBadge && this.lastEscapeBadgeVal !== this.escapeTurnsLeft) {
+      this.lastEscapeBadgeVal = this.escapeTurnsLeft;
+      const urgent = this.escapeTurnsLeft <= 1;
+      this.redrawEscapeBadgeBg(urgent);
+      if (this.escapeBadgeText) {
+        this.escapeBadgeText.text = `逃${this.escapeTurnsLeft}`;
+        this.escapeBadgeText.style.fontFamily = urgent ? 'CombatHurtFont' : 'CombatCritFont';
+      }
+    } else if (!showEscapeBadge) {
+      this.lastEscapeBadgeVal = -1;
+    }
+    if (this.isBoss) {
+      this.breakBadgeContainer.visible = this.bossStunnedTurns > 0 && this.breakMax > 0;
+    }
   }
 
   public syncPetAura(themeColor: number): void {
@@ -456,25 +546,17 @@ export class GroundedPuppet {
     aimActive: boolean,
     manaRatio: number,
     hasShield: boolean,
-    npRatio = 0,
     evadeCharges = 0,
-    chronoGardenActive = false,
+    themeColor = 0x38bdf8,
   ): void {
     this.heroAimAngle = aimAngle;
     this.heroAimActive = aimActive;
-    this.heroManaRatio = clamp01(manaRatio);
+    this.heroManaRatio = clamp(manaRatio, 0, 2);
     this.heroShieldActive = hasShield;
-    this.heroNpRatio = clamp(npRatio, 0, 2);
     this.heroEvadeCharges = Math.max(0, evadeCharges);
-    this.heroChronoGarden = chronoGardenActive;
+    this.heroThemeColor = themeColor;
   }
 
-  /**
-   * 每帧更新五层木偶状态。
-   * @param simDtSec 受顿帧缩放影响的逻辑视觉步长
-   * @param rawDtSec 不受顿帧暂停影响的真实帧步长（用于顿帧期间受害者 ±3.5px 高频颤抖！）
-   * @returns 若处于死亡蓄压且已满 110ms 沸腾临界点，返回 true 通知外部触发五层爆散
-   */
   public update(simDtSec: number, rawDtSec: number): boolean {
     const rawMs = clamp(rawDtSec, 0, 0.05) * 1000;
     const simMs = clamp(simDtSec, 0, 0.05) * 1000;
@@ -534,7 +616,6 @@ export class GroundedPuppet {
       this.root.position.set(this.worldX, this.worldY);
       this.root.zIndex = this.worldY;
 
-      // 抛物线高度 4p(1-p) + ±8° 摇摆倾角
       const arc = 4 * p * (1 - p);
       this.elevationY = arc * this.hopPeakHeight;
       waddleTilt = Math.sin(p * Math.PI) * 0.14 * this.hopWaddleSign;
@@ -544,13 +625,14 @@ export class GroundedPuppet {
         this.elevationY = 0;
         this.hitSquashSpring.displace(-0.2);
       }
-    } else if (this.isFlying && this.frozenTurns <= 0) {
-      // 伴飞魔宠 / 飞行火蝠自然正弦悬浮起伏
+    } else if (this.isFlying && this.frozenTurns <= 0 && this.bossStunnedTurns <= 0) {
       const bobFreq = this.isPet ? 4.2 : 5.2;
       const bobAmp = this.isPet ? 5.5 : 4.5;
       const baseLift = this.isPet ? 12 : 10;
-      this.elevationY = baseLift + Math.sin(this.idleTimeSec * bobFreq + this.breathPhaseOffset) * bobAmp;
-      waddleTilt = Math.sin(this.idleTimeSec * (this.isPet ? 2.8 : 3.4) + this.breathPhaseOffset) * 0.05;
+      this.elevationY =
+        baseLift + Math.sin(this.idleTimeSec * bobFreq + this.breathPhaseOffset) * bobAmp;
+      waddleTilt =
+        Math.sin(this.idleTimeSec * (this.isPet ? 2.8 : 3.4) + this.breathPhaseOffset) * 0.05;
     } else {
       this.elevationY = lerp(this.elevationY, 0, clamp01(simDtSec * 16));
     }
@@ -558,7 +640,6 @@ export class GroundedPuppet {
     this.elevationNode.position.set(0, -this.elevationY);
     this.elevationNode.rotation = waddleTilt;
 
-    // 接地阴影随腾空高度动态缩小变淡
     const shadowFactor = clamp(1 - this.elevationY / 88, 0.48, 1.0);
     this.groundShadow.scale.set(shadowFactor * spawnScale, shadowFactor * spawnScale);
     this.groundShadow.alpha = 0.68 * shadowFactor * this.root.alpha;
@@ -573,22 +654,18 @@ export class GroundedPuppet {
       const tMs = this.attackElapsedMs;
       let dist = 0;
       if (tMs <= 110) {
-        // Phase 1 (0-110ms): -12px 蓄力回拉
         const p = clamp01(tMs / 110);
         dist = lerp(0, -12, Easing.quadOut(p));
         attackSquashAdd = -0.1 * p;
       } else if (tMs <= 165) {
-        // Phase 2 (110-165ms): +24px 极速爆发前扑
         const p = clamp01((tMs - 110) / 55);
         dist = lerp(-12, 24, Easing.cubicOut(p));
         attackSquashAdd = lerp(-0.1, 0.14, p);
       } else if (tMs <= 225) {
-        // Phase 3 (165-225ms): 惯性超调保持
         const p = clamp01((tMs - 165) / 60);
         dist = lerp(24, 15, Easing.quadOut(p));
         attackSquashAdd = lerp(0.14, 0.03, p);
       } else if (tMs < this.attackDurationMs) {
-        // Phase 4 (225-400ms): easeOutBack 弹性归位
         const p = clamp01((tMs - 225) / 175);
         dist = lerp(15, 0, Easing.backOut(p, 1.9));
       } else {
@@ -599,7 +676,6 @@ export class GroundedPuppet {
       lungeOffsetY += this.attackDirY * dist;
     }
 
-    // 受击顿帧期间 ±3.5px 高频颤抖（使用 rawMs 保证顿帧冻结世界时挨打目标剧烈震颤！）
     if (this.victimShakeRemainingMs > 0) {
       this.victimShakeRemainingMs = Math.max(0, this.victimShakeRemainingMs - rawMs);
       const intensity = clamp01(this.victimShakeRemainingMs / 65);
@@ -607,17 +683,19 @@ export class GroundedPuppet {
       const jitterY = (Math.random() * 2 - 1) * 3.5;
       lungeOffsetX += jitterX + this.hitRecoilDirX * 4.5 * intensity;
       lungeOffsetY += jitterY + this.hitRecoilDirY * 3.5 * intensity;
+    } else if (this.bossStunnedTurns > 0) {
+      lungeOffsetX += Math.sin(this.idleTimeSec * 9) * 2.2;
     } else if (this.inDangerRow && this.frozenTurns <= 0) {
-      // 底线前高危行怪物蓄势扑脸低幅急促微颤
       lungeOffsetX += Math.sin(this.idleTimeSec * 36 + this.breathPhaseOffset) * 1.4;
       lungeOffsetY += 2.2 + Math.cos(this.idleTimeSec * 18) * 1.1;
     }
 
     this.lungeAndShakeNode.position.set(lungeOffsetX, lungeOffsetY);
 
-    // 5. 脚底锚定体积守恒挤压 Sx = 1 / Sy (1.35Hz 错相呼吸 + 阻尼受击弹簧 + 落地回弹)
+    // 5. 脚底锚定体积守恒挤压 Sx = 1 / Sy
     const springDelta = this.hitSquashSpring.step(simDtSec);
-    const breathAmplitude = this.frozenTurns > 0 ? 0 : 0.036;
+    const breathAmplitude =
+      this.frozenTurns > 0 ? 0 : this.bossStunnedTurns > 0 ? 0.02 : 0.036;
     const breathDelta =
       breathAmplitude *
       Math.sin(2 * Math.PI * 1.35 * this.idleTimeSec + this.breathPhaseOffset);
@@ -644,14 +722,14 @@ export class GroundedPuppet {
       }
     }
 
-    // 7. 灼烧火苗 / 石化岩铠呼吸 / 精英紫金光环 / 圣盾金膜 / 宝箱金光 / 法师或魔宠光环 / 头顶血条
+    // 7. 动态光环与头顶血条/韧性条刷新
     if (this.burnTurns > 0) {
       this.updateBurnEmbers();
     }
     if (this.stoneSkinActive) {
       this.stoneSkinGraphic.alpha = 0.88 + 0.12 * Math.sin(this.idleTimeSec * 5.5);
     }
-    if (this.isElite) {
+    if (this.isElite || this.phase2Triggered) {
       this.updateEliteUnderAura();
     }
     if (this.divineShield) {
@@ -677,6 +755,15 @@ export class GroundedPuppet {
         const badgePulse = 1 + 0.16 * Math.sin(this.idleTimeSec * 12);
         this.actionBadgeContainer.scale.set(badgePulse);
       }
+      if (this.breakBadgeContainer.visible) {
+        const breakPulse = 1 + 0.12 * Math.sin(this.idleTimeSec * 15);
+        this.breakBadgeContainer.scale.set(breakPulse);
+      }
+      if (this.escapeBadgeContainer.visible) {
+        const escPulse =
+          1 + (this.escapeTurnsLeft <= 1 ? 0.16 : 0.09) * Math.sin(this.idleTimeSec * 13);
+        this.escapeBadgeContainer.scale.set(escPulse);
+      }
     }
 
     return false;
@@ -692,7 +779,7 @@ export class GroundedPuppet {
       this.root.destroy({ children: true });
     }
 
-    const displayNodes: ReadonlyArray<Container> = [
+    const displayNodes: Array<Container | null> = [
       this.groundShadow,
       this.lungeAndShakeNode,
       this.elevationNode,
@@ -714,13 +801,21 @@ export class GroundedPuppet {
       this.hpBarGraphic,
       this.actionBadgeContainer,
       this.actionBadgeBg,
+      this.breakBadgeContainer,
+      this.breakBadgeBg,
+      this.breakBadgeText,
+      this.escapeBadgeContainer,
+      this.escapeBadgeBg,
+      this.escapeBadgeText,
     ];
 
     for (const node of displayNodes) {
-      if (!node.destroyed) {
+      if (node && !node.destroyed) {
         node.destroy({ children: true });
       }
     }
+    this.breakBadgeText = null;
+    this.escapeBadgeText = null;
   }
 
   // --------------------------------------------------------------------------
@@ -740,7 +835,6 @@ export class GroundedPuppet {
     const g = this.shieldArcGraphic;
     g.clear();
     const w = this.displaySize * 0.46;
-    // 朝向正下方（迎击玩家弹珠）的厚重精钢镶金铁盾弧
     g.moveTo(-w, -6)
       .quadraticCurveTo(0, 14, w, -6)
       .lineTo(w * 0.92, -16)
@@ -749,7 +843,6 @@ export class GroundedPuppet {
       .fill({ color: 0x64748b, alpha: 0.95 })
       .stroke({ color: 0x0f172a, width: 2.5 });
 
-    // 金色盾缘高光与铆钉
     g.moveTo(-w * 0.85, -9)
       .quadraticCurveTo(0, 8, w * 0.85, -9)
       .stroke({ color: 0xfbbf24, width: 2.2 });
@@ -765,7 +858,6 @@ export class GroundedPuppet {
     const halfW = this.displaySize * 0.45;
     const h = this.displaySize * 0.86;
 
-    // 石像鬼 65% 减伤石化态：硬朗金属板岩折面护甲外框 + 肩侧壁垒角铁 + 胸前石盾徽记（顶部留空避让头顶血条）
     const octPts = [
       -halfW * 0.72, 2,
       -halfW, -h * 0.34,
@@ -782,13 +874,11 @@ export class GroundedPuppet {
 
     g.poly(octPts).stroke({ color: 0x94a3b8, width: 2.8, join: 'round' });
 
-    // 亮银钢高光倒角棱边
     g.moveTo(-halfW * 0.84, -h * 0.66)
       .lineTo(0, -h * 0.78)
       .lineTo(halfW * 0.84, -h * 0.66)
       .stroke({ color: 0xe2e8f0, width: 1.8, alpha: 0.92, join: 'round' });
 
-    // 左右双侧岩铁肩甲楔块
     for (const dir of [-1, 1] as const) {
       g.poly([
         dir * (halfW * 0.78), -h * 0.52,
@@ -803,7 +893,6 @@ export class GroundedPuppet {
         .stroke({ color: 0xe2e8f0, width: 1.6 });
     }
 
-    // 底部正中石化铁盾徽章
     g.poly([0, 7, -11, 0, -9, -12, 9, -12, 11, 0])
       .fill({ color: 0x64748b })
       .stroke({ color: 0x0f172a, width: 2.2 });
@@ -822,7 +911,6 @@ export class GroundedPuppet {
     const rx = this.displaySize * (0.48 + 0.05 * pulse);
     const ry = rx * 0.38;
 
-    // 宝箱怪脚底黄金聚宝光环
     underG
       .ellipse(0, -2, rx * 1.18, ry * 1.18)
       .fill({ color: 0xf59e0b, alpha: 0.22 + 0.14 * pulse });
@@ -840,7 +928,6 @@ export class GroundedPuppet {
       });
     }
 
-    // 周身环绕闪烁四角黄金星芒与金币微光
     const spreadX = this.displaySize * 0.48;
     const bodyH = this.displaySize * 0.82;
     for (let i = 0; i < 5; i++) {
@@ -891,7 +978,6 @@ export class GroundedPuppet {
     const halfW = this.displaySize * 0.42;
     const h = this.displaySize * 0.88;
 
-    // 棱面半透明冰封魔晶块
     g.poly([
       -halfW, -6,
       -halfW * 0.86, -h * 0.82,
@@ -903,7 +989,6 @@ export class GroundedPuppet {
       .fill({ color: 0x38bdf8, alpha: 0.42 })
       .stroke({ color: 0xe0f2fe, width: 2.5, alpha: 0.92 });
 
-    // 冰晶斜向折射高光切面
     g.moveTo(-halfW * 0.62, -h * 0.72)
       .lineTo(halfW * 0.25, -h * 0.22)
       .stroke({ color: 0xffffff, width: 3, alpha: 0.55 });
@@ -937,29 +1022,30 @@ export class GroundedPuppet {
     const rx = this.displaySize * (0.48 + 0.04 * pulse);
     const ry = rx * 0.36;
 
-    // 紫金星蚀精英底座双环光圈
+    const outerColor = this.phase2Triggered ? 0xdc2626 : 0x7e22ce;
+    const innerColor = this.phase2Triggered ? 0xf97316 : 0xa855f7;
+
     g.ellipse(0, -2, rx * 1.18, ry * 1.18).fill({
-      color: 0x7e22ce,
-      alpha: 0.22 + 0.12 * pulse,
+      color: outerColor,
+      alpha: 0.24 + 0.14 * pulse,
     });
     g.ellipse(0, -2, rx * 0.96, ry * 0.96)
-      .fill({ color: 0xa855f7, alpha: 0.2 + 0.08 * pulse })
+      .fill({ color: innerColor, alpha: 0.2 + 0.08 * pulse })
       .stroke({ color: 0xfacc15, width: 2.6, alpha: 0.94 });
     g.ellipse(0, -2, rx * 0.72, ry * 0.72).stroke({
-      color: 0xe9d5ff,
+      color: this.phase2Triggered ? 0xfef08a : 0xe9d5ff,
       width: 1.4,
       alpha: 0.78,
     });
 
-    // 4 颗环绕公转的紫金棱星
-    const spin = this.idleTimeSec * 2.4;
+    const spin = this.idleTimeSec * (this.phase2Triggered ? 3.4 : 2.4);
     for (let i = 0; i < 4; i++) {
       const ang = spin + (i * Math.PI) / 2;
       const sx = Math.cos(ang) * rx * 0.96;
       const sy = -2 + Math.sin(ang) * ry * 0.96;
-      const r = i % 2 === 0 ? 4.2 : 3.2;
+      const r = i % 2 === 0 ? 4.4 : 3.2;
       g.poly([sx, sy - r, sx + r * 0.75, sy, sx, sy + r, sx - r * 0.75, sy]).fill({
-        color: i % 2 === 0 ? 0xfef08a : 0xd8b4fe,
+        color: i % 2 === 0 ? 0xfef08a : this.phase2Triggered ? 0xfb7185 : 0xd8b4fe,
         alpha: 0.96,
       });
     }
@@ -973,7 +1059,6 @@ export class GroundedPuppet {
     const ry = this.displaySize * 0.5;
     const cy = -this.displaySize * 0.44;
 
-    // 金色圣盾神圣护膜穹顶
     g.ellipse(0, cy, rx * (1 + 0.03 * pulse), ry * (1 + 0.03 * pulse))
       .fill({ color: 0xfacc15, alpha: 0.18 + 0.08 * pulse })
       .stroke({ color: 0xfef08a, width: 2.8, alpha: 0.95 });
@@ -984,7 +1069,6 @@ export class GroundedPuppet {
       alpha: 0.72,
     });
 
-    // 护盾穹顶高光弧与圣十字冠徽
     g.arc(0, cy, rx * 0.76, -Math.PI * 0.82, -Math.PI * 0.28).stroke({
       color: 0xffffff,
       width: 2.6,
@@ -1004,7 +1088,36 @@ export class GroundedPuppet {
     const spreadX = this.displaySize * 0.42;
     const midY = -this.displaySize * 0.44;
 
-    if (this.berserkTriggered) {
+    // 首领破防瘫痪：头顶旋转金青眩晕星环
+    if (this.bossStunnedTurns > 0) {
+      const stunY = -this.displaySize * 0.78;
+      const rx = this.displaySize * 0.34;
+      const ry = rx * 0.34;
+      g.ellipse(0, stunY, rx, ry).stroke({
+        color: 0x38bdf8,
+        width: 2.2,
+        alpha: 0.78,
+      });
+      const spin = this.idleTimeSec * 5.2;
+      for (let i = 0; i < 3; i++) {
+        const ang = spin + (i * Math.PI * 2) / 3;
+        const sx = Math.cos(ang) * rx;
+        const sy = stunY + Math.sin(ang) * ry;
+        const r = 6.2;
+        g.poly([
+          sx, sy - r,
+          sx + r * 0.35, sy - r * 0.35,
+          sx + r, sy,
+          sx + r * 0.35, sy + r * 0.35,
+          sx, sy + r,
+          sx - r * 0.35, sy + r * 0.35,
+          sx - r, sy,
+          sx - r * 0.35, sy - r * 0.35,
+        ]).fill({ color: i % 2 === 0 ? 0xfef08a : 0x7dd3fc, alpha: 0.96 });
+      }
+    }
+
+    if (this.berserkTriggered || this.phase2Triggered) {
       const pulse = 0.5 + 0.5 * Math.sin(this.idleTimeSec * 12);
       g.ellipse(0, -4, spreadX * 1.05, spreadX * 0.36).stroke({
         color: 0xef4444,
@@ -1035,20 +1148,20 @@ export class GroundedPuppet {
       }
     }
 
-    if (this.npVulnerableTurns > 0) {
+    if (this.arcaneVulnTurns > 0) {
       const spin = -this.idleTimeSec * 3.2;
       g.circle(0, midY, spreadX * 0.72).stroke({
         color: 0xfacc15,
-        width: 1.8,
-        alpha: 0.68,
+        width: 2,
+        alpha: 0.72,
       });
       for (let i = 0; i < 3; i++) {
         const a = spin + (i * Math.PI * 2) / 3;
         g.circle(
           Math.cos(a) * spreadX * 0.72,
           midY + Math.sin(a) * spreadX * 0.72,
-          2.6,
-        ).fill({ color: 0xfef08a, alpha: 0.9 });
+          2.8,
+        ).fill({ color: 0xfef08a, alpha: 0.92 });
       }
     }
   }
@@ -1057,22 +1170,7 @@ export class GroundedPuppet {
     const g = this.heroStaffAuraGraphic;
     g.clear();
 
-    // 时之魔女星庭结界激活时：脚底大范围紫金星晷法阵
-    if (this.heroChronoGarden) {
-      const spin = this.idleTimeSec * 1.8;
-      g.ellipse(0, -2, 52, 18)
-        .fill({ color: 0xa855f7, alpha: 0.16 })
-        .stroke({ color: 0xd8b4fe, width: 2.2, alpha: 0.85 });
-      for (let i = 0; i < 6; i++) {
-        const a = spin + (i * Math.PI) / 3;
-        g.circle(Math.cos(a) * 52, -2 + Math.sin(a) * 18, 2.8).fill({
-          color: i % 2 === 0 ? 0xfef08a : 0xc084fc,
-          alpha: 0.92,
-        });
-      }
-    }
-
-    // 幻术无敌免伤充能环
+    // 暗影闪避残影护环
     if (this.heroEvadeCharges > 0) {
       const pulse = 0.5 + 0.5 * Math.sin(this.idleTimeSec * 7);
       const r = this.displaySize * 0.54;
@@ -1083,7 +1181,7 @@ export class GroundedPuppet {
       });
     }
 
-    // 护盾激活时脚底与周身淡蓝奥术圣盾环
+    // 奥术护盾结界
     if (this.heroShieldActive) {
       const pulse = 1 + 0.04 * Math.sin(this.idleTimeSec * 6);
       const r = this.displaySize * 0.48 * pulse;
@@ -1092,30 +1190,29 @@ export class GroundedPuppet {
         .stroke({ color: 0x7dd3fc, width: 2.4, alpha: 0.75 });
     }
 
-    // 英灵宝具满 100% / 200% Overcharge 金色圣遗物光环
-    if (this.heroNpRatio >= 1) {
-      const isOc = this.heroNpRatio >= 2;
-      const spin = -this.idleTimeSec * (isOc ? 3.8 : 2.6);
-      const ringColor = isOc ? 0xfbbf24 : 0xfacc15;
-      g.ellipse(0, -4, 44, 15).stroke({
-        color: ringColor,
-        width: isOc ? 3 : 2.2,
-        alpha: 0.9,
-      });
-      for (let i = 0; i < 4; i++) {
-        const ang = spin + (i * Math.PI) / 2;
-        g.circle(Math.cos(ang) * 44, -4 + Math.sin(ang) * 15, isOc ? 4 : 3.2).fill({
-          color: 0xffffff,
-          alpha: 0.96,
-        });
-      }
-    }
-
-    // 奥义满格时脚底金青双色魔法阵光环
+    // 奥义满 100% / 200% 超载双层流派法阵光环
     if (this.heroManaRatio >= 0.999) {
-      const spin = this.idleTimeSec * 2.4;
-      g.ellipse(0, -3, 38, 13)
-        .stroke({ color: 0x38bdf8, width: 2.5, alpha: 0.82 });
+      const isOvercharged = this.heroManaRatio >= 1.999;
+      const spin = this.idleTimeSec * (isOvercharged ? 3.6 : 2.4);
+
+      if (isOvercharged) {
+        g.ellipse(0, -4, 46, 16)
+          .fill({ color: 0xfbbf24, alpha: 0.14 })
+          .stroke({ color: 0xfacc15, width: 3, alpha: 0.94 });
+        for (let i = 0; i < 6; i++) {
+          const ang = -spin + (i * Math.PI) / 3;
+          g.circle(Math.cos(ang) * 46, -4 + Math.sin(ang) * 16, 3.8).fill({
+            color: i % 2 === 0 ? 0xffffff : 0xfef08a,
+            alpha: 0.96,
+          });
+        }
+      }
+
+      g.ellipse(0, -3, 38, 13).stroke({
+        color: this.heroThemeColor,
+        width: 2.5,
+        alpha: 0.88,
+      });
       for (let i = 0; i < 4; i++) {
         const ang = spin + (i * Math.PI) / 2;
         g.circle(Math.cos(ang) * 36, -3 + Math.sin(ang) * 12, 3.5).fill({
@@ -1125,15 +1222,15 @@ export class GroundedPuppet {
       }
     }
 
-    // 瞄准时法杖尖端朝向瞄准角度旋转的秘术星芒法球
+    // 瞄准时法杖尖端朝向瞄准角度旋转的元素星芒法球
     if (this.heroAimActive) {
       const orbitR = 36;
       const pivotY = -44;
       const orbX = Math.cos(this.heroAimAngle) * orbitR;
       const orbY = pivotY + Math.sin(this.heroAimAngle) * orbitR;
       const pulse = 1 + 0.18 * Math.sin(this.idleTimeSec * 14);
-      g.circle(orbX, orbY, 11 * pulse).fill({ color: 0x60a5fa, alpha: 0.38 });
-      g.circle(orbX, orbY, 6 * pulse).fill({ color: 0xffffff, alpha: 0.95 });
+      g.circle(orbX, orbY, 11 * pulse).fill({ color: this.heroThemeColor, alpha: 0.42 });
+      g.circle(orbX, orbY, 6 * pulse).fill({ color: 0xffffff, alpha: 0.96 });
     }
   }
 
@@ -1147,6 +1244,14 @@ export class GroundedPuppet {
       .stroke({ color: 0xfffbeb, width: 2.2 });
   }
 
+  private redrawEscapeBadgeBg(urgent: boolean): void {
+    this.escapeBadgeBg
+      .clear()
+      .roundRect(-23, -10, 46, 20, 10)
+      .fill({ color: urgent ? 0x991b1b : 0x78350f, alpha: 0.94 })
+      .stroke({ color: urgent ? 0xfca5a5 : 0xfef08a, width: 2 });
+  }
+
   private redrawMonsterHpBar(): void {
     const g = this.hpBarGraphic;
     g.clear();
@@ -1156,15 +1261,19 @@ export class GroundedPuppet {
     const y0 = -h * 0.5;
     const radius = h * 0.5;
 
-    // 深黑立体外框衬底（星蚀精英外镶紫金描边）
+    // 1. 深黑立体外框衬底
     g.roundRect(x0 - 2, y0 - 2, w + 4, h + 4, radius + 2).fill({
       color: 0x0c0916,
       alpha: 0.92,
     });
-    if (this.isElite) {
+    if (this.isElite || this.phase2Triggered) {
       g.roundRect(x0 - 2.5, y0 - 2.5, w + 5, h + 5, radius + 2.5).stroke({
-        color: this.divineShield ? 0xfef08a : 0xfacc15,
-        width: 1.8,
+        color: this.phase2Triggered
+          ? 0xff453a
+          : this.divineShield
+            ? 0xfef08a
+            : 0xfacc15,
+        width: 1.9,
         alpha: 0.95,
       });
     }
@@ -1182,7 +1291,9 @@ export class GroundedPuppet {
     if (this.hpRatio > 0) {
       const fillW = Math.max(4, w * this.hpRatio);
       const barColor = this.isBoss
-        ? 0xff9f0a
+        ? this.phase2Triggered
+          ? 0xff3b30
+          : 0xff9f0a
         : this.inDangerRow
           ? 0xff2d55
           : this.isElite
@@ -1195,6 +1306,43 @@ export class GroundedPuppet {
         color: 0xffffff,
         alpha: 0.32,
       });
+    }
+
+    // 2. 首领/小首领专属黄金星辰韧性条 (Golden Break Bar)
+    if (this.isBoss && this.breakMax > 0) {
+      const by0 = y0 + h + 4;
+      const bh = 6;
+      const br = 3;
+
+      g.roundRect(x0 - 1.5, by0 - 1.5, w + 3, bh + 3, br + 1.5).fill({
+        color: 0x090714,
+        alpha: 0.94,
+      });
+
+      if (this.bossStunnedTurns > 0) {
+        const flash = 0.5 + 0.5 * Math.sin(this.idleTimeSec * 18);
+        const stunColor = flash > 0.5 ? 0x38bdf8 : 0xfef08a;
+        g.roundRect(x0, by0, w, bh, br)
+          .fill({ color: stunColor, alpha: 0.92 })
+          .stroke({ color: 0xffffff, width: 1.4, alpha: 0.95 });
+      } else {
+        g.roundRect(x0, by0, w, bh, br).fill({ color: 0x292112, alpha: 0.95 });
+        const breakRatio = clamp01(this.breakGauge / Math.max(1, this.breakMax));
+        if (breakRatio > 0) {
+          const bFillW = Math.max(4, w * breakRatio);
+          g.roundRect(x0, by0, bFillW, bh, br).fill({ color: 0xfacc15 });
+          g.roundRect(x0 + 1, by0 + 0.8, Math.max(2, bFillW - 2), 2, br).fill({
+            color: 0xfef9c3,
+            alpha: 0.72,
+          });
+        }
+        // 左侧韧性星核菱钻徽标
+        const pipX = x0 - 4;
+        const pipY = by0 + bh * 0.5;
+        g.poly([pipX, pipY - 4, pipX + 4, pipY, pipX, pipY + 4, pipX - 4, pipY])
+          .fill({ color: 0xfef08a })
+          .stroke({ color: 0x78350f, width: 1.2 });
+      }
     }
   }
 }
