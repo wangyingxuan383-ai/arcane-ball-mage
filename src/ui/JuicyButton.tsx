@@ -8,6 +8,7 @@ export interface JuicyButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLBu
   variant?: JuicyButtonVariant;
   size?: JuicyButtonSize;
   badgeCount?: number;
+  badgeDot?: boolean;
   faceClassName?: string;
   labelClassName?: string;
   children: React.ReactNode;
@@ -33,6 +34,7 @@ export const JuicyButton: React.FC<JuicyButtonProps> = ({
   variant = 'gold',
   size = 'md',
   badgeCount = 0,
+  badgeDot = false,
   className = '',
   faceClassName = '',
   labelClassName = '',
@@ -100,14 +102,20 @@ export const JuicyButton: React.FC<JuicyButtonProps> = ({
       <span className={`sc-btn__face ${SIZE_FACE_CLASSES[size]} ${faceClassName}`}>
         <span className={`sc-btn__label ${labelClassName}`}>{children}</span>
       </span>
-      {badgeCount > 0 && (
+      {badgeCount > 0 ? (
         <span
           data-testid="button-badge-pip"
           className="animate-badge-pip pointer-events-none absolute -top-1.5 -right-1.5 z-20 flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-[#120c22] bg-gradient-to-b from-[#ff5969] to-[#d9162d] px-1.5 text-xs font-black text-white shadow-md"
         >
           {badgeCount}
         </span>
-      )}
+      ) : badgeDot ? (
+        <span
+          data-testid="button-badge-dot"
+          aria-hidden="true"
+          className="animate-badge-pip pointer-events-none absolute -top-1 -right-1 z-20 h-[11px] w-[11px] rounded-full border-[1.5px] border-[#120c22] bg-gradient-to-b from-[#fbbf24] via-[#f97316] to-[#e11d48] shadow-[0_2px_6px_rgba(225,29,72,0.55)]"
+        />
+      ) : null}
     </button>
   );
 };

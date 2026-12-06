@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
-import { CHAPTER_CONFIGS, MODIFIER_META, SKILL_UPGRADES, getChapterById } from '../core/catalog';
-import { ALL_BALL_KINDS, BALL_VISUAL_META } from '../core/codexCatalog';
+import { MODIFIER_META, getChapterById } from '../core/catalog';
 import {
   applySkillChoice,
   castActiveMageNova,
@@ -12,24 +11,11 @@ import {
   resolveArcaneEventChoice,
   stepCombatSimulation,
 } from '../core/combatEngine';
+import type { BallKind, MageHeroId, WorldLootDrop } from '../core/contracts';
+import { getHandcraftedWaveBlueprint } from '../core/handcraftedWaves';
 import {
-  type BallKind,
-  type GearSetId,
-  type MageHeroId,
-  type MonsterEntity,
-  type SkillArchetype,
-  type SkillUpgradeDef,
-  TOTAL_CAMPAIGN_CHAPTERS,
-  type WorldLootDrop,
-} from '../core/contracts';
-import {
-  ALL_GEAR_SET_IDS,
-  GEAR_SET_META,
   MAGE_HERO_META,
-  RELIC_GEAR_META,
   RUN_RELIC_META,
-  TALENT_BRANCH_META,
-  computeEquippedSetCounts,
   computeMageSchoolVsBossMultiplier,
 } from '../core/mageArsenalCatalog';
 import {
@@ -39,72 +25,15 @@ import {
 import {
   countAffordableUpgrades,
   countMergeableTriplets,
-  type SettlementSummary,
   useGameStore,
 } from '../store/useGameStore';
-import {
-  CodexBookIcon,
-  CoinIcon,
-  CrystalIcon,
-  GemIcon,
-  NextIcon,
-  PauseIcon,
-  RetryIcon,
-  SettingsGearIcon,
-  Star3DIcon,
-  TicketIcon,
-} from './GameIcons';
+import { BattleEndModals } from './battle/BattleEndModals';
+import { BattlePauseAndDrawer } from './battle/BattlePauseAndDrawer';
+import { BattleSkillPickerModal } from './battle/BattleSkillPickerModal';
+import { BattleWorkshopModal } from './battle/BattleWorkshopModal';
 import { renderEmojiSafeText } from './emojiText';
+import { CoinIcon, CrystalIcon, PauseIcon } from './GameIcons';
 import { JuicyButton } from './JuicyButton';
-
-const ARCHETYPE_THEME: Record<
-  SkillArchetype,
-  {
-    icon: string;
-    label: string;
-    headerBg: string;
-    border: string;
-    socketBg: string;
-    glow: string;
-  }
-> = {
-  offense: {
-    icon: '🔥',
-    label: '强攻派系',
-    headerBg: 'from-[#f43f5e] to-[#be123c]',
-    border: 'border-[#fb7185]',
-    socketBg:
-      'bg-[radial-gradient(circle_at_50%_38%,rgba(244,63,94,0.38)_0%,#0e1428_78%)] border-[#fb7185]/55',
-    glow: 'shadow-[0_6px_0_#4c0519,0_12px_24px_rgba(0,0,0,0.65)]',
-  },
-  speed_tech: {
-    icon: '⚡',
-    label: '奇术弹幕',
-    headerBg: 'from-[#0ea5e9] to-[#0369a1]',
-    border: 'border-[#38bdf8]',
-    socketBg:
-      'bg-[radial-gradient(circle_at_50%_38%,rgba(56,189,248,0.38)_0%,#0e1428_78%)] border-[#38bdf8]/55',
-    glow: 'shadow-[0_6px_0_#082f49,0_12px_24px_rgba(0,0,0,0.65)]',
-  },
-  survival: {
-    icon: '🛡️',
-    label: '秘法守护',
-    headerBg: 'from-[#10b981] to-[#047857]',
-    border: 'border-[#34d399]',
-    socketBg:
-      'bg-[radial-gradient(circle_at_50%_38%,rgba(52,211,153,0.38)_0%,#0e1428_78%)] border-[#34d399]/55',
-    glow: 'shadow-[0_6px_0_#022c22,0_12px_24px_rgba(0,0,0,0.65)]',
-  },
-  mythic: {
-    icon: '👑',
-    label: '秘传奥义',
-    headerBg: 'from-[#a855f7] to-[#6d28d9]',
-    border: 'border-[#facc15]',
-    socketBg:
-      'bg-[radial-gradient(circle_at_50%_38%,rgba(192,132,252,0.44)_0%,#130f2c_78%)] border-[#facc15]/65',
-    glow: 'shadow-[0_6px_0_#3b0764,0_12px_28px_rgba(168,85,247,0.45)]',
-  },
-};
 
 const BALL_BADGE_ICONS: Partial<Record<BallKind, string>> = {
   lightning: '⚡',
@@ -122,24 +51,6 @@ const BALL_BADGE_ICONS: Partial<Record<BallKind, string>> = {
   god_lance: '🏹',
   supernova: '🌞',
 };
-
-const COMBO_RECIPES: ReadonlyArray<{
-  result: BallKind;
-  reqA: BallKind;
-  reqB: BallKind;
-  skillTitle: string;
-}> = [
-  { result: 'blizzard', reqA: 'lightning', reqB: 'ice', skillTitle: '极寒雷暴' },
-  { result: 'meteor', reqA: 'fire', reqB: 'split', skillTitle: '陨星子母' },
-  { result: 'cross_laser', reqA: 'laser_h', reqB: 'laser_v', skillTitle: '圣十字光' },
-  { result: 'god_lance', reqA: 'drill', reqB: 'sniper', skillTitle: '弑神穿云' },
-  { result: 'supernova', reqA: 'blackhole', reqB: 'fire', skillTitle: '坍缩新星' },
-];
-
-function easeOutExpo(t: number): number {
-  const c = Math.max(0, Math.min(1, t));
-  return c >= 1 ? 1 : 1 - Math.pow(2, -10 * c);
-}
 
 interface WaveWarningBanner {
   id: number;
@@ -161,54 +72,6 @@ interface UltimateCutInBannerState {
   isOvercharged: boolean;
 }
 
-function getDefeatTacticalAdvice(
-  cause: 'ranged' | 'breach' | 'boss_slam' | 'frost' | undefined,
-  monsters: readonly MonsterEntity[],
-): { icon: string; title: string; tip: string } {
-  if (cause === 'ranged') {
-    return {
-      icon: '🏹',
-      title: '战败复盘：后排远程集火',
-      tip: '亮红标的射手本回合必开火！优先用追踪狙击球、纵向激光或穿空间虫洞绕后斩首。',
-    };
-  }
-  if (cause === 'boss_slam') {
-    return {
-      icon: '👑',
-      title: '战败复盘：首领双列重击',
-      tip: '首领红框列重击伤害极高！蓄满200%超载奥义或击碎星辰韧性条可当场瘫痪断招！',
-    };
-  }
-  if (cause === 'frost') {
-    return {
-      icon: '❄️',
-      title: '战败复盘：寒霜压制失守',
-      tip: '寒霜女巫会削减发球数！优先用专属奥义冰封打断，或撞击圣泉水晶回复血盾。',
-    };
-  }
-  const hasBoss = monsters.some((m) => m.isBoss || m.isMiniBoss);
-  if (hasBoss) {
-    return {
-      icon: '👑',
-      title: '战败复盘：巨型首领压境',
-      tip: '派出克制流派法师享 1.25× 增伤，击破首领星辰韧性条可触发 175% 瘫痪易伤！',
-    };
-  }
-  const hasShield = monsters.some((m) => m.hasFrontShield);
-  if (hasShield) {
-    return {
-      icon: '🛡️',
-      title: '战败复盘：重盾阵线推进',
-      tip: '正打铁盾减伤70%！打左右石墙或穿虫洞绕后可触发 145%+ 背刺暴击！',
-    };
-  }
-  return {
-    icon: '🔀',
-    title: '战败复盘：怪群突破底线',
-    tip: '瞄准石墙缝隙将弹珠送入怪群顶壁走廊反复弹射，配合冰火融化清场！',
-  };
-}
-
 export const BattleScreen: React.FC = () => {
   const activeRun = useGameStore((s) => s.activeRun);
   const runInstanceId = useGameStore((s) => s.runInstanceId);
@@ -223,6 +86,9 @@ export const BattleScreen: React.FC = () => {
   const openCodex = useGameStore((s) => s.openCodex);
   const openSettings = useGameStore((s) => s.openSettings);
   const openQuickInspect = useGameStore((s) => s.openQuickInspect);
+  const codexOpen = useGameStore((s) => s.codexOpen);
+  const settingsOpen = useGameStore((s) => s.settingsOpen);
+  const quickInspectEntryId = useGameStore((s) => s.quickInspectEntryId);
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const goldPillRef = useRef<HTMLDivElement | null>(null);
@@ -237,17 +103,7 @@ export const BattleScreen: React.FC = () => {
   const [xpPulse, setXpPulse] = useState(false);
   const [goldPulse, setGoldPulse] = useState(false);
   const [waveBanner, setWaveBanner] = useState<WaveWarningBanner | null>(null);
-
-  // Skill Picker 280ms anti-ghost-tap lockout
-  const [skillPickerReady, setSkillPickerReady] = useState(false);
-  const [skillDealKey, setSkillDealKey] = useState(0);
-
-  // 2,350ms Victory Ceremony staged state & Settlement summary
-  const [victoryElapsedMs, setVictoryElapsedMs] = useState(0);
-  const [settlement, setSettlement] = useState<SettlementSummary | null>(null);
-  const playedStarsRef = useRef<Set<number>>(new Set());
-  const victoryStartedRef = useRef(false);
-  const defeatStartedRef = useRef(false);
+  const [isAimingDrag, setIsAimingDrag] = useState(false);
 
   const isOverlayBlockingSim =
     isPaused ||
@@ -261,12 +117,15 @@ export const BattleScreen: React.FC = () => {
 
   const lastCheckpointKeyRef = useRef('');
   const lastBannerWaveRef = useRef<number>(0);
+  const waveTurnStartRef = useRef<{ waveKey: string; startTurns: number }>({
+    waveKey: '',
+    startTurns: 0,
+  });
   const xpPulseTimerRef = useRef<number | null>(null);
   const goldPulseTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
   const ultCutInTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const prevEndlessBestRef = useRef<number>(save.endlessBestWave);
 
   const showBattleToast = (msg: string) => {
     setBattleToast(msg);
@@ -276,20 +135,16 @@ export const BattleScreen: React.FC = () => {
     }, 2100);
   };
 
-  // Reset transient UI ceremony states when starting/retrying a battle run
+  // Reset transient UI states when starting/retrying a battle run
   useEffect(() => {
     setIsPaused(false);
     setIsDeckDrawerOpen(false);
     setUltCutIn(null);
     setWaveBanner(null);
-    setVictoryElapsedMs(0);
-    setSettlement(null);
-    playedStarsRef.current.clear();
-    victoryStartedRef.current = false;
-    defeatStartedRef.current = false;
+    setIsAimingDrag(false);
     lastCheckpointKeyRef.current = '';
     lastBannerWaveRef.current = 0;
-    prevEndlessBestRef.current = useGameStore.getState().save.endlessBestWave;
+    waveTurnStartRef.current = { waveKey: '', startTurns: 0 };
   }, [runInstanceId]);
 
   const showHugeWaveRibbon = (
@@ -338,6 +193,7 @@ export const BattleScreen: React.FC = () => {
       computeAim: (state, dir) => computeAimPreview(state, dir),
 
       onAimStateChange: (isAiming) => {
+        setIsAimingDrag(isAiming);
         window.dispatchEvent(
           new CustomEvent<boolean>('arcane-aim-change', { detail: isAiming }),
         );
@@ -528,190 +384,12 @@ export const BattleScreen: React.FC = () => {
     });
   }, [save.showDamageNumbers, save.reducedScreenShake]);
 
-  // Auto-pause active combat if app goes to background & handle Android Hardware Back
-  useEffect(() => {
-    const pauseIfActiveMotion = () => {
-      const curRun = useGameStore.getState().activeRun;
-      if (curRun) {
-        useGameStore.getState().saveMidRunCheckpoint(curRun);
-      }
-      if (
-        curRun &&
-        (curRun.phase === 'shooting' ||
-          curRun.phase === 'hero_catch_move' ||
-          curRun.phase === 'enemy_attack' ||
-          curRun.phase === 'enemy_march')
-      ) {
-        setIsPaused(true);
-      }
-    };
-
-    const onVisChange = () => {
-      if (document.hidden) pauseIfActiveMotion();
-    };
-
-    const onNativeVis = (ev: Event) => {
-      const custom = ev as CustomEvent<boolean>;
-      if (!custom.detail) pauseIfActiveMotion();
-    };
-
-    const onPageHide = () => {
-      const curRun = useGameStore.getState().activeRun;
-      if (curRun) {
-        useGameStore.getState().saveMidRunCheckpoint(curRun);
-      }
-    };
-
-    const onBack = (ev: Event) => {
-      ev.preventDefault();
-      if (isDeckDrawerOpen) {
-        setIsDeckDrawerOpen(false);
-        return;
-      }
-      const run = useGameStore.getState().activeRun;
-      if (!run) return;
-      if (run.phase === 'victory_ceremony' || run.phase === 'defeat_screen') {
-        returnToHome('adventure');
-        return;
-      }
-      if (run.phase === 'skill_picker' || run.pendingArcaneEvent) {
-        return;
-      }
-      setIsPaused((prev) => !prev);
-    };
-
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key !== 'Escape') return;
-      const st = useGameStore.getState();
-      if (st.quickInspectEntryId || st.codexOpen || st.settingsOpen) return;
-      if (isDeckDrawerOpen) {
-        setIsDeckDrawerOpen(false);
-        return;
-      }
-      const run = st.activeRun;
-      if (!run) return;
-      if (
-        run.phase === 'victory_ceremony' ||
-        run.phase === 'defeat_screen' ||
-        run.phase === 'skill_picker' ||
-        run.pendingArcaneEvent
-      ) {
-        return;
-      }
-      setIsPaused((prev) => !prev);
-    };
-
-    document.addEventListener('visibilitychange', onVisChange);
-    window.addEventListener('arcane-app-visibility', onNativeVis);
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('arcane-back-press', onBack);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisChange);
-      window.removeEventListener('arcane-app-visibility', onNativeVis);
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('arcane-back-press', onBack);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isDeckDrawerOpen, returnToHome]);
-
-  const phase = activeRun?.phase ?? 'aiming';
-  const pendingLevelUps = activeRun?.pendingLevelUps ?? 0;
-
-  // Auto-close transient tactical drawers if run enters skill picker, climax, or settlement
-  useEffect(() => {
-    if (
-      phase === 'skill_picker' ||
-      phase === 'victory_ceremony' ||
-      phase === 'defeat_climax' ||
-      phase === 'defeat_screen'
-    ) {
-      setIsDeckDrawerOpen(false);
-    }
-  }, [phase]);
-
-  // 280ms input lockout every time Skill Picker deals cards
-  useEffect(() => {
-    if (phase !== 'skill_picker') {
-      setSkillPickerReady(false);
-      return;
-    }
-    setSkillPickerReady(false);
-    setSkillDealKey((k) => k + 1);
-    const tid = window.setTimeout(() => {
-      setSkillPickerReady(true);
-    }, 280);
-    return () => window.clearTimeout(tid);
-  }, [phase, pendingLevelUps, runInstanceId]);
-
-  // 2,350ms Staged Victory Ceremony choreography
-  useEffect(() => {
-    if (!activeRun || phase !== 'victory_ceremony') return;
-
-    const summary = settleBattleRun('victory', activeRun);
-    setSettlement(summary);
-
-    if (!victoryStartedRef.current) {
-      victoryStartedRef.current = true;
-      playedStarsRef.current.clear();
-      soundDirector.playVictoryFanfare();
-    }
-
-    const startPerf = performance.now();
-    let rafId = 0;
-
-    const stepCeremony = (now: number) => {
-      const elapsed = Math.min(2350, now - startPerf);
-      setVictoryElapsedMs((prev) => (prev >= 2350 ? 2350 : elapsed));
-
-      const starThresholds: ReadonlyArray<{ idx: 1 | 2 | 3; atMs: number }> = [
-        { idx: 1, atMs: 800 },
-        { idx: 2, atMs: 1050 },
-        { idx: 3, atMs: 1340 },
-      ];
-      for (const s of starThresholds) {
-        if (
-          s.idx <= summary.earnedStars &&
-          elapsed >= s.atMs &&
-          !playedStarsRef.current.has(s.idx)
-        ) {
-          playedStarsRef.current.add(s.idx);
-          soundDirector.playStarStamp(s.idx);
-        }
-      }
-
-      if (elapsed < 2350) {
-        rafId = window.requestAnimationFrame(stepCeremony);
-      }
-    };
-
-    rafId = window.requestAnimationFrame(stepCeremony);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [activeRun, phase, settleBattleRun]);
-
-  // 850ms Dignified Defeat / Endless Settlement & cadence
-  useEffect(() => {
-    if (!activeRun || phase !== 'defeat_screen') return;
-    const summary = settleBattleRun('defeat', activeRun);
-    setSettlement(summary);
-    if (!defeatStartedRef.current) {
-      defeatStartedRef.current = true;
-      soundDirector.playDefeatCadence();
-    }
-  }, [activeRun, phase, settleBattleRun]);
-
-  const skillLookup = useMemo(() => {
-    const map = new Map<string, SkillUpgradeDef>();
-    for (const def of SKILL_UPGRADES) {
-      map.set(def.id, def);
-    }
-    return map;
-  }, []);
-
   if (!activeRun) {
     return null;
   }
 
+  const phase = activeRun.phase;
+  const pendingLevelUps = activeRun.pendingLevelUps ?? 0;
   const isEndlessMode = activeRun.mode === 'endless_tower';
   const modifierId = activeRun.modifierId ?? 'none';
   const modifierMeta = MODIFIER_META[modifierId];
@@ -725,14 +403,57 @@ export const BattleScreen: React.FC = () => {
   const activeMageId: MageHeroId =
     activeRun.activeMageId ?? save.activeMageId ?? 'arcane_apprentice';
   const mageMeta = MAGE_HERO_META[activeMageId] ?? MAGE_HERO_META.arcane_apprentice;
-  const settledMageId: MageHeroId =
-    activeRun.activeMageId ?? save.activeMageId ?? 'arcane_apprentice';
-  const settledMageMeta =
-    MAGE_HERO_META[settledMageId] ?? MAGE_HERO_META.arcane_apprentice;
   const chapterCfg = getChapterById(activeRun.chapterId);
+  const currentWaveKey = `${runInstanceId}_${activeRun.mode}_${activeRun.chapterId}_${activeRun.wave}`;
+  if (waveTurnStartRef.current.waveKey !== currentWaveKey) {
+    waveTurnStartRef.current = {
+      waveKey: currentWaveKey,
+      startTurns: activeRun.wave === 1 ? 0 : activeRun.turnsPlayed,
+    };
+  }
+  const turnsOnCurrentWave = Math.max(
+    0,
+    activeRun.turnsPlayed - waveTurnStartRef.current.startTurns,
+  );
+  const handcraftedBlueprint =
+    activeRun.mode === 'campaign'
+      ? getHandcraftedWaveBlueprint(
+          activeRun.chapterId,
+          chapterCfg.stageIndexInRealm,
+          activeRun.realmId ?? chapterCfg.realmId,
+          activeRun.wave,
+          activeRun.maxWaves,
+          chapterCfg.bossKind,
+          chapterCfg.bossName,
+        )
+      : null;
+  const tacticalWaveHint =
+    activeRun.mode === 'campaign' &&
+    activeRun.phase === 'aiming' &&
+    !activeRun.pendingArcaneEvent
+      ? (handcraftedBlueprint?.hintText ?? null)
+      : null;
+  const isCh1WaveHintUrgent =
+    activeRun.chapterId === 1 && turnsOnCurrentWave >= 2;
+  const isBoardAimTutorialActive =
+    activeRun.mode === 'campaign' &&
+    activeRun.chapterId === 1 &&
+    activeRun.phase === 'aiming' &&
+    !settingsOpen &&
+    !codexOpen &&
+    !quickInspectEntryId &&
+    ((save.tutorialStep === 'step1_drag_aim' && activeRun.wave === 1) ||
+      (save.tutorialStep === 'step2_bomb_bat' && activeRun.wave === 2) ||
+      (save.tutorialStep === 'step3_sniper_warning' && activeRun.wave >= 3));
+
+  const unlockedMageCount = Object.values(save.mages ?? {}).filter(
+    (m) => m?.unlocked,
+  ).length;
+  const showSchoolAffinity = save.unlockedChapter >= 4 || unlockedMageCount > 1;
   const liveBoss = activeRun.monsters.find((m) => m.isBoss || m.isMiniBoss) ?? null;
   const targetBossKind = liveBoss ? liveBoss.kind : chapterCfg.bossKind;
   const isSchoolCountering =
+    showSchoolAffinity &&
     computeMageSchoolVsBossMultiplier(activeMageId, targetBossKind) > 1;
 
   const manaCharge = Math.max(0, Math.min(200, activeRun.manaCharge ?? 0));
@@ -744,23 +465,6 @@ export const BattleScreen: React.FC = () => {
 
   const evadeCharges = activeRun.evadeCharges ?? 0;
   const runRelics = activeRun.runRelics ?? [];
-
-  // Active Equipment Set Resonance & Relics for Build Drawer
-  const activeSetCounts: Record<GearSetId, number> = useMemo(() => {
-    if (activeRun.activeSetCounts) {
-      return {
-        frost_soul: activeRun.activeSetCounts.frost_soul ?? 0,
-        inferno_core: activeRun.activeSetCounts.inferno_core ?? 0,
-        arcane_storm: activeRun.activeSetCounts.arcane_storm ?? 0,
-        shadow_stalker: activeRun.activeSetCounts.shadow_stalker ?? 0,
-      };
-    }
-    return computeEquippedSetCounts(save.equipped);
-  }, [activeRun.activeSetCounts, save.equipped]);
-
-  const activeSetEntries = ALL_GEAR_SET_IDS.filter((id) => activeSetCounts[id] >= 2);
-  const activeRelicGears = activeRun.activeRelicGearIds ?? [];
-  const activeKeystones = activeRun.activeKeystoneIds ?? save.unlockedKeystones ?? [];
 
   const threat = computeIncomingThreat(activeRun);
   const hpMax = Math.max(1, activeRun.heroMaxHp);
@@ -792,12 +496,6 @@ export const BattleScreen: React.FC = () => {
     allSpecialBallIcons.length - specialBallIcons.length,
   );
   const isUserFastSpeed = (activeRun.userSpeedScale ?? 1) >= 2;
-
-  // Group ball deck counts for Live Ball Deck Drawer
-  const deckCountMap = new Map<BallKind, number>();
-  for (const b of activeRun.ballDeck) {
-    deckCountMap.set(b, (deckCountMap.get(b) ?? 0) + 1);
-  }
 
   const handleToggleSpeed = () => {
     const curUserSpeed = activeRun.userSpeedScale ?? 1;
@@ -864,7 +562,6 @@ export const BattleScreen: React.FC = () => {
   };
 
   const handlePickSkill = (skillId: string) => {
-    if (!skillPickerReady) return;
     soundDirector.playButtonUp();
     soundDirector.playStarStamp(2);
     applySkillChoice(activeRun, skillId);
@@ -876,49 +573,6 @@ export const BattleScreen: React.FC = () => {
     saveMidRunCheckpoint(activeRun);
     setHudTick((n) => n + 1);
   };
-
-  const handleSkipVictoryCeremony = () => {
-    if (victoryElapsedMs < 900 || !settlement) return;
-    if (victoryElapsedMs >= 2350) return;
-
-    for (let idx = 1 as 1 | 2 | 3; idx <= settlement.earnedStars; idx = (idx + 1) as 1 | 2 | 3) {
-      if (!playedStarsRef.current.has(idx)) {
-        playedStarsRef.current.add(idx);
-        soundDirector.playStarStamp(idx);
-      }
-    }
-    setVictoryElapsedMs(2350);
-  };
-
-  // Victory reward count-up calculation (1340ms -> 2040ms)
-  const countUpProgress = easeOutExpo((victoryElapsedMs - 1340) / 700);
-  const totalVictoryGold = settlement?.totalGoldGain ?? activeRun.goldCollected;
-  const totalVictoryGems = settlement?.totalGemGain ?? activeRun.gemsCollected;
-  const totalVictoryCrystals =
-    settlement?.totalCrystalGain ?? (activeRun.crystalsCollected ?? 0);
-  const bonusScrolls = settlement?.bonusScrolls ?? 0;
-  const mageShardsGained = settlement?.mageShardsGained ?? 0;
-  const displayedVictoryGold = Math.round(totalVictoryGold * countUpProgress);
-  const displayedVictoryGems = Math.round(totalVictoryGems * countUpProgress);
-  const displayedVictoryCrystals = Math.round(totalVictoryCrystals * countUpProgress);
-  const earnedStars = settlement?.earnedStars ?? 3;
-  const maxCampaignChapters = CHAPTER_CONFIGS.length || TOTAL_CAMPAIGN_CHAPTERS;
-  const hasNextChapter = !isEndlessMode && activeRun.chapterId < maxCampaignChapters;
-
-  const endlessClearedFloors = Math.max(0, activeRun.wave - 1);
-  const endlessGoldReward =
-    settlement?.totalGoldGain ?? activeRun.goldCollected + endlessClearedFloors * 35;
-  const endlessGemReward =
-    settlement?.totalGemGain ??
-    (activeRun.gemsCollected ?? 0) + Math.floor(endlessClearedFloors / 3) * 10;
-  const endlessCrystalReward =
-    settlement?.totalCrystalGain ??
-    (activeRun.crystalsCollected ?? 0) + Math.floor(endlessClearedFloors / 5) * 2;
-
-  const defeatAdvice = getDefeatTacticalAdvice(
-    activeRun.lastDamageCause,
-    activeRun.monsters,
-  );
 
   // Boss Break Gauge state for live Boss Break Feedback Banner
   const showBossBreakStrip =
@@ -935,7 +589,7 @@ export const BattleScreen: React.FC = () => {
   return (
     <div
       data-testid="battle-screen"
-      className="safe-shell relative flex h-full w-full flex-col justify-between gap-1.5 overflow-hidden bg-[#090c18]"
+      className="safe-shell relative flex h-full w-full flex-col justify-between gap-0.5 overflow-hidden bg-[#090c18]"
     >
       {/* Floating Tactical Toast (Positioned cleanly below 2-row Top HUD!) */}
       {battleToast && (
@@ -951,7 +605,7 @@ export const BattleScreen: React.FC = () => {
       {/* ====================================================================
           TOP SAFE-AREA HUD (Wave + Gold + >=48px Controls | XP + Tactical Relics Bar)
          ==================================================================== */}
-      <header className="z-20 flex flex-col gap-1">
+      <header className="z-20 flex shrink-0 flex-col gap-0.5">
         <div className="flex items-center justify-between gap-1.5">
           {/* Wave Bar: Endless Tower OR Campaign Mode */}
           <div className="flex min-w-0 flex-1 flex-col justify-center rounded-2xl border-2 border-[#100c20] bg-[#161d34]/95 px-2.5 py-1 shadow-[0_3px_0_#0a0d1a]">
@@ -1087,9 +741,9 @@ export const BattleScreen: React.FC = () => {
             }}
             className={`flex ${
               (activeRun.runRelics?.length ?? 0) > 0
-                ? 'w-[88px] shrink-0'
-                : 'min-w-[92px] flex-1'
-            } items-center gap-1 rounded-full border-2 border-[#100c20] bg-[#131a30]/95 px-2 py-0.5 shadow-[0_2px_0_#090c18] ${
+                ? 'w-[72px] shrink-0'
+                : 'min-w-[84px] flex-1'
+            } items-center gap-1 rounded-full border-2 border-[#100c20] bg-[#131a30]/95 px-1.5 py-0.5 shadow-[0_2px_0_#090c18] ${
               xpPulse ? 'brightness-135 ring-2 ring-cyan-300' : ''
             }`}
           >
@@ -1097,7 +751,7 @@ export const BattleScreen: React.FC = () => {
               <span className="sc-emoji text-[10.5px]">💠</span>
               <span className="sc-pill-stroke text-cyan-300">Lv.{activeRun.level}</span>
             </span>
-            <div className="h-2 min-w-[16px] flex-1 overflow-hidden rounded-full bg-[#090d1b]">
+            <div className="h-2 min-w-[14px] flex-1 overflow-hidden rounded-full bg-[#090d1b]">
               <div
                 style={{ width: `${xpPct}%` }}
                 className="h-full rounded-full bg-gradient-to-r from-[#06b6d4] via-[#38bdf8] to-[#a5f3fc] transition-all duration-200"
@@ -1108,9 +762,28 @@ export const BattleScreen: React.FC = () => {
           {/* Top Tactical Strip & Run Relics Bar */}
           <div
             data-testid="hud-run-relics"
-            className="-my-2 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-2"
+            className={`-my-2 flex items-center gap-1 overflow-x-auto py-2 ${
+              runRelics.length > 0
+                ? 'min-w-0 flex-1'
+                : showSchoolAffinity || modifierId !== 'none' || evadeCharges > 0
+                  ? 'shrink-0'
+                  : 'hidden'
+            }`}
           >
-            {/* Collected In-Run Relics Clickable Icon Pills (>=44x44px hit target) */}
+            {/* Shadow Evade Charges Pill (Pinned first so active survival buff never clips off-screen) */}
+            {evadeCharges > 0 && (
+              <span
+                data-testid="battle-evade-pill"
+                className="inline-flex min-h-[30px] shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border-2 border-purple-300/75 bg-purple-900/90 px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18]"
+              >
+                <span className="sc-emoji text-[10px]">🌙</span>
+                <span className="sc-pill-stroke text-purple-100">
+                  {runRelics.length >= 2 ? `×${evadeCharges}` : `闪避×${evadeCharges}`}
+                </span>
+              </span>
+            )}
+
+            {/* Collected In-Run Relics Clickable Icon Pills (>=44x44px hit target via pseudo-inset) */}
             {runRelics.map((relicId, idx) => {
               const rMeta = RUN_RELIC_META[relicId];
               if (!rMeta) return null;
@@ -1122,62 +795,140 @@ export const BattleScreen: React.FC = () => {
                   title={`${rMeta.name}：${rMeta.shortChip}`}
                   aria-label={`检视遗物${rMeta.name}`}
                   onClick={() => openQuickInspect(`run_relic:${relicId}`)}
-                  className="relative inline-flex min-h-[30px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-amber-300/80 bg-gradient-to-b from-[#3b215d] to-[#1d1135] px-1.5 py-0.5 text-[11px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-0.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
+                  className="relative inline-flex min-h-[30px] min-w-[34px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-amber-300/80 bg-gradient-to-b from-[#3b215d] to-[#1d1135] px-1.5 py-0.5 text-[11px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
                 >
                   <span className="sc-emoji text-xs leading-none">{rMeta.icon}</span>
                 </button>
               );
             })}
 
-            {/* Active Mage School Pill */}
-            <button
-              type="button"
-              data-testid="battle-mage-school-pill"
-              onClick={() => openQuickInspect(`mage:${activeMageId}`)}
-              className="relative inline-flex min-h-[30px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#232f58] to-[#141c38] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-0.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
-            >
-              <span className="sc-emoji text-[10px]">{mageMeta.schoolBadgeIcon}</span>
-              <span className="sc-pill-stroke text-cyan-200">{mageMeta.schoolLabel}</span>
-              {isSchoolCountering && (
-                <span className="sc-pill-stroke ml-0.5 text-[9px] text-amber-300">
-                  1.25×
-                </span>
-              )}
-            </button>
+            {/* Active Mage School Pill (Gated until Ch.4+ or multiple mages unlocked; compact when 2+ relics) */}
+            {showSchoolAffinity && (
+              <button
+                type="button"
+                data-testid="battle-mage-school-pill"
+                title={mageMeta.schoolLabel}
+                onClick={() => openQuickInspect(`mage:${activeMageId}`)}
+                className="relative inline-flex min-h-[30px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#232f58] to-[#141c38] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
+              >
+                <span className="sc-emoji text-[10px]">{mageMeta.schoolBadgeIcon}</span>
+                {runRelics.length < 2 && (
+                  <span className="sc-pill-stroke text-cyan-200">{mageMeta.schoolLabel}</span>
+                )}
+                {isSchoolCountering && (
+                  <span
+                    data-testid="hud-school-affinity"
+                    className="sc-pill-stroke ml-0.5 text-[9px] text-amber-300"
+                  >
+                    1.25×
+                  </span>
+                )}
+              </button>
+            )}
 
             {modifierId !== 'none' && (
               <button
                 type="button"
                 data-testid="battle-modifier-badge"
                 onClick={() => openQuickInspect(`modifier:${modifierId}`)}
-                title={modifierMeta.descChip}
-                className={`relative inline-flex min-h-[30px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-0.5 after:-inset-y-2.5 after:content-[''] active:scale-95 ${modifierMeta.colorClass}`}
+                title={`${modifierMeta.name}：${modifierMeta.descChip}`}
+                className={`relative inline-flex min-h-[30px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] active:scale-95 ${modifierMeta.colorClass}`}
               >
                 <span className="sc-emoji text-[10px]">{modifierMeta.icon}</span>
-                <span className="sc-pill-stroke">{modifierMeta.name}</span>
-              </button>
-            )}
-
-            {/* Shadow Evade Charges Pill */}
-            {evadeCharges > 0 && (
-              <span
-                data-testid="battle-evade-pill"
-                className="inline-flex min-h-[30px] shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border-2 border-purple-300/75 bg-purple-900/90 px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18]"
-              >
-                <span className="sc-emoji text-[10px]">🌙</span>
-                <span className="sc-pill-stroke text-purple-100">
-                  闪避×{evadeCharges}
+                <span className="sc-pill-stroke">
+                  {runRelics.length >= 2 ? modifierMeta.name.slice(0, 2) : modifierMeta.name}
                 </span>
-              </span>
+              </button>
             )}
           </div>
         </div>
       </header>
 
       {/* ====================================================================
-          CENTER PIXIJS STAGE HOST + BOSS BREAK BAR + MAGE ULTIMATE CUT-IN BANNER
+          SLIM TACTICAL & TUTORIAL SKIP STRIP ABOVE STAGE (0px when inactive; NEVER occludes canvas!)
          ==================================================================== */}
-      <main className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#1f2642] bg-[#141022] shadow-[inset_0_0_24px_rgba(0,0,0,0.85)]">
+      {(tacticalWaveHint || (showBossBreakStrip && liveBoss) || isBoardAimTutorialActive) && (
+        <div className="z-20 flex shrink-0 flex-col gap-0.5 py-0.5">
+          {tacticalWaveHint && (
+            <div
+              data-testid="tactical-wave-hint"
+              className={`pointer-events-none flex items-center justify-center transition-opacity duration-150 ${
+                isAimingDrag ? 'opacity-45' : 'opacity-100'
+              }`}
+            >
+              <div
+                className={`inline-flex max-w-full items-center gap-1 rounded-full border-2 px-2.5 py-0.5 text-center shadow-[0_2px_8px_rgba(0,0,0,0.65)] ${
+                  isCh1WaveHintUrgent
+                    ? 'animate-pulse border-amber-300 bg-gradient-to-r from-[#78350f]/95 via-[#b45309]/95 to-[#78350f]/95 ring-1 ring-amber-300/80'
+                    : 'border-cyan-300/70 bg-[#0d152b]/92'
+                }`}
+              >
+                <span className="sc-emoji shrink-0 text-[11px] leading-none">💡</span>
+                <span
+                  className={`sc-pill-stroke text-[10.5px] leading-tight break-keep ${
+                    isCh1WaveHintUrgent ? 'text-amber-100' : 'text-cyan-100'
+                  }`}
+                >
+                  {tacticalWaveHint}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {showBossBreakStrip && liveBoss && (
+            <div
+              data-testid="hud-boss-break-bar"
+              className="pointer-events-none flex items-center justify-center"
+            >
+              {(liveBoss.bossStunnedTurns ?? 0) > 0 ? (
+                <div className="animate-badge-pip inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-amber-300 bg-gradient-to-r from-rose-600 via-amber-500 to-rose-600 px-3 py-0.5 text-[10px] shadow-md">
+                  <span className="sc-emoji text-xs">💥</span>
+                  <span className="sc-pill-stroke text-white">
+                    破防瘫痪 {liveBoss.bossStunnedTurns}回 · 承伤
+                    {activeRun.runRelics?.includes('relic_breaker_hammer') ? '205%' : '175%'}!
+                  </span>
+                </div>
+              ) : (
+                <div className="inline-flex w-full max-w-[320px] items-center gap-2 rounded-full border-2 border-[#120c22] bg-[#0e1428]/95 px-2.5 py-0.5 shadow-md">
+                  <span className="inline-flex shrink-0 items-center gap-0.5 text-[9.5px] whitespace-nowrap">
+                    <span className="sc-emoji text-[10px]">🔨</span>
+                    <span className="sc-pill-stroke text-cyan-200">星辰韧性</span>
+                  </span>
+                  <div className="h-2 min-w-[64px] flex-1 overflow-hidden rounded-full bg-[#070a14]">
+                    <div
+                      style={{ width: `${bossBreakPct}%` }}
+                      className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] via-[#fde047] to-[#f59e0b] transition-all duration-200"
+                    />
+                  </div>
+                  {liveBoss.phase2Triggered ? (
+                    <span className="sc-pill-stroke inline-flex shrink-0 items-center gap-0.5 text-[9.5px] whitespace-nowrap text-rose-300">
+                      <span className="sc-emoji text-[10px]">🔥</span>
+                      <span>二阶段狂怒</span>
+                    </span>
+                  ) : (
+                    <span className="sc-pill-stroke shrink-0 text-[9.5px] whitespace-nowrap text-amber-200">
+                      {Math.ceil(liveBoss.breakGauge ?? 0)}/{liveBoss.breakMax}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {isBoardAimTutorialActive && (
+            <div
+              data-testid="tutorial-skip-slot"
+              className="h-[50px] w-full shrink-0"
+              aria-hidden="true"
+            />
+          )}
+        </div>
+      )}
+
+      {/* ====================================================================
+          CENTER PIXIJS STAGE HOST (100% Unobstructed from row 0 to heroY!)
+         ==================================================================== */}
+      <main className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#1f2642] bg-[#141022] px-1 py-0.5 shadow-[inset_0_0_24px_rgba(0,0,0,0.85)]">
         <img
           src={activeRun.boardBgPath}
           alt=""
@@ -1194,49 +945,6 @@ export const BattleScreen: React.FC = () => {
           data-testid="battle-canvas-host"
           className="relative z-10 flex h-full w-full items-center justify-center overflow-hidden"
         />
-
-        {/* Live Boss Star-Toughness Break Bar & Phase 2 Enrage Feedback Strip */}
-        {showBossBreakStrip && liveBoss && (
-          <div
-            data-testid="hud-boss-break-bar"
-            className="pointer-events-none absolute top-2 right-2 z-20 flex max-w-[230px] flex-col items-end gap-0.5"
-          >
-            {(liveBoss.bossStunnedTurns ?? 0) > 0 ? (
-              <div className="animate-badge-pip inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-amber-300 bg-gradient-to-r from-rose-600 via-amber-500 to-rose-600 px-2.5 py-0.5 text-[10px] shadow-md">
-                <span className="sc-emoji text-xs">💥</span>
-                <span className="sc-pill-stroke text-white">
-                  破防瘫痪 {liveBoss.bossStunnedTurns}回 · 承伤
-                  {activeRun.runRelics?.includes('relic_breaker_hammer') ? '205%' : '175%'}!
-                </span>
-              </div>
-            ) : (
-              <div className="flex w-44 flex-col gap-0.5 rounded-xl border-2 border-[#120c22] bg-[#0e1428]/92 px-2 py-1 shadow-md">
-                <div className="flex items-center justify-between gap-1 text-[9px] whitespace-nowrap">
-                  <span className="inline-flex items-center gap-0.5">
-                    <span className="sc-emoji text-[10px]">🔨</span>
-                    <span className="sc-pill-stroke text-cyan-200">星辰韧性</span>
-                  </span>
-                  {liveBoss.phase2Triggered ? (
-                    <span className="sc-pill-stroke inline-flex items-center gap-0.5 text-rose-300">
-                      <span className="sc-emoji">🔥</span>
-                      <span>二阶段狂怒</span>
-                    </span>
-                  ) : (
-                    <span className="sc-pill-stroke text-amber-200">
-                      {Math.ceil(liveBoss.breakGauge ?? 0)}/{liveBoss.breakMax}
-                    </span>
-                  )}
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#070a14]">
-                  <div
-                    style={{ width: `${bossBreakPct}%` }}
-                    className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] via-[#fde047] to-[#f59e0b] transition-all duration-200"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
 
         {/* Combo Counter Badge */}
         {activeRun.phase === 'shooting' && activeRun.combo >= 4 && (
@@ -1322,7 +1030,7 @@ export const BattleScreen: React.FC = () => {
       {/* ====================================================================
           BOTTOM MAGE VITALITY + CLEAN 2-SLOT TACTICAL FOOTER (BALL DECK | UNIFIED MAGE ULTIMATE)
          ==================================================================== */}
-      <footer className="z-20 flex flex-col gap-1.5 pt-0.5">
+      <footer className="z-20 flex shrink-0 flex-col gap-1 pt-0">
         {/* Player HP Bar + Striped Yellow/Red Incoming Threat Ghost Segment */}
         <div
           data-testid="battle-hp-bar"
@@ -1495,949 +1203,51 @@ export const BattleScreen: React.FC = () => {
         </div>
       </footer>
 
-      {/* ====================================================================
-          LIVE BALL DECK, SET RESONANCE, RUN RELICS & AWAKENING COMBO DRAWER
-         ==================================================================== */}
-      {isDeckDrawerOpen && (
-        <div
-          data-testid="modal-ball-deck-drawer"
-          onClick={() => setIsDeckDrawerOpen(false)}
-          className="safe-shell fixed inset-0 z-55 flex flex-col items-center justify-end bg-black/78 px-3 pb-4 backdrop-blur-xs"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="sc-card flex max-h-[82dvh] w-full max-w-[404px] flex-col gap-3 overflow-y-auto p-4"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                <span className="sc-emoji text-lg">🔮</span>
-                <h3 className="sc-title-stroke text-lg text-amber-200">
-                  实时弹仓与流派构筑总览
-                </h3>
-              </div>
-              <JuicyButton
-                data-testid="btn-close-deck-drawer"
-                variant="crimson"
-                size="icon"
-                aria-label="关闭弹仓与构筑总览"
-                onClick={() => setIsDeckDrawerOpen(false)}
-                className="min-h-[46px] min-w-[46px] shrink-0"
-              >
-                ✕
-              </JuicyButton>
-            </div>
+      {/* Extracted Modular Overlays: Deck Drawer & Pause, Workshop, Skill Picker, End Modals */}
+      <BattlePauseAndDrawer
+        activeRun={activeRun}
+        save={save}
+        activeMageId={activeMageId}
+        isPaused={isPaused}
+        setIsPaused={setIsPaused}
+        isDeckDrawerOpen={isDeckDrawerOpen}
+        setIsDeckDrawerOpen={setIsDeckDrawerOpen}
+        onOpenCodex={openCodex}
+        onOpenSettings={openSettings}
+        onOpenQuickInspect={openQuickInspect}
+        onRetryBattle={retryCurrentBattle}
+        onToggleMute={toggleMute}
+        onSaveCheckpoint={saveMidRunCheckpoint}
+        onReturnToHome={returnToHome}
+      />
 
-            {/* Current Owned Ball Deck Breakdown */}
-            <div className="rounded-2xl border-2 border-[#0f1428] bg-[#111830] p-2.5">
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="sc-pill-stroke text-sky-200">
-                  当前连发弹仓（共 {activeRun.ballDeck.length} 颗 · 点击图标查详情）
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {ALL_BALL_KINDS.map((kind) => {
-                  const cnt = deckCountMap.get(kind) ?? 0;
-                  if (cnt <= 0) return null;
-                  const meta = BALL_VISUAL_META[kind];
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => openQuickInspect(`ball:${kind}`)}
-                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-sky-400/50 bg-[#1c2748] px-2.5 py-1 text-xs active:scale-95"
-                    >
-                      <span className="sc-emoji text-sm">{meta.icon}</span>
-                      <span className="sc-pill-stroke text-white">{meta.name}</span>
-                      <span className="sc-pill-stroke text-amber-300">×{cnt}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+      <BattleWorkshopModal
+        phase={phase}
+        pendingEvent={activeRun.pendingArcaneEvent}
+        onResolveChoice={handleResolveEventChoice}
+        onInspectEntry={openQuickInspect}
+      />
 
-            {/* Active Equipment Set Resonance, S-Grade Relics & Collected Run Relics */}
-            <div className="rounded-2xl border-2 border-[#0f1428] bg-[#111830] p-2.5">
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="sc-pill-stroke text-purple-200">
-                  激活套装共鸣与局内秘术遗物（点击检视）
-                </span>
-              </div>
+      <BattleSkillPickerModal
+        phase={phase}
+        pendingLevelUps={pendingLevelUps}
+        runInstanceId={runInstanceId}
+        ownedSkills={activeRun.ownedSkills}
+        skillChoices={activeRun.skillChoices}
+        onApplySkill={handlePickSkill}
+        onInspectEntry={openQuickInspect}
+      />
 
-              <div className="flex flex-wrap gap-1.5">
-                {/* Active Mage Pill */}
-                <button
-                  type="button"
-                  onClick={() => openQuickInspect(`mage:${activeMageId}`)}
-                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-amber-300/60 bg-[#231d42] px-2.5 py-1 text-xs active:scale-95"
-                >
-                  <span className="sc-emoji text-sm">{mageMeta.schoolBadgeIcon}</span>
-                  <span className="sc-pill-stroke text-amber-200">
-                    {mageMeta.shortName} ★{activeRun.mageStars ?? 1}
-                  </span>
-                </button>
-
-                {/* Active Equipment Sets (2pc / 4pc) */}
-                {activeSetEntries.map((setId) => {
-                  const gs = GEAR_SET_META[setId];
-                  const cnt = activeSetCounts[setId];
-                  return (
-                    <button
-                      key={setId}
-                      type="button"
-                      onClick={() => openQuickInspect(`gear_set:${setId}`)}
-                      className={`inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1 text-xs active:scale-95 ${gs.badgeClass}`}
-                    >
-                      <span className="sc-emoji text-sm">{gs.icon}</span>
-                      <span className="sc-pill-stroke">
-                        {gs.shortName} {cnt >= 4 ? '4件' : '2件'}
-                      </span>
-                    </button>
-                  );
-                })}
-
-                {/* Equipped S-Grade Signature Relics */}
-                {activeRelicGears.map((rgId) => {
-                  const rg = RELIC_GEAR_META[rgId];
-                  if (!rg) return null;
-                  return (
-                    <button
-                      key={rgId}
-                      type="button"
-                      onClick={() => openQuickInspect(`relic_gear:${rgId}`)}
-                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-rose-400/75 bg-rose-950/70 px-2.5 py-1 text-xs active:scale-95"
-                    >
-                      <span className="sc-emoji text-sm">👑</span>
-                      <span className="sc-pill-stroke text-amber-200">{rg.name}</span>
-                    </button>
-                  );
-                })}
-
-                {/* Active Talent Keystones */}
-                {activeKeystones.map((ksId) => {
-                  const br = TALENT_BRANCH_META.find((b) => b.keystoneId === ksId);
-                  if (!br) return null;
-                  return (
-                    <button
-                      key={ksId}
-                      type="button"
-                      onClick={() => openQuickInspect(`keystone:${ksId}`)}
-                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-emerald-400/65 bg-emerald-950/65 px-2.5 py-1 text-xs active:scale-95"
-                    >
-                      <span className="sc-emoji text-sm">{br.keystoneIcon}</span>
-                      <span className="sc-pill-stroke text-emerald-200">
-                        {br.keystoneName}
-                      </span>
-                    </button>
-                  );
-                })}
-
-                {/* Collected In-Run Relics */}
-                {runRelics.map((rId, idx) => {
-                  const rl = RUN_RELIC_META[rId];
-                  if (!rl) return null;
-                  return (
-                    <button
-                      key={`${rId}_${idx}`}
-                      type="button"
-                      onClick={() => openQuickInspect(`run_relic:${rId}`)}
-                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 rounded-xl border border-amber-300/75 bg-purple-950/80 px-2.5 py-1 text-xs active:scale-95"
-                    >
-                      <span className="sc-emoji text-sm">{rl.icon}</span>
-                      <span className="sc-pill-stroke text-amber-200">{rl.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeSetEntries.length === 0 &&
-                activeRelicGears.length === 0 &&
-                runRelics.length === 0 && (
-                  <p className="mt-1.5 text-[11px] font-bold text-slate-400">
-                    击败精英/首领或造访第6/13波工坊可获取局内秘术遗物！
-                  </p>
-                )}
-            </div>
-
-            {/* 5 Mythic Dual-Ball Awakening Combo Recipes */}
-            <div className="flex flex-col gap-1.5">
-              <span className="inline-flex items-center gap-1 text-xs">
-                <span className="sc-emoji text-xs">🌟</span>
-                <span className="sc-pill-stroke text-amber-300">
-                  双球觉醒合体配方（集齐两种前置球后升级高概率刷出！）
-                </span>
-              </span>
-              {COMBO_RECIPES.map((rc) => {
-                const hasA = (deckCountMap.get(rc.reqA) ?? 0) > 0;
-                const hasB = (deckCountMap.get(rc.reqB) ?? 0) > 0;
-                const hasResult = (deckCountMap.get(rc.result) ?? 0) > 0;
-                const metaA = BALL_VISUAL_META[rc.reqA];
-                const metaB = BALL_VISUAL_META[rc.reqB];
-                const metaRes = BALL_VISUAL_META[rc.result];
-
-                return (
-                  <button
-                    key={rc.result}
-                    type="button"
-                    onClick={() => openQuickInspect(`ball:${rc.result}`)}
-                    className={`flex min-h-[44px] cursor-pointer items-center justify-between rounded-xl border-2 px-2.5 py-1.5 text-left active:scale-98 ${
-                      hasResult
-                        ? 'border-amber-300 bg-amber-950/55'
-                        : hasA && hasB
-                          ? 'border-emerald-400 bg-emerald-950/45'
-                          : 'border-[#18213e] bg-[#10162b]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1 text-xs whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 ${
-                          hasA ? 'bg-emerald-700/80 text-white' : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        <span className="sc-emoji">{metaA.icon}</span>
-                        <span className="sc-pill-stroke text-[10px]">{metaA.name}</span>
-                      </span>
-                      <span className="sc-pill-stroke text-slate-400">+</span>
-                      <span
-                        className={`inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 ${
-                          hasB ? 'bg-emerald-700/80 text-white' : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        <span className="sc-emoji">{metaB.icon}</span>
-                        <span className="sc-pill-stroke text-[10px]">{metaB.name}</span>
-                      </span>
-                      <span className="sc-pill-stroke text-amber-300">➔</span>
-                      <span className="inline-flex items-center gap-0.5">
-                        <span className="sc-emoji">{metaRes.icon}</span>
-                        <span className="sc-pill-stroke text-amber-200">{rc.skillTitle}</span>
-                      </span>
-                    </div>
-                    <span className="sc-pill-stroke text-[10px] whitespace-nowrap text-emerald-300">
-                      {hasResult ? '已觉醒✓' : hasA && hasB ? '可刷出!' : '待收集'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ====================================================================
-          WAVE 6 / 13 ARCANE WORKSHOP & SANCTUARY MODAL (modal-arcane-event)
-         ==================================================================== */}
-      {phase === 'aiming' && activeRun.pendingArcaneEvent && (
-        <div
-          data-testid="modal-arcane-event"
-          className="safe-shell fixed inset-0 z-45 flex flex-col items-center justify-center bg-[#060814]/88 px-4 backdrop-blur-xs"
-        >
-          <div className="sc-card flex w-full max-w-[384px] flex-col overflow-hidden">
-            {/* Atmospheric Painted Workshop / Altar Diorama Header */}
-            <div className="relative h-34 w-full overflow-hidden border-b-2 border-[#120c22]">
-              <img
-                src="/assets/diorama_event_altar.jpg"
-                alt={activeRun.pendingArcaneEvent.title}
-                className="h-full w-full object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0d1328] via-[#0d1328]/45 to-transparent" />
-              <div className="absolute inset-x-3 bottom-2 flex items-end justify-between">
-                <div>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-purple-700/90 px-2 py-0.5 text-[10px]">
-                    <span className="sc-emoji text-[10px]">⚒️</span>
-                    <span className="sc-pill-stroke text-amber-200">
-                      秘术工坊与圣坛 · 第 {activeRun.pendingArcaneEvent.wave} 波
-                    </span>
-                  </span>
-                  <h3 className="sc-title-stroke mt-0.5 text-xl text-amber-200">
-                    {activeRun.pendingArcaneEvent.title}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openQuickInspect(`event:${activeRun.pendingArcaneEvent!.eventId}`)
-                  }
-                  className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full border-2 border-black bg-slate-800/90 text-sm font-black text-sky-200 active:scale-95"
-                >
-                  ?
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2.5 p-3.5">
-              <p className="sc-pill-stroke text-center text-xs text-slate-200">
-                {activeRun.pendingArcaneEvent.subtitle}
-              </p>
-
-              {activeRun.pendingArcaneEvent.choices.map((ch, idx) => (
-                <JuicyButton
-                  key={ch.id}
-                  data-testid={`event-choice-${idx}`}
-                  variant={
-                    ch.variant === 'gold'
-                      ? 'gold'
-                      : ch.variant === 'crimson'
-                        ? 'crimson'
-                        : ch.variant === 'purple'
-                          ? 'purple'
-                          : 'green'
-                  }
-                  size="md"
-                  onClick={() => handleResolveEventChoice(ch.id, ch.rewardChip)}
-                  className="w-full"
-                  faceClassName="px-3 py-2"
-                  labelClassName="w-full flex-col items-stretch gap-1"
-                >
-                  <span className="flex w-full items-center justify-between gap-2">
-                    <span className="inline-flex min-w-0 items-center gap-1.5 text-left text-xs">
-                      <span className="sc-emoji shrink-0 text-base">{ch.icon}</span>
-                      <span className="leading-snug">{ch.title}</span>
-                    </span>
-                    <span className="shrink-0 rounded-full bg-black/45 px-2 py-0.5 text-[10px] leading-snug text-rose-200">
-                      {renderEmojiSafeText(ch.costChip)}
-                    </span>
-                  </span>
-                  <span className="flex w-full items-center justify-start">
-                    <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-left text-[10.5px] leading-snug text-amber-200">
-                      {renderEmojiSafeText(ch.rewardChip)}
-                    </span>
-                  </span>
-                </JuicyButton>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ====================================================================
-          < 2s PRE-ATTENTIVE SKILL PICKER (With Non-Misfiring [?] Quick-Inspect!)
-         ==================================================================== */}
-      {phase === 'skill_picker' && (
-        <div
-          data-testid="skill-picker-modal"
-          className="safe-shell fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#060914]/86 px-4 backdrop-blur-xs"
-        >
-          {/* Owned Skills Mini Icon Strip at Top */}
-          {Object.keys(activeRun.ownedSkills).length > 0 && (
-            <div className="mb-3 flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-2xl border-2 border-[#110d22] bg-[#151d36]/95 px-3 py-1.5">
-              {Object.entries(activeRun.ownedSkills).map(([id, stacks]) => {
-                const def = skillLookup.get(id);
-                if (!def || stacks <= 0) return null;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => openQuickInspect(`skill:${id}`)}
-                    className="relative inline-flex min-h-[40px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-black/70 bg-[#232f52] px-2 py-0.5 text-xs after:absolute after:-inset-1 after:content-[''] active:scale-95"
-                  >
-                    <span className="sc-emoji text-xs">{def.icon}</span>
-                    <span className="sc-pill-stroke text-[11px] text-amber-200">
-                      ×{stacks}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Crisp Ribbon Header */}
-          <div className="mb-4 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border-[3px] border-[#120c22] bg-gradient-to-b from-[#ffe45e] to-[#f59e0b] px-6 py-1.5 shadow-[0_5px_0_#92400e]">
-            <span className="sc-emoji text-lg">✨</span>
-            <h2 className="sc-title-stroke text-xl">魔力晋升 · 三选一</h2>
-          </div>
-
-          {/* 3 Staggered Foil Cards (div role=button avoids nested button HTML warnings!) */}
-          <div
-            key={skillDealKey}
-            className="grid w-full max-w-[420px] grid-cols-3 gap-2.5"
-          >
-            {activeRun.skillChoices.slice(0, 3).map((skill, idx) => {
-              const theme = ARCHETYPE_THEME[skill.archetype];
-              const curLv = activeRun.ownedSkills[skill.id] ?? 0;
-              const delayMs = 120 + idx * 70;
-              const isAwakening = Boolean(skill.isAwakeningCombo);
-
-              return (
-                <div
-                  key={skill.id}
-                  role="button"
-                  tabIndex={0}
-                  data-testid={`skill-card-${idx}`}
-                  style={{ animationDelay: `${delayMs}ms` }}
-                  onPointerDown={() => {
-                    if (skillPickerReady) {
-                      soundDirector.playButtonDown();
-                    }
-                  }}
-                  onClick={() => handlePickSkill(skill.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      handlePickSkill(skill.id);
-                    }
-                  }}
-                  className={`animate-skill-card skill-card-sheen relative flex cursor-pointer flex-col items-center justify-between overflow-hidden rounded-2xl border-[3px] bg-gradient-to-b from-[#253052] to-[#141b30] pb-3 transition-transform active:scale-95 ${
-                    isAwakening
-                      ? 'border-[#ffe066] ring-2 ring-amber-300/80 shadow-[0_6px_0_#78350f,0_12px_28px_rgba(250,204,21,0.5)]'
-                      : `${theme.border} ${theme.glow}`
-                  }`}
-                >
-                  {/* Archetype Color Header */}
-                  <div
-                    className={`flex w-full items-center justify-center gap-1 whitespace-nowrap bg-gradient-to-r py-1 ${
-                      isAwakening
-                        ? 'from-[#b45309] via-[#d97706] to-[#78350f]'
-                        : theme.headerBg
-                    }`}
-                  >
-                    <span
-                      className={`sc-emoji text-[11px] ${
-                        isAwakening
-                          ? 'flex h-4 w-4 items-center justify-center rounded-full bg-black/55 text-[10px]'
-                          : ''
-                      }`}
-                    >
-                      {isAwakening ? '🌟' : theme.icon}
-                    </span>
-                    <span className="sc-pill-stroke text-[10px] text-white">
-                      {isAwakening ? '神话双球' : theme.label}
-                    </span>
-                  </div>
-
-                  {isAwakening ? (
-                    <span
-                      data-testid="skill-awakening-pill"
-                      className="mt-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#b45309] via-[#d97706] to-[#92400e] px-2 py-0.5 text-[10px] shadow-[0_0_12px_rgba(250,204,21,0.8)]"
-                    >
-                      <span className="sc-emoji flex h-3.5 w-3.5 items-center justify-center rounded-full bg-black/55 text-[9.5px] leading-none">
-                        🌟
-                      </span>
-                      <span className="sc-pill-stroke text-amber-100">觉醒合体!</span>
-                    </span>
-                  ) : (
-                    <span
-                      className={`sc-pill-stroke mt-1.5 whitespace-nowrap rounded-full border border-[#120c22] px-2 py-0.5 text-[10px] ${
-                        curLv === 0
-                          ? 'bg-gradient-to-b from-[#f59e0b] to-[#d97706] text-white'
-                          : 'bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white'
-                      }`}
-                    >
-                      {curLv === 0
-                        ? skill.ballGrant
-                          ? '新魔球!'
-                          : '新技能!'
-                        : `Lv.${curLv}➔Lv.${curLv + 1}`}
-                    </span>
-                  )}
-
-                  <div
-                    className={`relative my-2 flex h-15 w-15 items-center justify-center rounded-2xl border-2 shadow-[inset_0_2px_0_rgba(255,255,255,0.22),0_4px_10px_rgba(0,0,0,0.5)] ${
-                      isAwakening
-                        ? 'border-amber-300 bg-[radial-gradient(circle_at_50%_38%,rgba(250,204,21,0.44)_0%,#1e1b38_78%)]'
-                        : theme.socketBg
-                    }`}
-                  >
-                    <span className="sc-emoji text-4xl">{skill.icon}</span>
-                    {/* Non-Misfiring [?] Quick-Inspect Badge on Icon Socket */}
-                    <button
-                      type="button"
-                      data-testid={`skill-inspect-${idx}`}
-                      aria-label={`查看${skill.title}详情`}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        soundDirector.playButtonUp();
-                        openQuickInspect(`skill:${skill.id}`);
-                      }}
-                      className="absolute -top-1.5 -right-2.5 z-20 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 border-black bg-[#0d1326] text-[11px] font-black text-sky-200 shadow-md after:absolute after:-inset-2.5 after:content-[''] active:scale-90"
-                    >
-                      ?
-                    </button>
-                  </div>
-
-                  <span className="sc-text-stroke whitespace-nowrap px-1 text-center text-base">
-                    {skill.title}
-                  </span>
-
-                  <span className="sc-pill-stroke mt-1.5 whitespace-nowrap rounded-full border border-emerald-950 bg-gradient-to-b from-[#34d399] to-[#059669] px-2 py-0.5 text-[11px] text-white shadow">
-                    {renderEmojiSafeText(skill.deltaChip)}
-                  </span>
-
-                  {skill.subChip && (
-                    <span
-                      className={`mt-1 inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] font-bold ${
-                        isAwakening ? 'text-amber-200' : 'text-slate-300'
-                      }`}
-                    >
-                      {renderEmojiSafeText(skill.subChip)}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ====================================================================
-          2,350ms STAGED VICTORY CEREMONY (Native Mage Shards & Wish Scrolls!)
-         ==================================================================== */}
-      {phase === 'victory_ceremony' && (
-        <div
-          data-testid="victory-ceremony-modal"
-          onClick={handleSkipVictoryCeremony}
-          className="safe-shell fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060916]/86 px-5 backdrop-blur-xs"
-        >
-          <div
-            aria-hidden="true"
-            className="animate-rays-spin feathered-sunburst pointer-events-none absolute h-[540px] w-[540px] bg-[conic-gradient(from_0deg,transparent_0deg,rgba(250,204,21,0.34)_24deg,transparent_48deg,rgba(250,204,21,0.34)_120deg,transparent_144deg,rgba(250,204,21,0.34)_216deg,transparent_240deg,rgba(250,204,21,0.34)_312deg,transparent_336deg)]"
-          />
-
-          <div
-            onClick={(e) => {
-              if (victoryElapsedMs >= 2050) {
-                e.stopPropagation();
-              }
-            }}
-            className="sc-card relative z-10 flex w-full max-w-[358px] flex-col items-center px-5 pt-7 pb-6"
-          >
-            <div className="animate-ribbon-slam -mt-12 mb-3 whitespace-nowrap rounded-2xl border-[3px] border-[#120c22] bg-gradient-to-b from-[#fff078] via-[#fbbf24] to-[#d97706] px-8 py-2 shadow-[0_6px_0_#78350f]">
-              <h2 className="sc-title-stroke text-3xl tracking-wider text-white">
-                通关胜利!
-              </h2>
-            </div>
-
-            <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-200">
-              第 {activeRun.chapterId} 章 · {activeRun.chapterName} 完美镇压
-            </span>
-
-            <div className="my-4 flex items-end justify-center gap-4">
-              {[
-                { idx: 1, at: 800, tag: '成功通关' },
-                { idx: 2, at: 1050, tag: '血量≥35%' },
-                { idx: 3, at: 1340, tag: '血量≥65%' },
-              ].map(({ idx, at, tag }) => {
-                const lit = idx <= earnedStars && victoryElapsedMs >= at;
-                return (
-                  <div
-                    key={idx}
-                    className={`flex flex-col items-center gap-1.5 ${
-                      idx === 2 ? '-translate-y-2' : ''
-                    }`}
-                  >
-                    <div
-                      data-testid={`victory-star-${idx}`}
-                      className={`relative flex items-center justify-center rounded-2xl border-[2.5px] border-[#0d1020] bg-[#10162b] shadow-inner ${
-                        idx === 2 ? 'h-18 w-18' : 'h-16 w-16'
-                      }`}
-                    >
-                      <Star3DIcon
-                        size={idx === 2 ? 48 : 42}
-                        lit={false}
-                        uid={`vic_slot_${idx}`}
-                      />
-                      {lit && (
-                        <div className="animate-star-stamp absolute inset-0 flex items-center justify-center">
-                          <Star3DIcon
-                            size={idx === 2 ? 52 : 44}
-                            lit={true}
-                            uid={`vic_lit_${idx}`}
-                          />
-                        </div>
-                      )}
-                    </div>
-                    <span
-                      className={`sc-pill-stroke whitespace-nowrap text-[10px] ${
-                        lit ? 'text-amber-200' : 'text-slate-500'
-                      }`}
-                    >
-                      {tag}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {victoryElapsedMs >= 1340 && (
-              <div className="relative mb-3 flex w-full flex-wrap items-center justify-around gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#101629] px-3 py-2.5">
-                <div className="flex items-center gap-1 whitespace-nowrap">
-                  <CoinIcon size={21} />
-                  <span className="sc-title-stroke text-base text-amber-300">
-                    +{displayedVictoryGold}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 whitespace-nowrap">
-                  <GemIcon size={20} />
-                  <span className="sc-title-stroke text-base text-sky-300">
-                    +{displayedVictoryGems}
-                  </span>
-                </div>
-                {totalVictoryCrystals > 0 && (
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <CrystalIcon size={20} />
-                    <span className="sc-title-stroke text-base text-fuchsia-300">
-                      +{displayedVictoryCrystals}
-                    </span>
-                  </div>
-                )}
-
-                {victoryElapsedMs < 2200 &&
-                  [-48, -22, 0, 24, 52].map((offsetX, i) => (
-                    <span
-                      key={i}
-                      style={
-                        {
-                          animationDelay: `${i * 75}ms`,
-                          '--arc-mid-x': `${offsetX}px`,
-                          '--arc-end-x': `${offsetX * 0.4}px`,
-                        } as React.CSSProperties
-                      }
-                      className="animate-coin-arc pointer-events-none absolute bottom-2 left-1/3"
-                    >
-                      <CoinIcon size={20} />
-                    </span>
-                  ))}
-              </div>
-            )}
-
-            {/* Native Mage Shards & Wish Scrolls Bonus Strip */}
-            {victoryElapsedMs >= 1340 && (mageShardsGained > 0 || bonusScrolls > 0) && (
-              <div className="mb-3 flex w-full flex-col items-center gap-1.5">
-                {mageShardsGained > 0 && (
-                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-300/55 bg-[#15223d] px-3 py-0.5 text-[11px]">
-                    <span className="sc-emoji">{settledMageMeta.schoolBadgeIcon}</span>
-                    <span className="sc-pill-stroke text-cyan-200">
-                      +{mageShardsGained} 枚【{settledMageMeta.shortName}魂晶】
-                    </span>
-                  </div>
-                )}
-                {bonusScrolls > 0 && (
-                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300/65 bg-[#261a38] px-3 py-0.5 text-[11px]">
-                    <TicketIcon size={15} />
-                    <span className="sc-pill-stroke text-amber-200">
-                      +{bonusScrolls} 张秘术祈愿券
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {victoryElapsedMs >= 2050 ? (
-              <div className="flex w-full flex-col gap-2.5">
-                {hasNextChapter && (
-                  <JuicyButton
-                    data-testid="victory-next-btn"
-                    variant="green"
-                    size="lg"
-                    onClick={() => startBattle(activeRun.chapterId + 1)}
-                    className="w-full"
-                  >
-                    <NextIcon size={22} />
-                    <span>下一章</span>
-                  </JuicyButton>
-                )}
-                <JuicyButton
-                  data-testid="victory-home-btn"
-                  variant={hasNextChapter ? 'blue' : 'gold'}
-                  size="lg"
-                  onClick={() => returnToHome('adventure')}
-                  className="w-full"
-                >
-                  <span className="sc-emoji">🏰</span>
-                  <span>返回主页</span>
-                </JuicyButton>
-              </div>
-            ) : (
-              <span className="sc-pill-stroke whitespace-nowrap text-xs text-slate-400">
-                {victoryElapsedMs >= 900 ? '轻点屏幕跳过动画' : '庆典结算中...'}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ====================================================================
-          850ms DIGNIFIED DEFEAT / ENDLESS TOWER SETTLEMENT SCREEN + CAUSE-OF-DEATH TIP
-         ==================================================================== */}
-      {phase === 'defeat_screen' && (
-        <div
-          data-testid="defeat-screen-modal"
-          className="safe-shell fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#080710]/88 px-5 backdrop-blur-xs"
-        >
-          <div className="animate-defeat-settle sc-card flex w-full max-w-[358px] flex-col items-center px-5 py-5">
-            {isEndlessMode ? (
-              <div className="mb-3 w-full whitespace-nowrap rounded-2xl border-[2.5px] border-[#1a0d2e] bg-gradient-to-b from-[#7e22ce] to-[#4c1d95] py-2 text-center shadow-[0_4px_0_#2e1065]">
-                <h2 className="sc-title-stroke text-2xl text-amber-200">
-                  无尽试炼结算
-                </h2>
-              </div>
-            ) : (
-              <div className="mb-3 w-full whitespace-nowrap rounded-2xl border-[2.5px] border-[#140810] bg-gradient-to-b from-[#9f1239] to-[#650921] py-2 text-center shadow-[0_4px_0_#380411]">
-                <h2 className="sc-title-stroke text-2xl text-rose-100">挑战失利</h2>
-              </div>
-            )}
-
-            {isEndlessMode ? (
-              <div className="mb-3 flex w-full flex-col gap-2">
-                <div className="flex items-center justify-center gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
-                  <span className="sc-emoji text-base">🚩</span>
-                  <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-200">
-                    闯至第 {activeRun.wave} 层 · 通关 {endlessClearedFloors} 层
-                  </span>
-                  {endlessClearedFloors > prevEndlessBestRef.current &&
-                    endlessClearedFloors > 0 && (
-                      <span className="animate-badge-pip ml-0.5 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border border-amber-200 bg-gradient-to-b from-[#fde047] to-[#d97706] px-2 py-0.5 text-[10px]">
-                        <span className="sc-emoji text-[10px]">🏆</span>
-                        <span className="sc-pill-stroke text-white">新纪录!</span>
-                      </span>
-                    )}
-                </div>
-                <div className="grid w-full grid-cols-3 gap-2">
-                  <div className="flex items-center justify-center gap-1 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-2 py-2">
-                    <CoinIcon size={17} />
-                    <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-300">
-                      +{endlessGoldReward}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-center gap-1 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-2 py-2">
-                    <GemIcon size={17} />
-                    <span className="sc-pill-stroke whitespace-nowrap text-xs text-sky-300">
-                      +{endlessGemReward}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-center gap-1 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-2 py-2">
-                    <CrystalIcon size={17} />
-                    <span className="sc-pill-stroke whitespace-nowrap text-xs text-fuchsia-300">
-                      +{endlessCrystalReward}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="mb-2.5 grid w-full grid-cols-2 gap-2">
-                <div className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
-                  <span className="sc-emoji text-base">🚩</span>
-                  <span className="sc-pill-stroke whitespace-nowrap text-xs text-slate-200">
-                    波次 {activeRun.wave}/{activeRun.maxWaves}
-                  </span>
-                </div>
-                <div className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
-                  <CoinIcon size={18} />
-                  <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-300">
-                    +{activeRun.goldCollected} 已入袋
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Native Mage Shards & Wish Scrolls Earned During Run */}
-            {(mageShardsGained > 0 || bonusScrolls > 0) && (
-              <div className="mb-2.5 flex flex-wrap items-center justify-center gap-1.5">
-                {mageShardsGained > 0 && (
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-cyan-300/55 bg-[#15223d] px-2.5 py-0.5 text-[11px]">
-                    <span className="sc-emoji text-xs">{settledMageMeta.schoolBadgeIcon}</span>
-                    <span className="sc-pill-stroke text-cyan-200">
-                      +{mageShardsGained} 枚【{settledMageMeta.shortName}魂晶】
-                    </span>
-                  </span>
-                )}
-                {bonusScrolls > 0 && (
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/65 bg-[#261a38] px-2.5 py-0.5 text-[11px]">
-                    <TicketIcon size={14} />
-                    <span className="sc-pill-stroke text-amber-200">
-                      +{bonusScrolls} 张秘术祈愿券
-                    </span>
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Tactical Cause-of-Death & Counterplay Advice Card */}
-            <div
-              data-testid="defeat-tactical-tip"
-              className="mb-4 w-full rounded-2xl border-2 border-sky-400/35 bg-[#101930] px-3 py-2"
-            >
-              <div className="flex items-center gap-1.5">
-                <span className="sc-emoji text-sm">{defeatAdvice.icon}</span>
-                <span className="sc-pill-stroke text-xs text-amber-200">
-                  {defeatAdvice.title}
-                </span>
-              </div>
-              <p className="mt-1 text-[11px] leading-snug font-bold text-slate-200">
-                {defeatAdvice.tip}
-              </p>
-            </div>
-
-            <JuicyButton
-              data-testid="defeat-retry-btn"
-              variant="green"
-              size="xl"
-              onClick={retryCurrentBattle}
-              className="mb-2.5 h-[62px] w-full"
-              faceClassName="h-full"
-            >
-              <RetryIcon size={24} />
-              <span>再来一局</span>
-            </JuicyButton>
-
-            <div className="grid w-full grid-cols-2 gap-2">
-              <JuicyButton
-                data-testid="defeat-home-btn"
-                variant="purple"
-                size="md"
-                onClick={() => returnToHome(isEndlessMode ? 'talents' : 'gear')}
-                className="w-full"
-                faceClassName="px-2 whitespace-nowrap"
-                labelClassName="text-xs whitespace-nowrap"
-              >
-                <span className="sc-emoji">{isEndlessMode ? '🐾' : '🛡️'}</span>
-                <span>{isEndlessMode ? '天赋魔宠' : '强化装备'}</span>
-              </JuicyButton>
-
-              <JuicyButton
-                variant="gold"
-                size="md"
-                onClick={() => returnToHome('mages')}
-                className="w-full"
-                faceClassName="px-2 whitespace-nowrap"
-                labelClassName="text-xs whitespace-nowrap"
-              >
-                <span className="sc-emoji">🧙</span>
-                <span>培养法师</span>
-              </JuicyButton>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ====================================================================
-          PAUSE MODAL (With Live Native Mage & Run Build Summary + Codex + Settings!)
-         ==================================================================== */}
-      {isPaused &&
-        phase !== 'victory_ceremony' &&
-        phase !== 'defeat_screen' && (
-          <div
-            data-testid="pause-modal"
-            className="safe-shell fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/82 px-5 backdrop-blur-xs"
-          >
-            <div className="sc-card flex w-full max-w-[348px] flex-col gap-2.5 p-4">
-              <h3 className="sc-title-stroke text-center text-2xl">战斗暂停</h3>
-
-              {/* Live Run Build Summary Card */}
-              <div className="rounded-2xl border-2 border-[#10162b] bg-[#0f162c] p-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="sc-emoji text-xs">{mageMeta.schoolBadgeIcon}</span>
-                    <span className="sc-pill-stroke text-amber-200">
-                      {mageMeta.name} ★{activeRun.mageStars ?? 1}
-                    </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="sc-emoji text-xs">🏺</span>
-                    <span className="sc-pill-stroke text-sky-300">
-                      遗物 ×{runRelics.length}
-                    </span>
-                  </span>
-                </div>
-                <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-center text-[10px]">
-                  <div className="rounded-lg bg-[#172242] py-1">
-                    <span className="sc-pill-stroke text-amber-200">
-                      伤害 ×{activeRun.atkMultiplier.toFixed(2)}
-                    </span>
-                  </div>
-                  <div className="rounded-lg bg-[#172242] py-1">
-                    <span className="sc-pill-stroke text-rose-200">
-                      暴击 {Math.round(activeRun.critRate * 100)}%
-                    </span>
-                  </div>
-                  <div className="rounded-lg bg-[#172242] py-1">
-                    <span className="sc-pill-stroke text-cyan-200">
-                      弹仓 {activeRun.ballDeck.length}颗
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <JuicyButton
-                data-testid="pause-resume-btn"
-                variant="green"
-                size="lg"
-                onClick={() => setIsPaused(false)}
-                className="w-full"
-              >
-                <span className="sc-emoji">▶️</span>
-                <span>继续战斗</span>
-              </JuicyButton>
-
-              <div className="grid grid-cols-2 gap-2">
-                <JuicyButton
-                  data-testid="pause-codex-btn"
-                  variant="purple"
-                  size="md"
-                  onClick={() => openCodex('rules')}
-                  className="w-full"
-                  faceClassName="px-2 whitespace-nowrap"
-                  labelClassName="text-xs whitespace-nowrap"
-                >
-                  <CodexBookIcon size={17} />
-                  <span>万象百科</span>
-                </JuicyButton>
-
-                <JuicyButton
-                  data-testid="pause-settings-btn"
-                  variant="slate"
-                  size="md"
-                  onClick={() => openSettings()}
-                  className="w-full"
-                  faceClassName="px-2 whitespace-nowrap"
-                  labelClassName="text-xs whitespace-nowrap"
-                >
-                  <SettingsGearIcon size={17} />
-                  <span>偏好设置</span>
-                </JuicyButton>
-              </div>
-
-              <JuicyButton
-                data-testid="pause-retry-btn"
-                variant="gold"
-                size="md"
-                onClick={() => {
-                  setIsPaused(false);
-                  retryCurrentBattle();
-                }}
-                className="w-full"
-              >
-                <RetryIcon size={20} />
-                <span>{isEndlessMode ? '重新挑战第1层' : '重新挑战第1波'}</span>
-              </JuicyButton>
-
-              <JuicyButton
-                data-testid="pause-mute-btn"
-                variant="slate"
-                size="md"
-                onClick={toggleMute}
-                className="w-full"
-              >
-                <span className="sc-emoji">{save.soundMuted ? '🔇' : '🔊'}</span>
-                <span>{save.soundMuted ? '音效：已关闭' : '音效：已开启'}</span>
-              </JuicyButton>
-
-              <JuicyButton
-                data-testid="pause-home-btn"
-                variant="crimson"
-                size="md"
-                onClick={() => {
-                  saveMidRunCheckpoint(activeRun);
-                  setIsPaused(false);
-                  returnToHome('adventure');
-                }}
-                className="w-full"
-              >
-                <span className="sc-emoji">🏰</span>
-                <span>暂存并回主城</span>
-              </JuicyButton>
-            </div>
-          </div>
-        )}
+      <BattleEndModals
+        key={runInstanceId}
+        activeRun={activeRun}
+        activeMageIdFallback={activeMageId}
+        initialEndlessBestWave={save.endlessBestWave}
+        settleBattleRun={settleBattleRun}
+        onStartNextChapter={startBattle}
+        onRetryBattle={retryCurrentBattle}
+        onReturnToHome={returnToHome}
+      />
     </div>
   );
 };

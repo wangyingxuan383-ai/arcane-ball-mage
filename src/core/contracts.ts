@@ -1,7 +1,6 @@
 // ============================================================================
-// 《秘术弹珠法师》(Arcane Ball Mage) 全局唯一数据与接口契约 (v4.0 正统多角色与深度构筑版)
-// 像素级对齐 painted 地牢石墙内沿 (660x980 逻辑画布，6列x8行，每格 90x90)
-// 四大养成生态位严格正交：可操控法师角色 × 6件套套装洗练与S神装 × 三阶进化魔宠 × 三系基石天赋
+// 《秘术弹珠法师》(Arcane Ball Mage) 全局数据类型与常量定义 (v5.0)
+// 逻辑棋盘 660x980，网格 6列x8行，单格 90x90
 // ============================================================================
 
 export interface Vec2 {
@@ -9,8 +8,9 @@ export interface Vec2 {
   y: number;
 }
 
-export const TOTAL_CAMPAIGN_CHAPTERS = 200;
-export const CHAPTERS_PER_REALM = 20;
+export const CURRENT_SAVE_VERSION = 5;
+export const TOTAL_CAMPAIGN_CHAPTERS = 100;
+export const CHAPTERS_PER_REALM = 10;
 export const TOTAL_REALMS = 10;
 
 export const BOARD = {
@@ -50,7 +50,7 @@ export type ChapterModifierId =
   | 'storm_magnet'     // ⚡ 雷磁超载：闪电链弹跳+2 + 场上生成秘术倍增门
   | 'prism_labyrinth'  // 🔀 棱镜迷阵：折射棱镜与远古石柱构成弹射走廊
   | 'treasure_trove'   // 💰 秘宝狂欢：贪婪宝箱怪高概率出没，金币掉落 +40%
-  | 'shield_fortress'; // 🛡️ 铁壁防线：重甲阵线，侧后方背刺暴伤提升至 160%
+  | 'shield_fortress'; // 🛡️ 铁壁防线：重甲阵线，侧后方背刺暴伤提升至 170%
 
 // 10种基础/特殊魔球 + 5种双球觉醒合体魔球 = 15种魔球！
 export type BallKind =
@@ -70,33 +70,53 @@ export type BallKind =
   | 'god_lance'   // 【觉醒合体：钻头+狙击】弑神穿云箭（无视护盾贯穿 + 折返自动锁头首领220%暴伤）
   | 'supernova';  // 【觉醒合体：黑洞+火球】坍缩超新星（强力聚怪 + 420%倍率大范围日冕核爆）
 
-// 10种正交战术怪物 + 5种2x2巨型首领 = 15种敌人！
+// 10种基础战术怪 + 10种秘境专属机制怪 + 5种2x2首领 = 25种敌人
 export type MonsterKind =
-  | 'slime'          // 绿晶史莱姆 (基础近战步兵)
-  | 'archer'         // 骷髅神射手 (后排远程狙击：锁定回合拉红白瞄准线)
-  | 'orc_shield'     // 持盾兽人卫 (前排铁盾：下方正面直击减伤70%，侧后方受击暴伤)
-  | 'necromancer'    // 暗影死灵师 (远程暗影法球 + 周期唤小怪)
-  | 'shaman'         // 哥布林萨满 (后排奶妈：每2回合拉绿光治疗受伤友军)
-  | 'fire_bat'       // 抱弹火蝠 (死亡触发3x3大爆炸炸翻周围怪群)
-  | 'frost_witch'    // 冰霜女巫 (远程寒冰箭 + 命中使下回合少发1球寒霜干扰)
-  | 'mimic_chest'    // 贪婪宝箱怪 (高价值宝物怪：3回合后逃跑，击杀喷发海量金币宝石！)
-  | 'gargoyle'       // 石像鬼魔卫 (偶回合石化减伤65%，破除石化后跨步突进)
-  | 'void_assassin'  // 暗影刺客 (每回合首次受击向空列瞬移闪身，克制无脑直射)
-  | 'boss_minotaur'  // 2x2 巨型魔王：熔火牛头督军
-  | 'boss_dragon'    // 2x2 巨型魔王：极寒冰霜骨龙
-  | 'boss_lich'      // 2x2 巨型魔王：永夜断罪巫妖王
-  | 'boss_golem'     // 2x2 巨型魔王：星核泰坦巨像 (召唤石柱与棱镜阵)
-  | 'boss_pharaoh';  // 2x2 巨型魔王：黄金不朽法老 (召唤宝箱木乃伊与双列神罚)
+  | 'slime'                // 绿晶史莱姆 (基础近战步兵)
+  | 'archer'               // 骷髅神射手 (后排远程狙击)
+  | 'orc_shield'           // 持盾兽人卫 (正面减伤70%，侧后受击暴伤)
+  | 'necromancer'          // 暗影死灵师 (远程暗影法球 + 周期唤小怪)
+  | 'shaman'               // 哥布林萨满 (每2回合治疗友军)
+  | 'fire_bat'             // 抱弹火蝠 (亡语3x3爆炸)
+  | 'frost_witch'          // 冰霜女巫 (远程寒冰箭 + 减发1球干扰)
+  | 'mimic_chest'          // 贪婪宝箱怪 (3回合逃跑，击杀高额掉落)
+  | 'gargoyle'             // 石像鬼魔卫 (偶回合石化减伤65%，破石跨步)
+  | 'void_assassin'        // 暗影刺客 (每回合首次受击横移闪身)
+  | 'jailer_warden'        // 第1界·幽暗石牢：黑铁狱卒 (受墙反弹珠伤害提升80%)
+  | 'frost_revenant'       // 第2界·凛冬古墓：寒骨亡魂 (首击霜甲免控，火系/融化双倍克制)
+  | 'magma_beetle'         // 第3界·炽焰矿坑：熔核爆甲虫 (半血狂暴加速，亡语喷溅余烬灼烧邻怪)
+  | 'thorn_treant'         // 第4界·迷雾神庙：古藤树精 (回合自愈10%已损血，灼烧禁疗且承伤+60%)
+  | 'blood_cultist'        // 第5界·永夜王座：猩红祭司 (远程汲血法球，命中英雄回复自身)
+  | 'astral_sentinel'      // 第6界·星界浮岛：星辉棱卫 (偶次受击减伤55%，奇次或激光命中160%破相伤)
+  | 'tide_siren'           // 第7界·深海沉城：深渊海妖 (周期为邻怪套水盾，雷电/超导瞬破传导)
+  | 'sand_scarab'          // 第8界·流沙王陵：黄金圣甲虫 (亡语分裂残血小甲虫，爆炸一击清灭)
+  | 'clockwork_automaton'  // 第9界·发条雷城：发条磁暴偶 (受冰冻或破防时过载电爆震伤邻怪)
+  | 'void_reaver'          // 第10界·虚空裂隙：虚空掠食者 (跌至45%血以下受击瞬移换列规避追击)
+  | 'boss_minotaur'        // 2x2 首领：熔火牛头督军
+  | 'boss_dragon'          // 2x2 首领：极寒冰霜骨龙
+  | 'boss_lich'            // 2x2 首领：永夜断罪巫妖王
+  | 'boss_golem'           // 2x2 首领：星核泰坦巨像
+  | 'boss_pharaoh';        // 2x2 首领：黄金不朽法老
 
-// 6类棋盘战术互动机关（含空间虫洞对 portal_in / portal_out 与圣泉水晶 heal_crystal）
+// 7类通用棋盘机关 + 10类秘境专属地形机关 = 17类机关标识
 export type BoardPropKind =
-  | 'prism_bumper' // 🔀 折射增伤棱镜：弹珠碰撞反弹并使该球伤害提升 +22%
-  | 'powder_keg'   // 💣 炼金炸药桶：撞击引爆 3x3 范围高额爆破伤害与高削韧
-  | 'clone_gate'   // 🌀 秘术倍增门：弹珠穿过时直接复制分裂 +1 颗同种弹珠！
-  | 'stone_pillar' // 🧱 远古石柱：3次撞击击碎，制造狭窄弹射走廊并掉落金币能量
-  | 'portal_in'    // 🌌 空间虫洞入口：前排射入瞬间传送至怪物后排顶部的虫洞出口倾泻背刺！
-  | 'portal_out'   // 🌌 空间虫洞出口：位于后排天花板下方，将传入弹珠斜向喷射卡墙！
-  | 'heal_crystal';// 💚 圣泉水晶：弹珠每次撞击恢复法师 4% 生命(溢出转护盾)并充能 +8% 奥义！
+  | 'prism_bumper' // 折射增伤棱镜：碰撞反弹并提升该球伤害 +22%
+  | 'powder_keg'   // 炼金炸药桶：撞击引爆 3x3 高伤高削韧
+  | 'clone_gate'   // 秘术倍增门：穿过复制 +1 颗同种弹珠
+  | 'stone_pillar' // 远古石柱：3次撞击击碎，制造弹射走廊并掉金币能量
+  | 'portal_in'    // 空间虫洞入口：射入传送至后排虫洞出口
+  | 'portal_out'   // 空间虫洞出口：位于后排上方斜向喷射
+  | 'heal_crystal' // 圣泉水晶：每次撞击恢复4%生命(溢出转盾)并充能+8%
+  | 'spike_grate'  // 第1界专属·地刺铁栅(穿透)：怪物行军踏入受穿刺伤害并削韧
+  | 'ice_wall'     // 第2界专属·极寒冰墙(2耐久实体)：撞击反弹并赋予弹珠本回合寒冰冻结附魔
+  | 'lava_vent'    // 第3界专属·熔岩喷口(穿透)：穿过赋予弹珠烈焰溅射，回合末灼烧邻格怪
+  | 'vine_snare'   // 第4界专属·缠绕藤网(穿透)：弹珠穿过激活荆棘，定身1格内怪物1回合
+  | 'blood_altar'  // 第5界专属·猩红祭坛(2耐久实体)：撞击对全场最低血敌人降下斩杀并回血2%
+  | 'star_mirror'  // 第6界专属·分光星镜(3耐久实体)：撞击反弹并额外发射一道横向星辉光束
+  | 'tide_geyser'  // 第7界专属·潮汐水柱(2耐久实体)：撞击掀起高压水浪将同列上方普通怪冲退1格
+  | 'sand_vortex'  // 第8界专属·流沙漩涡(穿透)：穿过产生引力将3x3范围非首领怪聚向中心列
+  | 'tesla_coil'   // 第9界专属·超导磁暴塔(3耐久实体)：撞击向最近2名敌人劈下95%连锁闪电
+  | 'gravity_well';// 第10界专属·坍缩奇点井(穿透)：穿过增伤+28%并自动折向最近高危目标
 
 export interface BoardPropEntity {
   id: string;
@@ -107,6 +127,7 @@ export interface BoardPropEntity {
   maxHp: number;
   turnsLeft: number;      // 持续回合数
   linkedPropId?: string;  // 虫洞入口关联的出口ID
+  triggersThisTurn?: number; // 本回合已触发次数（防倍增门无限叠乘）
 }
 
 export interface SimBall {
@@ -124,12 +145,19 @@ export interface SimBall {
   specialUsed: boolean;
   piercedIds: Set<string>;
   clonedGateIds?: string[];    // 已触发过倍增门的机关ID
+  isCloneGateCopy?: boolean;   // 由倍增门复制生成的弹珠标记（禁止二次倍增）
+  portalUses?: number;         // 单球累计穿过空间虫洞次数（上限 2 次）
   portalCooldownMs?: number;   // 虫洞传送冷却保护，防止连续重复吸入
+  homingRedirects?: number;    // 追踪球/穿云箭撞墙诱导次数（上限 4 次）
+  prismHits?: number;          // 折射棱镜累计命中次数（超上限停止叠乘并导流）
   topReboundPrimed?: boolean;  // 暗影诡术师 ★5 顶壁折返穿盾必暴标记
   isRelicDragonShot?: boolean; // 永恒双龙星杖首尾双龙贯穿冲击波标记
   thunderBracerUsed?: boolean; // 雷铸护腕首次撞墙迸射电弧标记
   hasPropCrit?: boolean;       // 棱镜星核触发机关暴击加成标记
   hasPhantomCrit?: boolean;    // 幻影神行战靴穿门暴击加成标记
+  tempFrostEnchant?: boolean;  // 极寒冰墙赋予的本回合寒冰附魔标记
+  tempFireEnchant?: boolean;   // 熔岩喷口赋予的本回合烈焰附魔标记
+  gravityRedirected?: boolean; // 坍缩奇点井单球诱导标记（防重复拉扯）
   returning: boolean;
   active: boolean;
 }
@@ -161,6 +189,10 @@ export interface MonsterEntity {
   stoneSkinActive?: boolean;     // 石像鬼石化态 (减伤65%)
   blinkReady?: boolean;          // 暗影刺客本回合可瞬移1次
   escapeTurnsLeft?: number;      // 宝箱怪倒计时逃跑回合
+  frostArmorActive?: boolean;    // 寒骨亡魂初始霜甲免控减伤态
+  phaseParityHits?: number;      // 星辉棱卫受击奇偶计数
+  voidEvadeReady?: boolean;      // 虚空掠食者低血首次折跃闪避待命
+  isSpawnedMinion?: boolean;     // 亡语/召唤派生的次级单位标记（禁止无限套娃分裂）
   // 精英词缀与元素易伤状态
   isElite?: boolean;
   affixes?: EliteAffixId[];
@@ -205,6 +237,7 @@ export interface EnemyProjectileEntity {
   damage: number;
   chillsBall?: boolean;
   healTargetId?: string;
+  vampiricHealRatio?: number;
 }
 
 export interface WorldLootDrop {
@@ -217,12 +250,14 @@ export interface WorldLootDrop {
 }
 
 export type SkillArchetype = 'offense' | 'speed_tech' | 'survival' | 'mythic';
+export type SkillSchoolTag = 'frost' | 'fire' | 'thunder' | 'split' | 'pierce' | 'aegis';
 
 export interface SkillUpgradeDef {
   id: string;
   title: string;        // <= 5个汉字
   deltaChip: string;    // <= 8个汉字胶囊
-  subChip?: string;     // 可选副胶囊（或觉醒配方徽标，如“⚡+❄️ 觉醒合体”）
+  subChip?: string;     // 可选副胶囊
+  schoolTag?: SkillSchoolTag; // 流派构筑标签
   icon: string;
   archetype: SkillArchetype;
   isAwakeningCombo?: boolean;
@@ -292,6 +327,14 @@ export const MAX_INVENTORY_CAPACITY = 40;
 export type GearSlotId = 'staff' | 'robe' | 'ring' | 'crown' | 'bracer' | 'boots';
 export type GearTier = 1 | 2 | 3 | 4 | 5; // 1:优秀绿, 2:稀有蓝, 3:史诗紫, 4:传说金, 5:神话红
 
+export const GEAR_TIER_MAX_LEVEL: Record<GearTier, number> = {
+  1: 10,
+  2: 20,
+  3: 30,
+  4: 40,
+  5: 50,
+};
+
 export type GearSetId =
   | 'frost_soul'     // ❄️ 凛霜魂套 (2件:冰冻率+12%/生命+10% | 4件:命中冻结/碎甲溅射冰晶新星)
   | 'inferno_core'   // 🔥 熔核劫火套 (2件:爆炸灼烧+22%/攻击+8% | 4件:每3次爆破召唤熔火地裂)
@@ -314,12 +357,12 @@ export interface GearAffix {
 }
 
 export type RelicGearId =
-  | 'relic_staff_eternal'   // S级法杖：永恒双龙星杖 (首尾双龙大球贯穿+150%削韧)
+  | 'relic_staff_eternal'   // S级法杖：永恒双龙星杖 (首尾双龙大球伤害+35%·+100%削韧)
   | 'relic_robe_astral'     // S级法袍：星穹涅槃法袍 (过波回血10% + 锁血触发35%圣盾与全场冰封)
   | 'relic_ring_ouroboros'  // S级魔戒：衔尾蛇噬魔戒 (每15连击天降噬魔落雷+汲取6%奥义魔力)
-  | 'relic_crown_solstice'  // S级头冠：日月交辉圣冠 (开局充能+50% + 200%超载奥义返还40%魔力)
+  | 'relic_crown_solstice'  // S级头冠：日月交辉圣冠 (开局充能+50% + 200%超载奥义返还45%魔力)
   | 'relic_bracer_thunder'  // S级护腕：雷铸龙鳞护腕 (每颗球首次撞墙反弹迸射85%攻击连锁电弧)
-  | 'relic_boots_phantom';  // S级战靴：幻影神行战靴 (背刺+30% + 穿虫洞/倍增门后加速暴击+20%)
+  | 'relic_boots_phantom';  // S级战靴：幻影神行战靴 (背刺+25% + 穿虫洞/倍增门伤害+22%·暴击+20%)
 
 export interface GearItemData {
   uid: string;
@@ -350,7 +393,7 @@ export type TalentNodeId =
 export type TalentBranchId = 'destruction' | 'trickery' | 'guardian';
 
 export type TalentKeystoneId =
-  | 'keystone_overdrive'     // 毁灭基石【终焉超载】：飞行超3.5秒后弹珠进入狂暴超载，伤害+35%且削韧翻倍
+  | 'keystone_overdrive'     // 毁灭基石【终焉超载】：飞行超3.2秒后弹珠进入狂暴超载，伤害+35%且削韧翻倍
   | 'keystone_chain_bloom'   // 诡术基石【星轨裂变】：每回合首颗撞击机关或背刺的弹珠自动分裂1颗迷你奥术球
   | 'keystone_aegis_riposte';// 守护基石【圣盾反震】：回合结束若仍有护盾，下回合全弹暴击+20%并对前排震荡反伤
 
@@ -388,8 +431,8 @@ export type RunRelicId =
   | 'relic_frost_crown'      // ❄️ 永冻冰冠：冰冻概率额外+15%，对冰冻怪伤害+30%
   | 'relic_split_prism'      // ✨ 双生魔镜：分裂球与觉醒陨星额外多分裂+1颗迷你弹珠
   | 'relic_breaker_hammer'   // 🔨 碎星重锤：对首领韧性条削韧效率+60%，破防瘫痪增伤提升至205%
-  | 'relic_vampire_fang'     // 🩸 猩红圣爵：每击杀1名精英或8名普通怪恢复6%最大生命
-  | 'relic_mana_chalice'     // 🏆 星涌圣杯：奥义充能获取效率+35%，释放奥义后立回10%护盾
+  | 'relic_vampire_fang'     // 🩸 猩红圣爵：每击杀1名精英或6名普通怪恢复6%最大生命
+  | 'relic_mana_chalice'     // 🏆 星涌圣杯：奥义充能获取效率+35%，释放奥义后立回12%护盾
   | 'relic_portal_compass';  // 🧭 次元罗盘：每2波自动在棋盘铺设1对【空间虫洞】或【圣泉水晶】
 
 export interface ArcaneEventChoice {
@@ -593,9 +636,11 @@ export type TutorialStepId =
   | 'completed';
 
 export interface PersistentSave {
+  schemaVersion?: number; // 显式存档结构版本号（v5.0 为 5）
+  updatedAt?: number;     // 存档写入毫秒时间戳（用于原生存储与缓存双向比对）
   gold: number;
   gems: number;
-  crystals: number; // 🔮 秘术晶石 (用于升级法师、洗练装备、升级魔宠与法则基石)
+  crystals: number; // 秘术晶石
   unlockedChapter: number;
   selectedChapter: number;
   bestWaves: Record<number, number>;
@@ -612,16 +657,17 @@ export interface PersistentSave {
   talents: Record<TalentNodeId, number>;  // talentId -> level (0..30)
   unlockedKeystones?: TalentKeystoneId[]; // 已解锁的三系法则基石
 
-  // v4.0 多流派秘术法师与星界祈愿圣坛存档字段（全可选兼容旧存档与单测）
   activeMageId?: MageHeroId;
   mages?: Partial<Record<MageHeroId, OwnedMageState>>;
-  wishScrolls?: number;         // 📜 秘术祈愿券
-  astralEmbers?: number;        // ✨ 星辉余烬 (祈愿副产物，保底兑换法师魂晶或S级神装匣)
-  pityCounter?: number;         // 距离 50 抽传说 ★5 硬保底已垫抽数 (0..49)
+  wishScrolls?: number;         // 秘术祈愿券
+  astralEmbers?: number;        // 星辉余烬
+  pityCounter?: number;         // 50抽保底计数 (0..49)
   totalSummons?: number;
 
   discoveredCodexIds?: string[];
   claimedCodexIds?: string[];
+  seenTabUnlocks?: Array<'mages' | 'summon' | 'talents'>;
+  ch1MasteryShown?: boolean;
 
   tutorialStep: TutorialStepId;
   soundMuted: boolean;

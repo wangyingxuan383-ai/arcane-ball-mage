@@ -109,6 +109,8 @@ export const MageHeroRosterSheet: React.FC = () => {
   const [selectedId, setSelectedId] = useState<MageHeroId>(activeMageId);
   const [heroHopping, setHeroHopping] = useState(false);
   const [rosterToast, setRosterToast] = useState<string | null>(null);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const isSummonUnlocked = save.unlockedChapter >= 3 || (save.totalSummons ?? 0) > 0;
 
   const hopTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -198,7 +200,7 @@ export const MageHeroRosterSheet: React.FC = () => {
     if (ok) {
       soundDirector.playStarStamp(2);
       triggerMageHop();
-      showToast(`⚡ 已切换【${meta.name}】上场操控！`);
+      showToast(`已切换【${meta.name}】上场`);
     }
   };
 
@@ -220,7 +222,7 @@ export const MageHeroRosterSheet: React.FC = () => {
     if (res.ok) {
       soundDirector.playVictoryFanfare();
       triggerMageHop();
-      showToast(`🌟 升星觉醒成功！【${meta.name}】晋升至 ★${res.newStars}！`);
+      showToast(`升星成功：【${meta.name}】晋升至 ★${res.newStars}`);
     } else {
       soundDirector.playButtonDown();
       showToast(`魂晶不足，升至 ★${cur.stars + 1} 需 ${reqStarShards} 枚魂晶`);
@@ -233,7 +235,7 @@ export const MageHeroRosterSheet: React.FC = () => {
     if (res.ok) {
       soundDirector.playStarStamp(steps === 5 ? 3 : 1);
       triggerMageHop();
-      showToast(`⬆️ 【${meta.shortName}】连升 +${res.steps} 级，当前 Lv.${res.newLevel}/60！`);
+      showToast(`【${meta.shortName}】提升 +${res.steps} 级（Lv.${res.newLevel}/60）`);
     } else {
       soundDirector.playButtonDown();
       showToast('金币或秘术晶石不足，无法继续升级');
@@ -336,12 +338,15 @@ export const MageHeroRosterSheet: React.FC = () => {
                   {mMeta.shortName}
                 </span>
                 {mState.unlocked ? (
-                  <span className="mt-0.5 rounded bg-black/55 px-1 py-0.5 text-[8.5px] font-black text-amber-300">
+                  <span className="mt-0.5 whitespace-nowrap rounded bg-black/55 px-1 py-0.5 text-[8.5px] font-black text-amber-300">
                     ★{mState.stars}
                   </span>
                 ) : (
-                  <span className="mt-0.5 text-center text-[7.5px] leading-[1.12] font-extrabold text-sky-200/90">
-                    <span className="sc-emoji">🔒</span> 魂晶 {mState.shards}/{mMeta.unlockShards}
+                  <span className="mt-0.5 inline-flex items-center justify-center gap-0.5 whitespace-nowrap text-center text-[8px] leading-none font-extrabold text-sky-200/95">
+                    <span className="sc-emoji text-[8px]">🔒</span>
+                    <span>
+                      {mState.shards}/{mMeta.unlockShards}
+                    </span>
                   </span>
                 )}
               </div>
@@ -351,11 +356,11 @@ export const MageHeroRosterSheet: React.FC = () => {
       </div>
 
       {/* ====================================================================
-          2. SCROLLABLE DETAIL STACK (Stage + Playstyle + Ult + Star Nodes)
+          2. PRIMARY HERO STAGE + 2-LINE ULT SUMMARY + COLLAPSIBLE DETAILS
          ==================================================================== */}
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
         {/* ------------------------------------------------------------------
-            CARD A: SELECTED MAGE HERO STAGE CARD
+            CARD A: SELECTED MAGE HERO STAGE CARD + 2-LINE ULT SUMMARY
            ------------------------------------------------------------------ */}
         <section
           data-testid="mage-stage-card"
@@ -382,7 +387,7 @@ export const MageHeroRosterSheet: React.FC = () => {
               className="relative flex h-29 w-24 shrink-0 cursor-pointer flex-col items-center justify-end rounded-2xl border-2 border-white/15 bg-[#0b1024]/80 p-1.5 shadow-inner outline-none active:scale-96"
             >
               <span
-                className={`sc-pill-stroke absolute top-1 left-1 rounded-md border border-black/80 px-1 py-0.5 text-[8.5px] leading-none ${
+                className={`sc-pill-stroke absolute top-1 left-1 z-20 whitespace-nowrap rounded-md border border-black/80 px-1.5 py-0.5 text-[8.5px] leading-none ${
                   meta.rarity === 5
                     ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white'
                     : 'bg-gradient-to-r from-purple-600 to-indigo-600 text-amber-100'
@@ -432,7 +437,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                   data-testid="btn-mage-quick-inspect"
                   variant="slate"
                   size="icon"
-                  aria-label={`检视${meta.name}详情`}
+                  aria-label={`查看${meta.name}详情`}
                   onClick={() => openQuickInspect(`mage:${selectedId}`)}
                   className="min-h-[44px] min-w-[44px] shrink-0"
                   faceClassName="min-h-[38px] min-w-[44px] px-2 py-1"
@@ -460,50 +465,71 @@ export const MageHeroRosterSheet: React.FC = () => {
                 </span>
               </div>
 
-              {/* Deploy + Quick Level-Up / Unlock / Go-to-Summon Status Action */}
-              <div className="pt-0.5">
+              {/* Deploy + Quick Level-Up / Star-Up / Unlock / Go-to-Summon Status Action */}
+              <div className="flex flex-col gap-1.5 pt-0.5">
                 {cur.unlocked ? (
-                  <div className="flex items-center gap-1.5">
-                    {isDeployed ? (
-                      <div
-                        data-testid="btn-mage-active"
-                        className="flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-amber-300/80 bg-gradient-to-r from-[#065f46] via-[#047857] to-[#065f46] px-2 py-1.5 shadow-[0_3px_0_#022c22]"
-                      >
-                        <span className="sc-emoji text-xs">👑</span>
-                        <span className="sc-pill-stroke text-[11.5px] text-amber-200">
-                          当前上场操控中
-                        </span>
-                      </div>
-                    ) : (
-                      <JuicyButton
-                        data-testid="btn-select-mage"
-                        variant="green"
-                        size="sm"
-                        onClick={handleDeployMage}
-                        className="min-h-[44px] min-w-0 flex-1"
-                        faceClassName="min-h-[38px] px-2 py-1 whitespace-nowrap"
-                        labelClassName="gap-1 text-[11.5px] whitespace-nowrap"
-                      >
-                        <span className="sc-emoji text-xs">⚡</span>
-                        <span>切换上场操控</span>
-                      </JuicyButton>
-                    )}
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      {isDeployed ? (
+                        <div
+                          data-testid="btn-mage-active"
+                          className="flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-amber-300/80 bg-gradient-to-r from-[#065f46] via-[#047857] to-[#065f46] px-2 py-1.5 shadow-[0_3px_0_#022c22]"
+                        >
+                          <span className="sc-emoji text-xs">👑</span>
+                          <span className="sc-pill-stroke text-[11.5px] text-amber-200">
+                            当前上场操控中
+                          </span>
+                        </div>
+                      ) : (
+                        <JuicyButton
+                          data-testid="btn-select-mage"
+                          variant="green"
+                          size="sm"
+                          onClick={handleDeployMage}
+                          className="min-h-[44px] min-w-0 flex-1"
+                          faceClassName="min-h-[38px] px-2 py-1 whitespace-nowrap"
+                          labelClassName="gap-1 text-[11.5px] whitespace-nowrap"
+                        >
+                          <span className="sc-emoji text-xs">⚡</span>
+                          <span>切换上场</span>
+                        </JuicyButton>
+                      )}
 
-                    {cur.level < 60 && (
+                      {cur.level < 60 && (
+                        <JuicyButton
+                          data-testid="btn-quick-levelup-mage"
+                          variant={step1Preview.affordableSteps > 0 ? 'blue' : 'slate'}
+                          size="sm"
+                          onClick={() => handleLevelUp(1)}
+                          className="min-h-[44px] shrink-0"
+                          faceClassName="min-h-[38px] px-2.5 py-1 whitespace-nowrap"
+                          labelClassName="gap-1 text-xs whitespace-nowrap"
+                        >
+                          <span className="sc-emoji text-xs">⬆️</span>
+                          <span>升级</span>
+                        </JuicyButton>
+                      )}
+                    </div>
+
+                    {canAwakenStarNow && (
                       <JuicyButton
-                        data-testid="btn-quick-levelup-mage"
-                        variant={step1Preview.affordableSteps > 0 ? 'blue' : 'slate'}
+                        data-testid={
+                          detailsExpanded ? 'btn-quick-awaken-star' : 'btn-awaken-mage-star'
+                        }
+                        variant="gold"
                         size="sm"
-                        onClick={() => handleLevelUp(1)}
-                        className="min-h-[44px] shrink-0"
-                        faceClassName="min-h-[38px] px-2.5 py-1 whitespace-nowrap"
+                        onClick={handleAwakenStar}
+                        className="min-h-[42px] w-full"
+                        faceClassName="min-h-[36px] px-2.5 py-1 whitespace-nowrap"
                         labelClassName="gap-1 text-xs whitespace-nowrap"
                       >
-                        <span className="sc-emoji text-xs">⬆️</span>
-                        <span>升级</span>
+                        <span className="sc-emoji text-xs">🌟</span>
+                        <span>
+                          升星 ★{cur.stars}➔★{cur.stars + 1} ({cur.shards}/{reqStarShards})
+                        </span>
                       </JuicyButton>
                     )}
-                  </div>
+                  </>
                 ) : canUnlockNow ? (
                   <JuicyButton
                     data-testid="btn-unlock-mage"
@@ -516,7 +542,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                   >
                     <span className="sc-emoji">🔓</span>
                     <span>
-                      消耗魂晶唤醒 ({cur.shards}/{meta.unlockShards})
+                      解锁 ({cur.shards}/{meta.unlockShards})
                     </span>
                   </JuicyButton>
                 ) : (
@@ -525,6 +551,12 @@ export const MageHeroRosterSheet: React.FC = () => {
                     variant="purple"
                     size="sm"
                     onClick={() => {
+                      soundDirector.unlock();
+                      if (!isSummonUnlocked) {
+                        soundDirector.playButtonDown();
+                        showToast('通关第 2 章解锁【星界祈愿】');
+                        return;
+                      }
                       soundDirector.playButtonUp();
                       setActiveTab('summon');
                     }}
@@ -534,353 +566,402 @@ export const MageHeroRosterSheet: React.FC = () => {
                   >
                     <span className="sc-emoji">🔮</span>
                     <span>
-                      前往星界圣坛祈愿 (魂晶 {cur.shards}/{meta.unlockShards})
+                      前往祈愿获取 (魂晶 {cur.shards}/{meta.unlockShards})
                     </span>
                   </JuicyButton>
                 )}
               </div>
             </div>
           </div>
-        </section>
 
-        {/* ------------------------------------------------------------------
-            CARD B: 流派发射机制 & 初始专属魔球 + 克制首领卡
-           ------------------------------------------------------------------ */}
-        <section
-          data-testid="mage-playstyle-card"
-          className="shrink-0 rounded-2xl border-2 border-[#23305a] bg-[#121933]/95 p-2.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-1">
-            <div className="flex items-center gap-1.5">
-              <span className="sc-emoji text-sm">🎯</span>
-              <h3 className="sc-text-stroke text-xs text-sky-200">
-                流派发射机制 · {meta.launchStyleTitle}
-              </h3>
-            </div>
-            <div className="flex items-center gap-1">
-              <span className="sc-pill-stroke rounded-full border border-sky-400/50 bg-sky-950/80 px-2 py-0.5 text-[9.5px] text-cyan-200">
-                射速间隔 {meta.launchIntervalMs}ms
-              </span>
-              {meta.aimExtraBounces > 0 && (
-                <span className="sc-pill-stroke rounded-full border border-purple-400/60 bg-purple-950/80 px-2 py-0.5 text-[9.5px] text-purple-200">
-                  瞄准+{meta.aimExtraBounces}段反射
+          {/* Crisp 2-Line Exclusive Ultimate Summary Card */}
+          <div
+            data-testid="mage-ult-summary-card"
+            className="relative z-10 mt-2.5 rounded-xl border border-amber-400/40 bg-[#0d132b]/90 px-2.5 py-2"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1 text-xs">
+                <span className="sc-emoji text-xs">{meta.ultIcon}</span>
+                <span className="sc-pill-stroke text-amber-200">
+                  专属奥义 · {meta.ultName}
                 </span>
-              )}
-            </div>
-          </div>
-
-          <p className="mt-1 text-[11px] leading-snug font-bold text-slate-200">
-            {renderEmojiSafeText(meta.launchStyleDesc)}
-          </p>
-
-          {/* Starter Exclusive Balls Row */}
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/10 bg-[#0b1022]/90 px-2.5 py-1.5">
-            <div className="flex items-center gap-1">
-              <span className="sc-emoji text-xs">🔮</span>
-              <span className="sc-pill-stroke text-[10.5px] text-amber-200">
-                {meta.starterBallsDesc}
+              </span>
+              <span className="sc-pill-stroke whitespace-nowrap rounded-full border border-sky-400/40 bg-sky-950/75 px-2 py-0.5 text-[9.5px] text-sky-200">
+                100% 释放 / 200% 超载
               </span>
             </div>
-
-            <div className="flex flex-wrap items-center gap-1">
-              {starterExtraBalls.length > 0 ? (
-                starterExtraBalls.map((bKind, idx) => {
-                  const bMeta = BALL_MINI_META[bKind];
-                  return (
-                    <button
-                      key={`${bKind}_${idx}`}
-                      type="button"
-                      onClick={() => openQuickInspect(`ball:${bKind}`)}
-                      className="relative inline-flex min-h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-sky-400/45 bg-[#162244] px-2.5 py-0.5 text-[10px] after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95"
-                    >
-                      <span className="sc-emoji text-[10px]">{bMeta.icon}</span>
-                      <span className="sc-pill-stroke text-white">{bMeta.name}</span>
-                    </button>
-                  );
-                })
-              ) : (
-                <span className="text-[10px] font-bold text-slate-300">
-                  升至★2解锁开局专属追踪狙击球
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Strong Against Bosses Row */}
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-950/30 px-2.5 py-1.5">
-            <span className="sc-pill-stroke text-[10px] text-emerald-300">
-              <span className="sc-emoji">👑</span> 流派克制首领 (+25% 伤害)：
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {meta.strongAgainstBosses.map((bossKind) => {
-                const boss = MONSTER_META[bossKind];
-                return (
-                  <button
-                    key={bossKind}
-                    type="button"
-                    data-testid={`mage-counter-boss-${bossKind}`}
-                    onClick={() => openQuickInspect(`monster:${bossKind}`)}
-                    className="relative inline-flex min-h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/50 bg-[#111932] px-2 py-0.5 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95"
-                  >
-                    <img
-                      src={boss.spritePath}
-                      alt={boss.name}
-                      className="h-5 w-5 object-contain"
-                    />
-                    <span className="sc-pill-stroke text-[10px] text-amber-100">{boss.name}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <p className="mt-1 line-clamp-2 text-[11px] leading-snug font-bold text-slate-200">
+              {renderEmojiSafeText(meta.ultNormalDesc)}
+            </p>
           </div>
         </section>
 
-        {/* ------------------------------------------------------------------
-            CARD C: 唯一专属秘术奥义卡 (100% 标准释放 vs 200% 超载解放)
-           ------------------------------------------------------------------ */}
-        <section
-          data-testid="mage-ultimate-card"
-          className="shrink-0 rounded-2xl border-2 border-amber-400/50 bg-gradient-to-b from-[#1e1a3a] to-[#11142b] p-2.5"
+        {/* Collapsible Secondary Breakdown Toggle Button */}
+        <button
+          type="button"
+          data-testid="btn-toggle-mage-details"
+          aria-expanded={detailsExpanded}
+          onClick={() => {
+            soundDirector.unlock();
+            soundDirector.playButtonUp();
+            setDetailsExpanded((prev) => !prev);
+          }}
+          className="flex min-h-[44px] w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border-2 border-[#263462] bg-[#131b36]/95 px-3 py-2 text-xs font-extrabold text-sky-200 shadow-[0_3px_0_#090d1d] transition-transform active:scale-98"
         >
-          <div className="flex items-center justify-between gap-1">
-            <div className="flex items-center gap-1.5">
-              <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-amber-300/70 bg-black/60 text-sm">
-                <span className="sc-emoji">{meta.ultIcon}</span>
-              </span>
-              <h3 className="sc-text-stroke text-xs text-amber-200">
-                专属秘术奥义 · {meta.ultName}
-              </h3>
-            </div>
-            <span className="sc-pill-stroke rounded-full border border-fuchsia-400/50 bg-fuchsia-950/70 px-2 py-0.5 text-[9.5px] text-fuchsia-200">
-              双段魔力咏唱
-            </span>
-          </div>
+          {detailsExpanded ? (
+            <span>收起详情 ▴</span>
+          ) : (
+            <>
+              <span className="sc-emoji text-sm">📖</span>
+              <span>展开流派机制与升星详情 ▾</span>
+            </>
+          )}
+        </button>
 
-          <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            {/* 100% Standard Cast */}
-            <div className="rounded-xl border border-sky-400/45 bg-[#0c1631]/90 p-2">
-              <div className="mb-1 flex items-center justify-between">
-                <span className="sc-pill-stroke rounded-full bg-sky-600 px-2 py-0.5 text-[9.5px] text-white">
-                  100% 标准释放
-                </span>
-                <span className="text-[9.5px] font-extrabold text-sky-300">常驻满能即发</span>
-              </div>
-              <p className="text-[11px] leading-snug font-bold text-sky-100">
-                {renderEmojiSafeText(meta.ultNormalDesc)}
-              </p>
-            </div>
-
-            {/* 200% Overcharge Cast */}
-            <div className="rounded-xl border border-amber-400/65 bg-gradient-to-br from-[#2c1912]/90 to-[#1f1128]/95 p-2">
-              <div className="mb-1 flex items-center justify-between">
-                <span className="sc-pill-stroke rounded-full bg-gradient-to-r from-amber-500 to-rose-600 px-2 py-0.5 text-[9.5px] text-white">
-                  200% 超载解放
-                </span>
-                <span className="text-[9.5px] font-extrabold text-amber-300">双倍蓄能破界</span>
-              </div>
-              <p className="text-[11px] leading-snug font-bold text-amber-100">
-                {renderEmojiSafeText(meta.ultOverchargeDesc)}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* ------------------------------------------------------------------
-            CARD D: ★1 ➔ ★5 魂晶升星质变节点 & 升级/升星培养面板
-           ------------------------------------------------------------------ */}
-        <section
-          data-testid="mage-star-nodes-card"
-          className="shrink-0 rounded-2xl border-2 border-[#293563] bg-[#111831]/95 p-2.5"
-        >
-          <div className="mb-1.5 flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <Star3DIcon size={18} lit={true} uid={`mage_star_hdr_${selectedId}`} />
-              <h3 className="sc-text-stroke text-xs text-amber-200">
-                ★1 ➔ ★5 魂晶升星质变节点
-              </h3>
-            </div>
-            <span className="sc-pill-stroke rounded-full bg-black/55 px-2 py-0.5 text-[10px] text-amber-300">
-              当前觉醒 ★{cur.stars}/5
-            </span>
-          </div>
-
-          {/* 5 Star Milestone Rows */}
-          <div className="flex flex-col gap-1">
-            {meta.starNodes.map((nodeDesc, idx) => {
-              const starNum = (idx + 1) as 1 | 2 | 3 | 4 | 5;
-              const isLit = cur.unlocked && cur.stars >= starNum;
-              const isNextTarget =
-                (cur.unlocked && starNum === cur.stars + 1) || (!cur.unlocked && starNum === 1);
-
-              return (
-                <div
-                  key={starNum}
-                  data-testid={`mage-star-node-${starNum}`}
-                  className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[11px] transition-colors ${
-                    isLit
-                      ? 'border-emerald-400/55 bg-emerald-950/40 text-emerald-100'
-                      : isNextTarget
-                        ? 'border-amber-300/80 bg-amber-950/45 text-amber-100 shadow-[0_0_10px_rgba(251,191,36,0.2)]'
-                        : 'border-white/10 bg-[#0b1020]/75 text-slate-400'
-                  }`}
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <Star3DIcon
-                      size={15}
-                      lit={isLit}
-                      uid={`node_${selectedId}_${starNum}`}
-                    />
-                    <span className="leading-snug font-bold">
-                      {renderEmojiSafeText(nodeDesc)}
-                    </span>
-                  </div>
-
-                  {isLit ? (
-                    <span className="sc-pill-stroke shrink-0 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[9px] text-white">
-                      已激活
-                    </span>
-                  ) : isNextTarget ? (
-                    <span className="sc-pill-stroke shrink-0 rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] text-white">
-                      下一阶突破
-                    </span>
-                  ) : (
-                    <span className="shrink-0 text-[9.5px] font-bold text-slate-500">
-                      ★{starNum}
+        {detailsExpanded && (
+          <div className="flex flex-col gap-2">
+            {/* ------------------------------------------------------------------
+                CARD B: 流派发射机制 & 初始专属魔球 + 克制首领卡
+               ------------------------------------------------------------------ */}
+            <section
+              data-testid="mage-playstyle-card"
+              className="shrink-0 rounded-2xl border-2 border-[#23305a] bg-[#121933]/95 p-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="sc-emoji text-sm">🎯</span>
+                  <h3 className="sc-text-stroke text-xs text-sky-200">
+                    流派发射机制 · {meta.launchStyleTitle}
+                  </h3>
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className="sc-pill-stroke rounded-full border border-sky-400/50 bg-sky-950/80 px-2 py-0.5 text-[9.5px] text-cyan-200">
+                    射速间隔 {meta.launchIntervalMs}ms
+                  </span>
+                  {meta.aimExtraBounces > 0 && (
+                    <span className="sc-pill-stroke rounded-full border border-purple-400/60 bg-purple-950/80 px-2 py-0.5 text-[9.5px] text-purple-200">
+                      瞄准+{meta.aimExtraBounces}段反射
                     </span>
                   )}
                 </div>
-              );
-            })}
-          </div>
+              </div>
 
-          {/* Soul Shard Progress Bar + Awaken Star CTA */}
-          <div className="mt-2.5 rounded-xl border border-sky-400/35 bg-[#0a0f22]/95 p-2">
-            {cur.unlocked && cur.stars >= 5 ? (
-              <div className="flex items-center justify-between gap-2">
+              <p className="mt-1 text-[11px] leading-snug font-bold text-slate-200">
+                {renderEmojiSafeText(meta.launchStyleDesc)}
+              </p>
+
+              {/* Starter Exclusive Balls Row */}
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/10 bg-[#0b1022]/90 px-2.5 py-1.5">
+                <div className="flex items-center gap-1">
+                  <span className="sc-emoji text-xs">🔮</span>
+                  <span className="sc-pill-stroke text-[10.5px] text-amber-200">
+                    {meta.starterBallsDesc}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {starterExtraBalls.length > 0 ? (
+                    starterExtraBalls.map((bKind, idx) => {
+                      const bMeta = BALL_MINI_META[bKind];
+                      return (
+                        <button
+                          key={`${bKind}_${idx}`}
+                          type="button"
+                          onClick={() => openQuickInspect(`ball:${bKind}`)}
+                          className="relative inline-flex min-h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-sky-400/45 bg-[#162244] px-2.5 py-0.5 text-[10px] after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95"
+                        >
+                          <span className="sc-emoji text-[10px]">{bMeta.icon}</span>
+                          <span className="sc-pill-stroke text-white">{bMeta.name}</span>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <span className="text-[10px] font-bold text-slate-300">
+                      升至★2解锁开局专属追踪狙击球
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Strong Against Bosses Row */}
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-950/30 px-2.5 py-1.5">
+                <span className="sc-pill-stroke text-[10px] text-emerald-300">
+                  <span className="sc-emoji">👑</span> 克制首领 (+25% 伤害)：
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {meta.strongAgainstBosses.map((bossKind) => {
+                    const boss = MONSTER_META[bossKind];
+                    return (
+                      <button
+                        key={bossKind}
+                        type="button"
+                        data-testid={`mage-counter-boss-${bossKind}`}
+                        onClick={() => openQuickInspect(`monster:${bossKind}`)}
+                        className="relative inline-flex min-h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/50 bg-[#111932] px-2 py-0.5 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95"
+                      >
+                        <img
+                          src={boss.spritePath}
+                          alt={boss.name}
+                          className="h-5 w-5 object-contain"
+                        />
+                        <span className="sc-pill-stroke text-[10px] text-amber-100">
+                          {boss.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+
+            {/* ------------------------------------------------------------------
+                CARD C: 专属奥义完整说明 (100% 标准释放 vs 200% 超载解放)
+               ------------------------------------------------------------------ */}
+            <section
+              data-testid="mage-ultimate-card"
+              className="shrink-0 rounded-2xl border-2 border-amber-400/50 bg-gradient-to-b from-[#1e1a3a] to-[#11142b] p-2.5"
+            >
+              <div className="flex items-center justify-between gap-1">
                 <div className="flex items-center gap-1.5">
-                  <SoulShardIcon size={18} />
-                  <span className="sc-pill-stroke text-xs text-amber-300">
-                    ★5 传世圆满觉醒（剩余魂晶 {cur.shards}）
+                  <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-amber-300/70 bg-black/60 text-sm">
+                    <span className="sc-emoji">{meta.ultIcon}</span>
                   </span>
+                  <h3 className="sc-text-stroke text-xs text-amber-200">
+                    奥义详情 · {meta.ultName}
+                  </h3>
                 </div>
-                <span className="sc-pill-stroke rounded-full border border-amber-300 bg-amber-600/80 px-2.5 py-0.5 text-[10px] text-white">
-                  MAX 满星
+                <span className="sc-pill-stroke rounded-full border border-fuchsia-400/50 bg-fuchsia-950/70 px-2 py-0.5 text-[9.5px] text-fuchsia-200">
+                  双段蓄能
                 </span>
               </div>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between text-[10.5px]">
-                  <span className="inline-flex items-center gap-1 font-extrabold text-sky-200">
-                    <SoulShardIcon size={15} />
-                    <span>
-                      {meta.shortName}魂晶进度：{cur.shards} /{' '}
-                      {cur.unlocked ? reqStarShards : meta.unlockShards}
+
+              <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {/* 100% Standard Cast */}
+                <div className="rounded-xl border border-sky-400/45 bg-[#0c1631]/90 p-2">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="sc-pill-stroke rounded-full bg-sky-600 px-2 py-0.5 text-[9.5px] text-white">
+                      100% 标准释放
                     </span>
-                  </span>
-                  <span className="font-bold text-amber-200">
-                    {cur.unlocked
-                      ? `升星后 +${meta.atkPerStar}攻 / +${meta.hpPerStar}血`
-                      : '集齐魂晶即可唤醒入队'}
-                  </span>
+                    <span className="text-[9.5px] font-extrabold text-sky-300">满 100% 可释放</span>
+                  </div>
+                  <p className="text-[11px] leading-snug font-bold text-sky-100">
+                    {renderEmojiSafeText(meta.ultNormalDesc)}
+                  </p>
                 </div>
 
-                <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-black bg-[#151d38] p-0.5">
-                  <div
-                    style={{
-                      width: `${Math.min(
-                        100,
-                        Math.max(
-                          4,
-                          (cur.shards /
-                            Math.max(1, cur.unlocked ? reqStarShards : meta.unlockShards)) *
+                {/* 200% Overcharge Cast */}
+                <div className="rounded-xl border border-amber-400/65 bg-gradient-to-br from-[#2c1912]/90 to-[#1f1128]/95 p-2">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="sc-pill-stroke rounded-full bg-gradient-to-r from-amber-500 to-rose-600 px-2 py-0.5 text-[9.5px] text-white">
+                      200% 超载解放
+                    </span>
+                    <span className="text-[9.5px] font-extrabold text-amber-300">满 200% 强化</span>
+                  </div>
+                  <p className="text-[11px] leading-snug font-bold text-amber-100">
+                    {renderEmojiSafeText(meta.ultOverchargeDesc)}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* ------------------------------------------------------------------
+                CARD D: ★1 ➔ ★5 魂晶升星节点 & 升级/升星培养面板
+               ------------------------------------------------------------------ */}
+            <section
+              data-testid="mage-star-nodes-card"
+              className="shrink-0 rounded-2xl border-2 border-[#293563] bg-[#111831]/95 p-2.5"
+            >
+              <div className="mb-1.5 flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Star3DIcon size={18} lit={true} uid={`mage_star_hdr_${selectedId}`} />
+                  <h3 className="sc-text-stroke text-xs text-amber-200">
+                    ★1 ➔ ★5 升星节点
+                  </h3>
+                </div>
+                <span className="sc-pill-stroke rounded-full bg-black/55 px-2 py-0.5 text-[10px] text-amber-300">
+                  当前 ★{cur.stars}/5
+                </span>
+              </div>
+
+              {/* 5 Star Milestone Rows */}
+              <div className="flex flex-col gap-1">
+                {meta.starNodes.map((nodeDesc, idx) => {
+                  const starNum = (idx + 1) as 1 | 2 | 3 | 4 | 5;
+                  const isLit = cur.unlocked && cur.stars >= starNum;
+                  const isNextTarget =
+                    (cur.unlocked && starNum === cur.stars + 1) || (!cur.unlocked && starNum === 1);
+
+                  return (
+                    <div
+                      key={starNum}
+                      data-testid={`mage-star-node-${starNum}`}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-[11px] transition-colors ${
+                        isLit
+                          ? 'border-emerald-400/55 bg-emerald-950/40 text-emerald-100'
+                          : isNextTarget
+                            ? 'border-amber-300/80 bg-amber-950/45 text-amber-100 shadow-[0_0_10px_rgba(251,191,36,0.2)]'
+                            : 'border-white/10 bg-[#0b1020]/75 text-slate-400'
+                      }`}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <Star3DIcon
+                          size={15}
+                          lit={isLit}
+                          uid={`node_${selectedId}_${starNum}`}
+                        />
+                        <span className="leading-snug font-bold">
+                          {renderEmojiSafeText(nodeDesc)}
+                        </span>
+                      </div>
+
+                      {isLit ? (
+                        <span className="sc-pill-stroke shrink-0 rounded-full bg-emerald-600/90 px-1.5 py-0.5 text-[9px] text-white">
+                          已激活
+                        </span>
+                      ) : isNextTarget ? (
+                        <span className="sc-pill-stroke shrink-0 rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] text-white">
+                          下一阶
+                        </span>
+                      ) : (
+                        <span className="shrink-0 text-[9.5px] font-bold text-slate-500">
+                          ★{starNum}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Soul Shard Progress Bar + Awaken Star CTA */}
+              <div className="mt-2.5 rounded-xl border border-sky-400/35 bg-[#0a0f22]/95 p-2">
+                {cur.unlocked && cur.stars >= 5 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <SoulShardIcon size={18} />
+                      <span className="sc-pill-stroke text-xs text-amber-300">
+                        已达 ★5 满星（剩余魂晶 {cur.shards}）
+                      </span>
+                    </div>
+                    <span className="sc-pill-stroke rounded-full border border-amber-300 bg-amber-600/80 px-2.5 py-0.5 text-[10px] text-white">
+                      MAX 满星
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between text-[10.5px]">
+                      <span className="inline-flex items-center gap-1 font-extrabold text-sky-200">
+                        <SoulShardIcon size={15} />
+                        <span>
+                          {meta.shortName}魂晶：{cur.shards} /{' '}
+                          {cur.unlocked ? reqStarShards : meta.unlockShards}
+                        </span>
+                      </span>
+                      <span className="font-bold text-amber-200">
+                        {cur.unlocked
+                          ? `升星后 +${meta.atkPerStar}攻 / +${meta.hpPerStar}血`
+                          : '集齐魂晶可解锁'}
+                      </span>
+                    </div>
+
+                    <div className="relative h-2.5 w-full overflow-hidden rounded-full border border-black bg-[#151d38] p-0.5">
+                      <div
+                        style={{
+                          width: `${Math.min(
                             100,
-                        ),
-                      )}%`,
-                    }}
-                    className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] via-[#a855f7] to-[#facc15] transition-all duration-300"
-                  />
-                </div>
+                            Math.max(
+                              4,
+                              (cur.shards /
+                                Math.max(1, cur.unlocked ? reqStarShards : meta.unlockShards)) *
+                                100,
+                            ),
+                          )}%`,
+                        }}
+                        className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] via-[#a855f7] to-[#facc15] transition-all duration-300"
+                      />
+                    </div>
 
-                {cur.unlocked ? (
-                  <JuicyButton
-                    data-testid="btn-awaken-mage-star"
-                    variant={canAwakenStarNow ? 'gold' : 'slate'}
-                    size="sm"
-                    disabled={!canAwakenStarNow}
-                    onClick={handleAwakenStar}
-                    className="mt-0.5 w-full"
-                    faceClassName="min-h-[40px] px-3 py-1"
-                    labelClassName="text-xs"
-                  >
-                    <span className="sc-emoji">🌟</span>
-                    <span>
-                      升星觉醒 (★{cur.stars} ➔ ★{cur.stars + 1} · 需 {reqStarShards} 魂晶)
-                    </span>
-                  </JuicyButton>
-                ) : null}
+                    {cur.unlocked ? (
+                      <JuicyButton
+                        data-testid="btn-awaken-mage-star"
+                        variant={canAwakenStarNow ? 'gold' : 'slate'}
+                        size="sm"
+                        disabled={!canAwakenStarNow}
+                        onClick={handleAwakenStar}
+                        className="mt-0.5 w-full"
+                        faceClassName="min-h-[40px] px-3 py-1"
+                        labelClassName="text-xs"
+                      >
+                        <span className="sc-emoji">🌟</span>
+                        <span>
+                          升星 (★{cur.stars} ➔ ★{cur.stars + 1} · 需 {reqStarShards} 魂晶)
+                        </span>
+                      </JuicyButton>
+                    ) : null}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Mage Level Up Buttons (+1 Level & +5 Levels with exact Gold & Crystal cost) */}
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            <JuicyButton
-              data-testid="btn-levelup-mage-1"
-              variant={cur.unlocked && step1Preview.affordableSteps > 0 ? 'blue' : 'slate'}
-              size="sm"
-              disabled={!cur.unlocked || cur.level >= 60 || step1Preview.affordableSteps === 0}
-              onClick={() => handleLevelUp(1)}
-              className="min-h-[52px] w-full"
-              faceClassName="min-h-[46px] px-2 py-1"
-              labelClassName="flex-col !gap-0.5"
-            >
-              <span className="inline-flex items-center gap-1 text-xs">
-                <span className="sc-emoji">⬆️</span>
-                <span>{cur.level >= 60 ? '已满级 Lv.60' : '升级'}</span>
-              </span>
-              {cur.level < 60 && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-black/45 px-2 py-0.5 text-[10px] text-amber-200">
-                  <span className="inline-flex items-center gap-0.5">
-                    <CoinIcon size={12} />
-                    <span>{step1Preview.gold}</span>
+              {/* Mage Level Up Buttons (+1 Level & +5 Levels with exact Gold & Crystal cost) */}
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <JuicyButton
+                  data-testid="btn-levelup-mage-1"
+                  variant={cur.unlocked && step1Preview.affordableSteps > 0 ? 'blue' : 'slate'}
+                  size="sm"
+                  disabled={!cur.unlocked || cur.level >= 60 || step1Preview.affordableSteps === 0}
+                  onClick={() => handleLevelUp(1)}
+                  className="min-h-[52px] w-full"
+                  faceClassName="min-h-[46px] px-2 py-1"
+                  labelClassName="flex-col !gap-0.5"
+                >
+                  <span className="inline-flex items-center gap-1 text-xs">
+                    <span className="sc-emoji">⬆️</span>
+                    <span>{cur.level >= 60 ? '已满级 Lv.60' : '升级'}</span>
                   </span>
-                  <span className="inline-flex items-center gap-0.5 text-fuchsia-200">
-                    <CrystalIcon size={12} />
-                    <span>{step1Preview.crystals}</span>
-                  </span>
-                </span>
-              )}
-            </JuicyButton>
+                  {cur.level < 60 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-black/45 px-2 py-0.5 text-[10px] text-amber-200">
+                      <span className="inline-flex items-center gap-0.5">
+                        <CoinIcon size={12} />
+                        <span>{step1Preview.gold}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-fuchsia-200">
+                        <CrystalIcon size={12} />
+                        <span>{step1Preview.crystals}</span>
+                      </span>
+                    </span>
+                  )}
+                </JuicyButton>
 
-            <JuicyButton
-              data-testid="btn-levelup-mage-5"
-              variant={cur.unlocked && step5Preview.affordableSteps > 0 ? 'purple' : 'slate'}
-              size="sm"
-              disabled={!cur.unlocked || cur.level >= 60 || step5Preview.affordableSteps === 0}
-              onClick={() => handleLevelUp(5)}
-              className="min-h-[52px] w-full"
-              faceClassName="min-h-[46px] px-2 py-1"
-              labelClassName="flex-col !gap-0.5"
-            >
-              <span className="inline-flex items-center gap-1 text-xs">
-                <span className="sc-emoji">⚡</span>
-                <span>{cur.level >= 60 ? '已满级 Lv.60' : '连升5级'}</span>
-              </span>
-              {cur.level < 60 && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-black/45 px-2 py-0.5 text-[10px] text-amber-200">
-                  <span className="inline-flex items-center gap-0.5">
-                    <CoinIcon size={12} />
-                    <span>{step5Preview.gold}</span>
+                <JuicyButton
+                  data-testid="btn-levelup-mage-5"
+                  variant={cur.unlocked && step5Preview.affordableSteps > 0 ? 'purple' : 'slate'}
+                  size="sm"
+                  disabled={!cur.unlocked || cur.level >= 60 || step5Preview.affordableSteps === 0}
+                  onClick={() => handleLevelUp(5)}
+                  className="min-h-[52px] w-full"
+                  faceClassName="min-h-[46px] px-2 py-1"
+                  labelClassName="flex-col !gap-0.5"
+                >
+                  <span className="inline-flex items-center gap-1 text-xs">
+                    <span className="sc-emoji">⚡</span>
+                    <span>{cur.level >= 60 ? '已满级 Lv.60' : '连升5级'}</span>
                   </span>
-                  <span className="inline-flex items-center gap-0.5 text-fuchsia-200">
-                    <CrystalIcon size={12} />
-                    <span>{step5Preview.crystals}</span>
-                  </span>
-                </span>
-              )}
-            </JuicyButton>
+                  {cur.level < 60 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-black/45 px-2 py-0.5 text-[10px] text-amber-200">
+                      <span className="inline-flex items-center gap-0.5">
+                        <CoinIcon size={12} />
+                        <span>{step5Preview.gold}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-fuchsia-200">
+                        <CrystalIcon size={12} />
+                        <span>{step5Preview.crystals}</span>
+                      </span>
+                    </span>
+                  )}
+                </JuicyButton>
+              </div>
+            </section>
           </div>
-        </section>
+        )}
       </div>
     </div>
   );

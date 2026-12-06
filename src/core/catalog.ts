@@ -1,4 +1,5 @@
 import {
+  type BoardPropKind,
   CHAPTERS_PER_REALM,
   type ChapterModifierId,
   type GearItemData,
@@ -7,6 +8,7 @@ import {
   type MonsterKind,
   type PersistentSave,
   type PetId,
+  type SkillSchoolTag,
   type SkillUpgradeDef,
   type TalentNodeId,
   TOTAL_CAMPAIGN_CHAPTERS,
@@ -25,6 +27,8 @@ export interface RealmConfig {
   dioramaBgPath: string;
   primaryBossKind: MonsterKind;
   secondaryBossKind: MonsterKind;
+  signatureMonsterKind: MonsterKind;
+  signaturePropKind: BoardPropKind;
   themeColorHex: string;
   stageSuffixes: readonly string[];
   bossTitles: readonly [string, string, string, string];
@@ -38,6 +42,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch1.jpg',
     primaryBossKind: 'boss_minotaur',
     secondaryBossKind: 'boss_golem',
+    signatureMonsterKind: 'jailer_warden',
+    signaturePropKind: 'spike_grate',
     themeColorHex: '#f59e0b',
     stageSuffixes: [
       '苔石入口', '火把前哨', '铁栅囚室', '碎骨甬道', '断剑大厅',
@@ -54,6 +60,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch2.jpg',
     primaryBossKind: 'boss_dragon',
     secondaryBossKind: 'boss_lich',
+    signatureMonsterKind: 'frost_revenant',
+    signaturePropKind: 'ice_wall',
     themeColorHex: '#38bdf8',
     stageSuffixes: [
       '霜风墓道', '冰封石棺', '寒雾祭坛', '白骨长阶', '永冻冥河',
@@ -70,6 +78,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch3.jpg',
     primaryBossKind: 'boss_minotaur',
     secondaryBossKind: 'boss_golem',
+    signatureMonsterKind: 'magma_beetle',
+    signaturePropKind: 'lava_vent',
     themeColorHex: '#fb7185',
     stageSuffixes: [
       '赤铁矿口', '硫磺烟道', '熔岩吊桥', '火蝠巢窟', '锻火熔炉',
@@ -86,6 +96,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch4.jpg',
     primaryBossKind: 'boss_dragon',
     secondaryBossKind: 'boss_golem',
+    signatureMonsterKind: 'thorn_treant',
+    signaturePropKind: 'vine_snare',
     themeColorHex: '#34d399',
     stageSuffixes: [
       '古藤山门', '萤火石阶', '翡翠水庭', '毒雾回廊', '树灵神龛',
@@ -102,6 +114,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch5.jpg',
     primaryBossKind: 'boss_lich',
     secondaryBossKind: 'boss_dragon',
+    signatureMonsterKind: 'blood_cultist',
+    signaturePropKind: 'blood_altar',
     themeColorHex: '#c084fc',
     stageSuffixes: [
       '夜幕城门', '紫晶长廊', '暗影尖塔', '亡灵书库', '血月回廊',
@@ -118,6 +132,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch6.jpg',
     primaryBossKind: 'boss_golem',
     secondaryBossKind: 'boss_dragon',
+    signatureMonsterKind: 'astral_sentinel',
+    signaturePropKind: 'star_mirror',
     themeColorHex: '#60a5fa',
     stageSuffixes: [
       '云海虹桥', '星盘前庭', '白金石廊', '辉光水晶', '天穹观测',
@@ -134,6 +150,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch7.jpg',
     primaryBossKind: 'boss_dragon',
     secondaryBossKind: 'boss_golem',
+    signatureMonsterKind: 'tide_siren',
+    signaturePropKind: 'tide_geyser',
     themeColorHex: '#2dd4bf',
     stageSuffixes: [
       '珊瑚断门', '夜明珠廊', '沉船墓场', '漩涡石阶', '深渊海沟',
@@ -150,6 +168,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch8.jpg',
     primaryBossKind: 'boss_pharaoh',
     secondaryBossKind: 'boss_minotaur',
+    signatureMonsterKind: 'sand_scarab',
+    signaturePropKind: 'sand_vortex',
     themeColorHex: '#facc15',
     stageSuffixes: [
       '狮身墓门', '流沙陷阱', '方尖碑林', '圣甲虫室', '黄金墓道',
@@ -166,6 +186,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch9.jpg',
     primaryBossKind: 'boss_golem',
     secondaryBossKind: 'boss_pharaoh',
+    signatureMonsterKind: 'clockwork_automaton',
+    signaturePropKind: 'tesla_coil',
     themeColorHex: '#38bdf8',
     stageSuffixes: [
       '蒸汽闸门', '齿轮大道', '铜管迷宫', '电弧塔楼', '活塞工坊',
@@ -182,6 +204,8 @@ export const REALM_CONFIGS: readonly RealmConfig[] = [
     dioramaBgPath: '/assets/diorama_ch10.jpg',
     primaryBossKind: 'boss_lich',
     secondaryBossKind: 'boss_pharaoh',
+    signatureMonsterKind: 'void_reaver',
+    signaturePropKind: 'gravity_well',
     themeColorHex: '#a855f7',
     stageSuffixes: [
       '破碎边界', '虚空浮石', '紫晶裂谷', '次元乱流', '星骸坟场',
@@ -245,13 +269,13 @@ export interface ChapterConfig {
   id: number;
   realmId: number;
   realmName: string;
-  stageIndexInRealm: number; // 1..20
+  stageIndexInRealm: number; // 1..10
   name: string;              // 如“苔石入口”
   fullTitle: string;         // 如“幽暗石牢 · 苔石入口”
   boardBgPath: string;
   dioramaBgPath: string;
-  maxWaves: number;          // 15 / 20 / 25 / 30 差异化波次节奏
-  paceTag: string;           // 如“⚡15波突袭” / “👑30波终章”
+  maxWaves: number;          // 第1章10波教学，后续章节 15 / 18 / 20 / 25 波节奏
+  paceTag: string;           // 如“⚡15波突袭” / “👑25波终章”
   modifierId: ChapterModifierId;
   bossKind: MonsterKind;
   bossName: string;
@@ -262,88 +286,194 @@ export interface ChapterConfig {
   clearCrystals: number;
 }
 
-export const MONSTER_META: Record<
-  MonsterKind,
-  { name: string; spritePath: string; tintColor: number; isBoss?: boolean }
-> = {
+export interface MonsterMetaDef {
+  name: string;
+  spritePath: string;
+  tintColor: number;
+  themeColorHex: string;
+  roleDesc: string;
+  isBoss?: boolean;
+}
+
+export const MONSTER_META: Record<MonsterKind, MonsterMetaDef> = {
   slime: {
     name: '绿晶史莱姆',
     spritePath: '/assets/sprites/sprite_slime.png',
     tintColor: 0x4ade80,
+    themeColorHex: '#4ade80',
+    roleDesc: '前排近战步兵，成群推进逼近底线',
   },
   archer: {
     name: '骷髅神射手',
     spritePath: '/assets/sprites/sprite_archer.png',
     tintColor: 0xf87171,
+    themeColorHex: '#f87171',
+    roleDesc: '后排远程射手，锁定瞄准发射冷箭',
   },
   orc_shield: {
     name: '持盾兽人卫',
     spritePath: '/assets/sprites/sprite_orc_shield.png',
     tintColor: 0xfbbf24,
+    themeColorHex: '#fbbf24',
+    roleDesc: '正面铁盾减伤70%，侧后受击承受背刺暴伤',
   },
   necromancer: {
     name: '暗影死灵师',
     spritePath: '/assets/sprites/sprite_necromancer.png',
     tintColor: 0xc084fc,
+    themeColorHex: '#c084fc',
+    roleDesc: '远程投射暗影法球，并周期召唤随从',
   },
   shaman: {
     name: '哥布林萨满',
     spritePath: '/assets/sprites/sprite_shaman.png',
     tintColor: 0x34d399,
+    themeColorHex: '#34d399',
+    roleDesc: '后排支援祭司，每2回合治疗受伤友军',
   },
   fire_bat: {
     name: '抱弹火蝠',
     spritePath: '/assets/sprites/sprite_fire_bat.png',
     tintColor: 0xfb923c,
+    themeColorHex: '#fb923c',
+    roleDesc: '高速突进飞蝠，被击杀时触发3×3殉爆',
   },
   frost_witch: {
     name: '寒霜女巫',
     spritePath: '/assets/sprites/sprite_frost_witch.png',
     tintColor: 0x38bdf8,
+    themeColorHex: '#38bdf8',
+    roleDesc: '远程发射寒冰箭，命中削减下回合发球数',
   },
   mimic_chest: {
     name: '贪婪宝箱怪',
     spritePath: '/assets/sprites/sprite_mimic_chest.png',
     tintColor: 0xfacc15,
+    themeColorHex: '#facc15',
+    roleDesc: '3回合后潜逃，限时击杀掉落丰厚财宝',
   },
   gargoyle: {
     name: '石像鬼魔卫',
     spritePath: '/assets/sprites/sprite_gargoyle.png',
     tintColor: 0x94a3b8,
+    themeColorHex: '#94a3b8',
+    roleDesc: '偶回合石化减伤65%，超导与钻头可破甲',
   },
   void_assassin: {
     name: '暗影瞬移客',
     spritePath: '/assets/sprites/sprite_void_assassin.png',
     tintColor: 0xa855f7,
+    themeColorHex: '#a855f7',
+    roleDesc: '每回合首次受击横移闪身，惧怕范围与激光',
+  },
+  jailer_warden: {
+    name: '黑铁狱卒',
+    spritePath: '/assets/sprites/sprite_jailer_warden.png',
+    tintColor: 0x94a3b8,
+    themeColorHex: '#94a3b8',
+    roleDesc: '幽暗石牢重铐守卫，受墙反弹珠伤害提升80%',
+  },
+  frost_revenant: {
+    name: '寒骨亡魂',
+    spritePath: '/assets/sprites/sprite_frost_revenant.png',
+    tintColor: 0x7dd3fc,
+    themeColorHex: '#7dd3fc',
+    roleDesc: '凛冬古墓霜甲亡魂，首击免控，火系与融化双倍克制',
+  },
+  magma_beetle: {
+    name: '熔核爆甲虫',
+    spritePath: '/assets/sprites/sprite_magma_beetle.png',
+    tintColor: 0xf97316,
+    themeColorHex: '#f97316',
+    roleDesc: '炽焰矿坑甲虫，半血狂暴加速，亡语喷溅余烬灼邻',
+  },
+  thorn_treant: {
+    name: '古藤树精',
+    spritePath: '/assets/sprites/sprite_thorn_treant.png',
+    tintColor: 0x34d399,
+    themeColorHex: '#34d399',
+    roleDesc: '迷雾神庙树卫，回合自愈已损生命，灼烧禁疗且承伤+60%',
+  },
+  blood_cultist: {
+    name: '猩红祭司',
+    spritePath: '/assets/sprites/sprite_blood_cultist.png',
+    tintColor: 0xfb7185,
+    themeColorHex: '#fb7185',
+    roleDesc: '永夜王座术士，远程发射汲血法球命中回复自身',
+  },
+  astral_sentinel: {
+    name: '星辉棱卫',
+    spritePath: '/assets/sprites/sprite_astral_sentinel.png',
+    tintColor: 0x60a5fa,
+    themeColorHex: '#60a5fa',
+    roleDesc: '星界浮岛构装体，偶次受击减伤55%，奇次或激光承伤160%',
+  },
+  tide_siren: {
+    name: '深渊海妖',
+    spritePath: '/assets/sprites/sprite_tide_siren.png',
+    tintColor: 0x2dd4bf,
+    themeColorHex: '#2dd4bf',
+    roleDesc: '深海沉城歌者，周期为邻怪套水盾，雷电与超导瞬破传导',
+  },
+  sand_scarab: {
+    name: '黄金圣甲虫',
+    spritePath: '/assets/sprites/sprite_sand_scarab.png',
+    tintColor: 0xfacc15,
+    themeColorHex: '#facc15',
+    roleDesc: '流沙王陵甲虫，亡语分裂残血小甲虫，范围爆炸一击清灭',
+  },
+  clockwork_automaton: {
+    name: '发条磁暴偶',
+    spritePath: '/assets/sprites/sprite_clockwork_automaton.png',
+    tintColor: 0x38bdf8,
+    themeColorHex: '#38bdf8',
+    roleDesc: '发条雷城机偶，受冰冻或破防时过载电爆震伤邻怪',
+  },
+  void_reaver: {
+    name: '虚空掠食者',
+    spritePath: '/assets/sprites/sprite_void_reaver.png',
+    tintColor: 0xc084fc,
+    themeColorHex: '#c084fc',
+    roleDesc: '虚空裂隙猎手，低血首次虚空闪避，范围轰炸与灼烧直击',
   },
   boss_minotaur: {
     name: '熔火牛头督军',
     spritePath: '/assets/sprites/sprite_boss_minotaur.png',
     tintColor: 0xef4444,
+    themeColorHex: '#ef4444',
+    roleDesc: '2×2碎岩重锤首领，半血狂怒投掷双炸药桶',
     isBoss: true,
   },
   boss_dragon: {
     name: '极寒冰霜骨龙',
     spritePath: '/assets/sprites/sprite_boss_dragon.png',
     tintColor: 0x38bdf8,
+    themeColorHex: '#38bdf8',
+    roleDesc: '2×2凛冬吐息首领，半血寒息减球并升起冰柱棱镜',
     isBoss: true,
   },
   boss_lich: {
     name: '永夜断罪巫妖王',
     spritePath: '/assets/sprites/sprite_boss_lich.png',
     tintColor: 0xa855f7,
+    themeColorHex: '#a855f7',
+    roleDesc: '2×2亡灵统御首领，半血召唤射手与萨满护法',
     isBoss: true,
   },
   boss_golem: {
     name: '星核泰坦巨像',
     spritePath: '/assets/sprites/sprite_boss_golem.png',
     tintColor: 0x38bdf8,
+    themeColorHex: '#38bdf8',
+    roleDesc: '2×2星核重甲首领，半血展开圣盾并构筑石柱棱镜阵',
     isBoss: true,
   },
   boss_pharaoh: {
     name: '黄金不朽法老',
     spritePath: '/assets/sprites/sprite_boss_pharaoh.png',
     tintColor: 0xfacc15,
+    themeColorHex: '#facc15',
+    roleDesc: '2×2荒漠神罚首领，半血开启虫洞并召唤宝箱怪',
     isBoss: true,
   },
 };
@@ -357,6 +487,68 @@ const MODIFIER_ROTATION: readonly ChapterModifierId[] = [
   'shield_fortress',
 ];
 
+const CHAPTER_CURVE_ANCHORS: ReadonlyArray<{
+  ch: number;
+  hp: number;
+  atk: number;
+}> = [
+  { ch: 1, hp: 1.0, atk: 1.0 },
+  { ch: 2, hp: 3.65, atk: 2.05 },
+  { ch: 3, hp: 8.45, atk: 3.45 },
+  { ch: 4, hp: 9.4, atk: 3.62 },
+  { ch: 5, hp: 18.4, atk: 5.45 },
+  { ch: 8, hp: 29.5, atk: 7.2 },
+  { ch: 10, hp: 45.5, atk: 9.45 },
+  { ch: 13, hp: 62.0, atk: 11.4 },
+  { ch: 15, hp: 105.0, atk: 16.5 },
+  { ch: 20, hp: 242.0, atk: 32.5 },
+  { ch: 30, hp: 425.0, atk: 49.0 },
+  { ch: 33, hp: 448.0, atk: 52.0 },
+  { ch: 50, hp: 980.0, atk: 95.0 },
+  { ch: 80, hp: 2680.0, atk: 230.0 },
+  { ch: 100, hp: 3120.0, atk: 268.0 },
+];
+
+function computeCalibratedChapterMultipliers(
+  clampedId: number,
+  stageIdx: number,
+): { hpMult: number; atkMult: number } {
+  if (clampedId <= 1) {
+    return { hpMult: 1.0, atkMult: 1.0 };
+  }
+
+  // Exact match on explicit anchor chapters; intra-segment chapters get smooth monotonic interpolation
+  // with a milestone forward shift on stage 5 & stage 10 that strictly preserves f(id) < f(id+1).
+  const exact = CHAPTER_CURVE_ANCHORS.find((a) => a.ch === clampedId);
+  if (exact) {
+    return { hpMult: exact.hp, atkMult: exact.atk };
+  }
+
+  let lo = CHAPTER_CURVE_ANCHORS[0]!;
+  let hi = CHAPTER_CURVE_ANCHORS[CHAPTER_CURVE_ANCHORS.length - 1]!;
+  for (let i = 0; i < CHAPTER_CURVE_ANCHORS.length - 1; i += 1) {
+    const a = CHAPTER_CURVE_ANCHORS[i]!;
+    const b = CHAPTER_CURVE_ANCHORS[i + 1]!;
+    if (clampedId > a.ch && clampedId < b.ch) {
+      lo = a;
+      hi = b;
+      break;
+    }
+  }
+
+  const stageShift =
+    stageIdx === 10 && clampedId + 0.42 < hi.ch
+      ? 0.42
+      : stageIdx === 5 && clampedId + 0.32 < hi.ch
+        ? 0.32
+        : 0;
+  const effCh = clampedId + stageShift;
+  const t = Math.max(0, Math.min(1, (effCh - lo.ch) / Math.max(1, hi.ch - lo.ch)));
+  const hpMult = Number((lo.hp + (hi.hp - lo.hp) * t).toFixed(2));
+  const atkMult = Number((lo.atk + (hi.atk - lo.atk) * t).toFixed(2));
+  return { hpMult, atkMult };
+}
+
 function buildSingleChapterConfig(id: number): ChapterConfig {
   const clampedId = Math.max(1, Math.min(TOTAL_CAMPAIGN_CHAPTERS, Math.floor(id)));
   const realmIdx = Math.min(
@@ -364,26 +556,30 @@ function buildSingleChapterConfig(id: number): ChapterConfig {
     Math.floor((clampedId - 1) / CHAPTERS_PER_REALM),
   );
   const realm = REALM_CONFIGS[realmIdx]!;
-  const stageIdx = ((clampedId - 1) % CHAPTERS_PER_REALM) + 1; // 1..20
+  const stageIdx = ((clampedId - 1) % CHAPTERS_PER_REALM) + 1; // 1..10
   const suffix = realm.stageSuffixes[stageIdx - 1] ?? `秘境第${stageIdx}层`;
 
-  // 差异化波次节奏：第1章作为可跳过引导序章保持20波；第2章起穿插15波突袭、20波标准、25波鏖战、30波终章！
-  let maxWaves = 20;
-  let paceTag = clampedId === 1 ? '🎓引导序章' : '20波标准';
-  if (clampedId > 1) {
-    if (stageIdx === 20) {
-      maxWaves = 30;
-      paceTag = '👑30波终章';
-    } else if (stageIdx === 10) {
-      maxWaves = 25;
-      paceTag = '💀25波鏖战';
-    } else if (stageIdx % 5 === 2) {
-      maxWaves = 15;
-      paceTag = '⚡15波突袭';
-    }
+  // 第1章为10波瞄准实战教学；第2章起按每界10关分配突袭、标准、守关与终章波次
+  let maxWaves = 18;
+  let paceTag = '⚔️18波标准';
+  if (clampedId === 1) {
+    maxWaves = 10;
+    paceTag = '🎓实战教学';
+  } else if (stageIdx === 10) {
+    maxWaves = 25;
+    paceTag = '👑25波终章';
+  } else if (stageIdx === 5) {
+    maxWaves = 20;
+    paceTag = '💀20波守关';
+  } else if (stageIdx === 2 || stageIdx === 7) {
+    maxWaves = 15;
+    paceTag = '⚡15波突袭';
+  } else if (stageIdx === 1) {
+    maxWaves = 18;
+    paceTag = '🧭新界首探';
   }
 
-  // 第 1 章保持无词缀纯净序章，第 2 章起即刻激活秘境词缀与互动机关！
+  // 第 1 章保持无词缀教学场地，第 2 章起激活秘境词缀与场地机关
   let modifierId: ChapterModifierId = 'none';
   if (clampedId === 2) {
     modifierId = 'prism_labyrinth';
@@ -393,63 +589,56 @@ function buildSingleChapterConfig(id: number): ChapterConfig {
     modifierId = MODIFIER_ROTATION[(clampedId * 5 + realmIdx) % MODIFIER_ROTATION.length]!;
   }
 
-  const speciesTitles: Partial<Record<MonsterKind, readonly [string, string, string, string]>> = {
-    boss_minotaur: ['熔火牛头督军', '碎岩重锤牛魔', '炼狱狂暴牛王', '深渊血蹄督军'],
+  const speciesTitles: Record<
+    'boss_minotaur' | 'boss_dragon' | 'boss_lich' | 'boss_golem' | 'boss_pharaoh',
+    readonly [string, string, string, string]
+  > = {
+    boss_minotaur: ['熔火牛头督军', '碎岩重锤牛魔', '炼狱狂暴牛王', '深牢狂暴牛魔王'],
     boss_dragon: ['极寒冰霜骨龙', '沧溟覆海魔龙', '凛冬霜翼古龙', '天穹冥焰龙皇'],
     boss_lich: ['永夜断罪巫妖', '霜魂守墓巫妖', '噬魂亡灵魔导', '永夜断罪巫妖王'],
     boss_golem: ['星核泰坦巨像', '黑铁符文巨像', '超载雷霆机神', '白金裁决巨神'],
-    boss_pharaoh: ['黄金不朽法老', '烈日神罚法老', '荒漠冥神法老', '黄金圣甲法老'],
+    boss_pharaoh: ['黄金不朽法老', '烈日神罚法老', '荒漠冥神法老', '太阳神阿蒙法老'],
   };
 
-  const allBosses: readonly MonsterKind[] = [
-    realm.primaryBossKind,
-    realm.secondaryBossKind,
+  const allBosses: readonly (
+    | 'boss_minotaur'
+    | 'boss_dragon'
+    | 'boss_golem'
+    | 'boss_pharaoh'
+    | 'boss_lich'
+  )[] = [
+    realm.primaryBossKind as 'boss_minotaur' | 'boss_dragon' | 'boss_golem' | 'boss_pharaoh' | 'boss_lich',
+    realm.secondaryBossKind as 'boss_minotaur' | 'boss_dragon' | 'boss_golem' | 'boss_pharaoh' | 'boss_lich',
     'boss_minotaur',
     'boss_dragon',
     'boss_golem',
     'boss_pharaoh',
     'boss_lich',
   ];
-  const bossKind: MonsterKind =
+  const bossKind =
     clampedId === 1
       ? 'boss_minotaur'
-      : stageIdx === 20
-        ? realm.primaryBossKind
-        : stageIdx % 5 === 0
-          ? realm.secondaryBossKind
+      : stageIdx === 10
+        ? (realm.primaryBossKind as keyof typeof speciesTitles)
+        : stageIdx === 5
+          ? (realm.secondaryBossKind as keyof typeof speciesTitles)
           : allBosses[(clampedId + realmIdx) % allBosses.length]!;
 
-  const bossTierIdx = Math.min(3, Math.floor((stageIdx - 1) / 5));
+  const bossTierIdx = Math.min(3, Math.floor((stageIdx - 1) / 3));
   const matchedTitles = speciesTitles[bossKind];
   const bossName =
     clampedId === 1
       ? '熔火牛头督军'
-      : stageIdx === 20
+      : stageIdx === 10
         ? realm.bossTitles[3]
-        : matchedTitles
-          ? matchedTitles[(clampedId + bossTierIdx) % 4]!
-          : MONSTER_META[bossKind].name;
+        : matchedTitles[(clampedId + bossTierIdx) % 4]!;
 
-  // 第1章严格 hpMult=1.0, atkMult=1.0 保护可跳过引导序章与首章基础测试；
-  // 第2章起立即拉升至硬核挑战强度 (hpMult=2.65+, atkMult=1.48+)，配合波次复利成长与精英词缀杜绝无脑碾压！
-  const milestoneBump = stageIdx === 20 ? 1.22 : stageIdx === 10 ? 1.12 : 1.0;
-  let hpMult = 1.0;
-  let atkMult = 1.0;
-  if (clampedId >= 2) {
-    const m = clampedId - 2;
-    hpMult = Number(
-      ((2.65 + m * 0.68 + Math.pow(m, 1.58) * 0.11) * milestoneBump).toFixed(2),
-    );
-    atkMult = Number(
-      (
-        (1.48 + m * 0.22 + Math.pow(m, 1.35) * 0.032) *
-        (stageIdx === 20 ? 1.15 : stageIdx === 10 ? 1.08 : 1)
-      ).toFixed(2),
-    );
-  }
+  // 第1章固定 hpMult=1.0, atkMult=1.0；第2..100章采用单调递进与第5/10关里程碑强化校准曲线
+  const { hpMult, atkMult } = computeCalibratedChapterMultipliers(clampedId, stageIdx);
 
-  const clearGems = 65 + Math.min(185, clampedId * 5) + (stageIdx === 20 ? 60 : stageIdx === 10 ? 30 : 0);
-  const clearCrystals = 2 + Math.floor(clampedId / 4) + (stageIdx % 5 === 0 ? 3 : 0);
+  const clearGems =
+    65 + Math.min(185, clampedId * 5) + (stageIdx === 10 ? 60 : stageIdx === 5 ? 30 : 0);
+  const clearCrystals = 2 + Math.floor(clampedId / 3) + (stageIdx % 5 === 0 ? 3 : 0);
 
   return {
     id: clampedId,
@@ -497,8 +686,20 @@ export function getChapterById(chapterId: number): ChapterConfig {
 }
 
 // ============================================================================
-// 26项零废话局内升级卡池（含 5 项神话双球觉醒合体技！）
+// 42 项局内战术升级卡池（含 5 项神话双球觉醒合体技，覆盖 6 大流派标签）
 // ============================================================================
+
+export const SKILL_SCHOOL_META: Record<
+  SkillSchoolTag,
+  { label: string; icon: string; colorHex: string }
+> = {
+  frost: { label: '极寒控场', icon: '❄️', colorHex: '#38bdf8' },
+  fire: { label: '劫火爆破', icon: '🔥', colorHex: '#f97316' },
+  thunder: { label: '雷光矩阵', icon: '⚡', colorHex: '#facc15' },
+  split: { label: '裂变弹幕', icon: '🫧', colorHex: '#34d399' },
+  pierce: { label: '穿刺背刺', icon: '🗡️', colorHex: '#c084fc' },
+  aegis: { label: '圣盾续航', icon: '🛡️', colorHex: '#60a5fa' },
+};
 
 export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   // --- 9 基础特殊魔球 ---
@@ -507,6 +708,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '闪电魔球',
     deltaChip: '+1 连锁闪电球',
     subChip: '弹跳3目标',
+    schoolTag: 'thunder',
     icon: '⚡',
     archetype: 'offense',
     ballGrant: 'lightning',
@@ -516,6 +718,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '爆裂火球',
     deltaChip: '+1 爆裂火球',
     subChip: '3x3灼烧',
+    schoolTag: 'fire',
     icon: '🔥',
     archetype: 'offense',
     ballGrant: 'fire',
@@ -525,6 +728,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '冰封寒球',
     deltaChip: '+1 冰封寒球',
     subChip: '冻结停行动',
+    schoolTag: 'frost',
     icon: '❄️',
     archetype: 'survival',
     ballGrant: 'ice',
@@ -534,6 +738,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '横扫激光',
     deltaChip: '+1 横向激光',
     subChip: '整排贯穿',
+    schoolTag: 'thunder',
     icon: '💠',
     archetype: 'offense',
     ballGrant: 'laser_h',
@@ -543,6 +748,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '天罚光束',
     deltaChip: '+1 纵向激光',
     subChip: '整列贯穿',
+    schoolTag: 'thunder',
     icon: '🔷',
     archetype: 'offense',
     ballGrant: 'laser_v',
@@ -552,6 +758,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '分裂魔球',
     deltaChip: '+1 分裂魔球',
     subChip: '撞怪分2球',
+    schoolTag: 'split',
     icon: '🫧',
     archetype: 'speed_tech',
     ballGrant: 'split',
@@ -561,6 +768,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '破盾钻头',
     deltaChip: '+1 穿透钻头',
     subChip: '无视正面盾',
+    schoolTag: 'pierce',
     icon: '🔩',
     archetype: 'speed_tech',
     ballGrant: 'drill',
@@ -570,6 +778,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '引力黑洞',
     deltaChip: '+1 引力黑洞',
     subChip: '大范围聚爆',
+    schoolTag: 'split',
     icon: '🌀',
     archetype: 'mythic',
     ballGrant: 'blackhole',
@@ -579,17 +788,19 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '追踪狙击',
     deltaChip: '+1 追踪狙击',
     subChip: '折返锁后排',
+    schoolTag: 'pierce',
     icon: '🎯',
     archetype: 'speed_tech',
     ballGrant: 'sniper',
   },
 
-  // --- 5 神话双球觉醒合体卡（集齐两种前置魔球后高权重刷出！） ---
+  // --- 5 神话双球觉醒合体卡（集齐两种前置魔球后高权重刷出） ---
   {
     id: 'combo_blizzard',
     title: '极寒雷暴',
     deltaChip: '觉醒·雷暴冰球',
     subChip: '⚡+❄️ 4连跳冰封',
+    schoolTag: 'frost',
     icon: '🌨️',
     archetype: 'mythic',
     isAwakeningCombo: true,
@@ -602,6 +813,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '陨星子母',
     deltaChip: '觉醒·子母火球',
     subChip: '🔥+🫧 连环爆裂',
+    schoolTag: 'fire',
     icon: '☄️',
     archetype: 'mythic',
     isAwakeningCombo: true,
@@ -614,6 +826,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '圣十字光',
     deltaChip: '觉醒·十字圣光',
     subChip: '💠+🔷 全屏十字',
+    schoolTag: 'thunder',
     icon: '💫',
     archetype: 'mythic',
     isAwakeningCombo: true,
@@ -626,6 +839,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '弑神穿云',
     deltaChip: '觉醒·破盾锁头',
     subChip: '🔩+🎯 首领220%破盾',
+    schoolTag: 'pierce',
     icon: '🏹',
     archetype: 'mythic',
     isAwakeningCombo: true,
@@ -638,6 +852,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '坍缩新星',
     deltaChip: '觉醒·日冕核爆',
     subChip: '🌀+🔥 420%聚爆',
+    schoolTag: 'fire',
     icon: '🌞',
     archetype: 'mythic',
     isAwakeningCombo: true,
@@ -646,12 +861,13 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     atkMultAdd: 0.2,
   },
 
-  // --- 12 战术被动强化 ---
+  // --- 12 经典战术被动强化 ---
   {
     id: 'extra_volley',
     title: '连珠齐射',
     deltaChip: '+2 连发魔球',
     subChip: '弹幕扩容',
+    schoolTag: 'split',
     icon: '🔮',
     archetype: 'speed_tech',
     extraBalls: 2,
@@ -661,6 +877,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '星河倾泻',
     deltaChip: '+3 连发魔球',
     subChip: '重装弹幕',
+    schoolTag: 'split',
     icon: '🌌',
     archetype: 'mythic',
     extraBalls: 3,
@@ -670,6 +887,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '奥术增幅',
     deltaChip: '+25% 伤害',
     subChip: '全弹增伤',
+    schoolTag: 'fire',
     icon: '⚔️',
     archetype: 'offense',
     atkMultAdd: 0.25,
@@ -679,6 +897,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '弱点洞悉',
     deltaChip: '+15% 暴击率',
     subChip: '双倍暴伤',
+    schoolTag: 'pierce',
     icon: '💥',
     archetype: 'offense',
     critAdd: 0.15,
@@ -688,6 +907,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '折跃增压',
     deltaChip: '+18% 墙反伤',
     subChip: '越弹越痛',
+    schoolTag: 'split',
     icon: '🔀',
     archetype: 'speed_tech',
     wallBounceDmgAdd: 0.18,
@@ -697,6 +917,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '弑王威压',
     deltaChip: '+35% 首领伤',
     subChip: '专克巨兽',
+    schoolTag: 'pierce',
     icon: '👑',
     archetype: 'offense',
     bossDmgAdd: 0.35,
@@ -706,6 +927,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '汲魂魔印',
     deltaChip: '连击回血3%',
     subChip: '每25连击触发',
+    schoolTag: 'aegis',
     icon: '🩸',
     archetype: 'survival',
     vampireComboHeal: true,
@@ -716,6 +938,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '魔能虹吸',
     deltaChip: '击杀+10%能量',
     subChip: '高频开大招',
+    schoolTag: 'thunder',
     icon: '🔋',
     archetype: 'speed_tech',
     manaOnKillAdd: 10,
@@ -725,6 +948,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '生命涌流',
     deltaChip: '+25% 血上限',
     subChip: '同步回血',
+    schoolTag: 'aegis',
     icon: '❤️',
     archetype: 'survival',
     maxHpAddRatio: 0.25,
@@ -735,6 +959,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '圣泉甘露',
     deltaChip: '立回55%生命',
     subChip: '绝境续航',
+    schoolTag: 'aegis',
     icon: '🧪',
     archetype: 'survival',
     healRatio: 0.55,
@@ -744,6 +969,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '亡语爆破',
     deltaChip: '击杀连环爆',
     subChip: '范围溅射',
+    schoolTag: 'fire',
     icon: '💣',
     archetype: 'mythic',
     enableDeathBlast: true,
@@ -754,10 +980,190 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     title: '奥术圣盾',
     deltaChip: '+12% 回合盾',
     subChip: '每回合刷新',
+    schoolTag: 'aegis',
     icon: '🛡️',
     archetype: 'survival',
     enableTurnShield: true,
     healRatio: 0.2,
+  },
+
+  // --- 16 新增流派构筑强化（补齐六大流派协同深度，总计 42 项） ---
+  {
+    id: 'frost_shatter_crit',
+    title: '碎冰暴击',
+    deltaChip: '+12%暴·冰球',
+    subChip: '补1颗冰封球',
+    schoolTag: 'frost',
+    icon: '🧊',
+    archetype: 'offense',
+    ballGrant: 'ice',
+    critAdd: 0.12,
+  },
+  {
+    id: 'frost_glacier_wall',
+    title: '寒霜壁垒',
+    deltaChip: '+18%血·回血',
+    subChip: '冰脉扩容续航',
+    schoolTag: 'frost',
+    icon: '❄️',
+    archetype: 'survival',
+    maxHpAddRatio: 0.18,
+    healRatio: 0.28,
+  },
+  {
+    id: 'frost_polar_lance',
+    title: '极地寒芒',
+    deltaChip: '+28%首领伤',
+    subChip: '全弹+12%伤害',
+    schoolTag: 'frost',
+    icon: '💠',
+    archetype: 'offense',
+    bossDmgAdd: 0.28,
+    atkMultAdd: 0.12,
+  },
+  {
+    id: 'ember_multi_volley',
+    title: '余烬齐射',
+    deltaChip: '火球+1·连发',
+    subChip: '补火球与普通球',
+    schoolTag: 'fire',
+    icon: '🔥',
+    archetype: 'offense',
+    ballGrant: 'fire',
+    extraBalls: 1,
+    atkMultAdd: 0.08,
+  },
+  {
+    id: 'ember_core_overload',
+    title: '熔核爆燃',
+    deltaChip: '+32% 伤害',
+    subChip: '重炮火力增幅',
+    schoolTag: 'fire',
+    icon: '🌋',
+    archetype: 'mythic',
+    atkMultAdd: 0.32,
+  },
+  {
+    id: 'ember_dragon_bane',
+    title: '焚城破甲',
+    deltaChip: '+25%首领暴伤',
+    subChip: '暴击率+8%',
+    schoolTag: 'fire',
+    icon: '☄️',
+    archetype: 'offense',
+    bossDmgAdd: 0.25,
+    critAdd: 0.08,
+  },
+  {
+    id: 'storm_chain_mana',
+    title: '雷涌回能',
+    deltaChip: '闪电球·+8能量',
+    subChip: '击杀加速充能',
+    schoolTag: 'thunder',
+    icon: '⚡',
+    archetype: 'speed_tech',
+    ballGrant: 'lightning',
+    manaOnKillAdd: 8,
+  },
+  {
+    id: 'storm_arc_overload',
+    title: '磁暴超频',
+    deltaChip: '+18%伤·充能',
+    subChip: '击杀+12%能量',
+    schoolTag: 'thunder',
+    icon: '🌩️',
+    archetype: 'offense',
+    atkMultAdd: 0.18,
+    manaOnKillAdd: 12,
+  },
+  {
+    id: 'storm_prism_ray',
+    title: '棱光贯穿',
+    deltaChip: '横激光·墙反↑',
+    subChip: '墙反伤害+14%',
+    schoolTag: 'thunder',
+    icon: '🔷',
+    archetype: 'speed_tech',
+    ballGrant: 'laser_h',
+    wallBounceDmgAdd: 0.14,
+  },
+  {
+    id: 'ricochet_wall_surge',
+    title: '弹射狂潮',
+    deltaChip: '+26% 墙反伤',
+    subChip: '额外+1连发球',
+    schoolTag: 'split',
+    icon: '🔀',
+    archetype: 'speed_tech',
+    wallBounceDmgAdd: 0.26,
+    extraBalls: 1,
+  },
+  {
+    id: 'split_twin_clone',
+    title: '镜像裂变',
+    deltaChip: '分裂球·+1连发',
+    subChip: '高频连击铺场',
+    schoolTag: 'split',
+    icon: '🫧',
+    archetype: 'speed_tech',
+    ballGrant: 'split',
+    extraBalls: 1,
+  },
+  {
+    id: 'gravity_singularity',
+    title: '奇点掌控',
+    deltaChip: '黑洞·+15%伤',
+    subChip: '引力聚怪增伤',
+    schoolTag: 'split',
+    icon: '🌀',
+    archetype: 'mythic',
+    ballGrant: 'blackhole',
+    atkMultAdd: 0.15,
+  },
+  {
+    id: 'backstab_execution',
+    title: '暗影处决',
+    deltaChip: '+12%暴·墙反',
+    subChip: '墙反伤害+16%',
+    schoolTag: 'pierce',
+    icon: '🗡️',
+    archetype: 'offense',
+    critAdd: 0.12,
+    wallBounceDmgAdd: 0.16,
+  },
+  {
+    id: 'twin_drill_lance',
+    title: '双生破甲',
+    deltaChip: '钻头·+20%王',
+    subChip: '穿透重盾克首领',
+    schoolTag: 'pierce',
+    icon: '🔩',
+    archetype: 'speed_tech',
+    ballGrant: 'drill',
+    bossDmgAdd: 0.2,
+  },
+  {
+    id: 'hawk_sniper_mark',
+    title: '鹰眼追猎',
+    deltaChip: '狙击·+10%暴',
+    subChip: '折返锁杀后排',
+    schoolTag: 'pierce',
+    icon: '🎯',
+    archetype: 'offense',
+    ballGrant: 'sniper',
+    critAdd: 0.1,
+  },
+  {
+    id: 'shield_fortitude',
+    title: '不动圣垒',
+    deltaChip: '+20%血·圣盾',
+    subChip: '开启每回合护盾',
+    schoolTag: 'aegis',
+    icon: '🛡️',
+    archetype: 'survival',
+    maxHpAddRatio: 0.2,
+    healRatio: 0.25,
+    enableTurnShield: true,
   },
 ];
 
@@ -898,7 +1304,7 @@ export const TIER_META: Record<GearTier, { name: string; mult: number; colorHex:
 };
 
 // ============================================================================
-// 9 宫格视觉化秘术天赋石板 (零文字墙，图标+等级+数值胶囊)
+// 9 宫格秘术天赋石板（图标 + 等级 + 数值胶囊）
 // ============================================================================
 
 export interface TalentMetaDef {
@@ -968,7 +1374,7 @@ export const TALENT_META: readonly TalentMetaDef[] = [
   },
   {
     id: 'mana_flow',
-    name: '新星充能',
+    name: '奥义充能',
     icon: '❄️',
     maxLevel: 10,
     perLevelLabel: (lv) => `+${lv * 6}% 能量`,
@@ -995,7 +1401,7 @@ export const TALENT_META: readonly TalentMetaDef[] = [
   },
 ];
 
-// 累计星数里程碑宝箱之路 (最高支持 600 星)
+// 累计星数里程碑宝箱之路 (100章最高 300 星)
 export interface StarMilestoneDef {
   starsRequired: number;
   rewardGems: number;
@@ -1008,14 +1414,14 @@ export const STAR_MILESTONES: readonly StarMilestoneDef[] = [
   { starsRequired: 9, rewardGems: 120, rewardCrystals: 5, guaranteedGearTier: 2 },
   { starsRequired: 18, rewardGems: 180, rewardCrystals: 8, guaranteedGearTier: 3 },
   { starsRequired: 30, rewardGems: 240, rewardCrystals: 12, guaranteedGearTier: 3 },
-  { starsRequired: 50, rewardGems: 320, rewardCrystals: 18, guaranteedGearTier: 3 },
-  { starsRequired: 80, rewardGems: 420, rewardCrystals: 25, guaranteedGearTier: 4 },
-  { starsRequired: 120, rewardGems: 550, rewardCrystals: 35, guaranteedGearTier: 4 },
-  { starsRequired: 180, rewardGems: 700, rewardCrystals: 50, guaranteedGearTier: 4 },
-  { starsRequired: 260, rewardGems: 900, rewardCrystals: 70, guaranteedGearTier: 5 },
-  { starsRequired: 360, rewardGems: 1200, rewardCrystals: 95, guaranteedGearTier: 5 },
-  { starsRequired: 480, rewardGems: 1500, rewardCrystals: 130, guaranteedGearTier: 5 },
-  { starsRequired: 600, rewardGems: 2000, rewardCrystals: 180, guaranteedGearTier: 5 },
+  { starsRequired: 45, rewardGems: 320, rewardCrystals: 18, guaranteedGearTier: 3 },
+  { starsRequired: 65, rewardGems: 420, rewardCrystals: 25, guaranteedGearTier: 4 },
+  { starsRequired: 90, rewardGems: 550, rewardCrystals: 35, guaranteedGearTier: 4 },
+  { starsRequired: 120, rewardGems: 700, rewardCrystals: 50, guaranteedGearTier: 4 },
+  { starsRequired: 155, rewardGems: 900, rewardCrystals: 70, guaranteedGearTier: 5 },
+  { starsRequired: 195, rewardGems: 1200, rewardCrystals: 95, guaranteedGearTier: 5 },
+  { starsRequired: 245, rewardGems: 1500, rewardCrystals: 130, guaranteedGearTier: 5 },
+  { starsRequired: 300, rewardGems: 2000, rewardCrystals: 180, guaranteedGearTier: 5 },
 ];
 
 const BASE_NAKED_HERO_ATK = 60;
@@ -1070,7 +1476,7 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
     }
   }
 
-  // 出战秘术法师角色等级与升星属性加成（初始星辉学徒 Lv.1 / ★1 为 +0/+0，100%保护 100/1000 新手基准）
+  // 出战秘术法师角色等级与升星属性加成（初始星辉学徒 Lv.1 / ★1 为 +0/+0，保持 100/1000 开局基准）
   const activeMageId = save.activeMageId ?? 'arcane_apprentice';
   const mageState = save.mages?.[activeMageId];
   if (mageState) {

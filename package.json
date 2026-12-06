@@ -1,6 +1,6 @@
 {
-  "name": "mobile-game-project",
-  "version": "0.1.0",
+  "name": "arcane-ball-mage",
+  "version": "5.0.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.26.0",
@@ -11,12 +11,14 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint --no-warn-ignored .",
     "test": "vitest run",
+    "balance": "tsx scripts/balance.ts",
     "e2e": "playwright test",
     "cap:sync": "pnpm build && pnpm exec cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "9.0.0",
     "@capacitor/core": "9.0.0",
+    "@capacitor/preferences": "^9.0.2",
     "fflate": "^0.8.2",
     "pixi.js": "^8.9.2",
     "react": "^19.1.0",

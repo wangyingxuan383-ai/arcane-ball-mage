@@ -1,0 +1,106 @@
+import React from 'react';
+import type { CombatPhase, PendingArcaneEvent } from '../../core/contracts';
+import { renderEmojiSafeText } from '../emojiText';
+import { JuicyButton } from '../JuicyButton';
+
+export interface BattleWorkshopModalProps {
+  phase: CombatPhase;
+  pendingEvent: PendingArcaneEvent | null | undefined;
+  onResolveChoice: (choiceId: string, rewardText: string) => void;
+  onInspectEntry: (entryId: string) => void;
+}
+
+export const BattleWorkshopModal: React.FC<BattleWorkshopModalProps> = ({
+  phase,
+  pendingEvent,
+  onResolveChoice,
+  onInspectEntry,
+}) => {
+  if (phase !== 'aiming' || !pendingEvent) {
+    return null;
+  }
+
+  return (
+    <div
+      data-testid="modal-arcane-event"
+      className="safe-shell fixed inset-0 z-45 flex flex-col items-center justify-center bg-[#060814]/88 px-4 backdrop-blur-xs"
+    >
+      <div
+        data-testid="arcane-workshop-modal"
+        className="sc-card flex w-full max-w-[384px] flex-col overflow-hidden"
+      >
+        {/* Atmospheric Painted Workshop / Altar Diorama Header */}
+        <div className="relative h-34 w-full overflow-hidden border-b-2 border-[#120c22]">
+          <img
+            src="/assets/diorama_event_altar.jpg"
+            alt={pendingEvent.title}
+            className="h-full w-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0d1328] via-[#0d1328]/45 to-transparent" />
+          <div className="absolute inset-x-3 bottom-2 flex items-end justify-between">
+            <div>
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-purple-700/90 px-2 py-0.5 text-[10px]">
+                <span className="sc-emoji text-[10px]">⚒️</span>
+                <span className="sc-pill-stroke text-amber-200">
+                  秘术工坊与圣坛 · 第 {pendingEvent.wave} 波
+                </span>
+              </span>
+              <h3 className="sc-title-stroke mt-0.5 text-xl text-amber-200">
+                {pendingEvent.title}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => onInspectEntry(`event:${pendingEvent.eventId}`)}
+              className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full border-2 border-black bg-slate-800/90 text-sm font-black text-sky-200 active:scale-95"
+            >
+              ?
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2.5 p-3.5">
+          <p className="sc-pill-stroke text-center text-xs text-slate-200">
+            {pendingEvent.subtitle}
+          </p>
+
+          {pendingEvent.choices.map((ch, idx) => (
+            <JuicyButton
+              key={ch.id}
+              data-testid={`event-choice-${idx}`}
+              variant={
+                ch.variant === 'gold'
+                  ? 'gold'
+                  : ch.variant === 'crimson'
+                    ? 'crimson'
+                    : ch.variant === 'purple'
+                      ? 'purple'
+                      : 'green'
+              }
+              size="md"
+              onClick={() => onResolveChoice(ch.id, ch.rewardChip)}
+              className="w-full"
+              faceClassName="px-3 py-2"
+              labelClassName="w-full flex-col items-stretch gap-1"
+            >
+              <span className="flex w-full items-center justify-between gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-left text-xs">
+                  <span className="sc-emoji shrink-0 text-base">{ch.icon}</span>
+                  <span className="leading-snug">{ch.title}</span>
+                </span>
+                <span className="shrink-0 rounded-full bg-black/45 px-2 py-0.5 text-[10px] leading-snug text-rose-200">
+                  {renderEmojiSafeText(ch.costChip)}
+                </span>
+              </span>
+              <span className="flex w-full items-center justify-start">
+                <span className="rounded-full bg-black/55 px-2.5 py-0.5 text-left text-[10.5px] leading-snug text-amber-200">
+                  {renderEmojiSafeText(ch.rewardChip)}
+                </span>
+              </span>
+            </JuicyButton>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

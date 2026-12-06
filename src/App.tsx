@@ -1,12 +1,25 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { soundDirector } from './audio/SoundDirector';
 import { useGameStore } from './store/useGameStore';
-import { BattleScreen } from './ui/BattleScreen';
-import { CodexModal } from './ui/CodexModal';
 import { HomeLobby } from './ui/HomeLobby';
-import { QuickInspectPopover } from './ui/QuickInspectPopover';
-import { SettingsModal } from './ui/SettingsModal';
-import { TutorialOverlay } from './ui/TutorialOverlay';
+
+const BattleScreen = lazy(() =>
+  import('./ui/BattleScreen').then((m) => ({ default: m.BattleScreen })),
+);
+const CodexModal = lazy(() =>
+  import('./ui/CodexModal').then((m) => ({ default: m.CodexModal })),
+);
+const SettingsModal = lazy(() =>
+  import('./ui/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+const QuickInspectPopover = lazy(() =>
+  import('./ui/QuickInspectPopover').then((m) => ({
+    default: m.QuickInspectPopover,
+  })),
+);
+const TutorialOverlay = lazy(() =>
+  import('./ui/TutorialOverlay').then((m) => ({ default: m.TutorialOverlay })),
+);
 
 type NativeBridgeWindow = Window & {
   __arcaneHandleBack?: () => boolean;
@@ -17,6 +30,10 @@ export const App: React.FC = () => {
   const screen = useGameStore((s) => s.screen);
   const soundMuted = useGameStore((s) => s.save.soundMuted);
   const hapticsEnabled = useGameStore((s) => s.save.hapticsEnabled);
+  const tutorialStep = useGameStore((s) => s.save.tutorialStep);
+  const codexOpen = useGameStore((s) => s.codexOpen);
+  const settingsOpen = useGameStore((s) => s.settingsOpen);
+  const quickInspectEntryId = useGameStore((s) => s.quickInspectEntryId);
 
   useEffect(() => {
     document.title = '秘术弹珠法师';
@@ -86,16 +103,42 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  const shouldMountTutorial =
+    tutorialStep !== 'completed' &&
+    (screen === 'battle' || tutorialStep === 'step5_gear_upgrade');
+
   return (
     <div className="relative flex h-dvh w-full items-center justify-center overflow-hidden bg-[#050711]">
       <div className="relative h-full w-full max-w-[480px] overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.85)]">
         <div key={screen} className="animate-screen-enter h-full w-full">
-          {screen === 'battle' ? <BattleScreen /> : <HomeLobby />}
+          {screen === 'battle' ? (
+            <Suspense fallback={null}>
+              <BattleScreen />
+            </Suspense>
+          ) : (
+            <HomeLobby />
+          )}
         </div>
-        <TutorialOverlay />
-        <CodexModal />
-        <SettingsModal />
-        <QuickInspectPopover />
+        {shouldMountTutorial && (
+          <Suspense fallback={null}>
+            <TutorialOverlay />
+          </Suspense>
+        )}
+        {codexOpen && (
+          <Suspense fallback={null}>
+            <CodexModal />
+          </Suspense>
+        )}
+        {settingsOpen && (
+          <Suspense fallback={null}>
+            <SettingsModal />
+          </Suspense>
+        )}
+        {quickInspectEntryId && (
+          <Suspense fallback={null}>
+            <QuickInspectPopover />
+          </Suspense>
+        )}
       </div>
     </div>
   );

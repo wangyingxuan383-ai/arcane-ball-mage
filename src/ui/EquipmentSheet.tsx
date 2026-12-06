@@ -9,6 +9,7 @@ import {
   getGearIconPath,
 } from '../core/catalog';
 import {
+  GEAR_TIER_MAX_LEVEL,
   MAX_INVENTORY_CAPACITY,
   type GearItemData,
   type GearSetId,
@@ -106,12 +107,19 @@ function computeMultiStepUpgradePreview(
   goldAvailable: number,
   maxSteps: number,
 ): { steps: number; totalCost: number; targetLevel: number } {
+  const maxLv = GEAR_TIER_MAX_LEVEL[item.tier];
+  const remainingCap = Math.max(0, maxLv - item.level);
+  if (remainingCap === 0) {
+    return { steps: 0, totalCost: 0, targetLevel: item.level };
+  }
+  const cappedSteps = Math.min(maxSteps, remainingCap);
+
   let simPiece = { ...item };
   let goldLeft = goldAvailable;
   let totalCost = 0;
   let steps = 0;
 
-  for (let i = 0; i < maxSteps; i += 1) {
+  for (let i = 0; i < cappedSteps; i += 1) {
     const stepCost = getGearUpgradeCost(simPiece);
     if (goldLeft < stepCost) break;
     goldLeft -= stepCost;
@@ -123,11 +131,11 @@ function computeMultiStepUpgradePreview(
   if (steps === 0) {
     let rawCost = 0;
     let p = { ...item };
-    for (let i = 0; i < maxSteps; i += 1) {
+    for (let i = 0; i < cappedSteps; i += 1) {
       rawCost += getGearUpgradeCost(p);
       p = { ...p, level: p.level + 1 };
     }
-    return { steps: maxSteps, totalCost: rawCost, targetLevel: item.level + maxSteps };
+    return { steps: cappedSteps, totalCost: rawCost, targetLevel: item.level + cappedSteps };
   }
 
   return { steps, totalCost, targetLevel: simPiece.level };
@@ -188,7 +196,7 @@ const GearSetAndAffixFurnace: React.FC<GearSetAndAffixFurnaceProps> = ({
               </span>
             </span>
             <span className="sc-pill-stroke whitespace-nowrap text-[10px] text-amber-300/95">
-              传世弹道异变
+              专属弹道特效
             </span>
           </div>
           <p className="text-[11px] leading-snug font-bold text-amber-100/95">
@@ -399,11 +407,15 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
   const tierMeta = TIER_META[item.tier];
   const tierStyle = TIER_CARD_STYLES[item.tier];
   const curStat = computePieceStat(item);
+  const maxLv = GEAR_TIER_MAX_LEVEL[item.tier];
+  const isAtTierCap = item.level >= maxLv;
+  const nextTier = item.tier < 5 ? ((item.tier + 1) as GearTier) : null;
+  const nextMax = nextTier ? GEAR_TIER_MAX_LEVEL[nextTier] : maxLv;
   const nextStat = computePieceStat({ ...item, level: item.level + 1 });
   const statLabel = meta.statType === 'atk' ? '攻击力' : '生命上限';
 
   const cost1 = getGearUpgradeCost(item);
-  const canAfford1 = gold >= cost1;
+  const canAfford1 = !isAtTierCap && gold >= cost1;
   const multi5 = computeMultiStepUpgradePreview(item, gold, 5);
   const fiveStepGain =
     computePieceStat({ ...item, level: multi5.targetLevel }) - curStat;
@@ -476,7 +488,7 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
               className="h-13 w-13 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.75)]"
             />
             <span className="sc-pill-stroke absolute -bottom-2 whitespace-nowrap rounded-full border border-[#120c22] bg-[#0b1021] px-2 py-0.5 text-[10px] text-amber-300">
-              Lv.{item.level}
+              Lv.{item.level}/{maxLv}
             </span>
           </div>
 
@@ -488,14 +500,25 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-1 whitespace-nowrap">
-              <span className="text-[11px] font-bold text-slate-400">
-                下级预览 (Lv.{item.level + 1})
-              </span>
-              <span className="sc-pill-stroke text-xs text-emerald-300">
-                +{nextStat} (▲+{nextStat - curStat})
-              </span>
-            </div>
+            {isAtTierCap ? (
+              <div className="flex items-center justify-between gap-1 whitespace-nowrap">
+                <span className="text-[11px] font-bold text-slate-400">当前上限</span>
+                <span className="sc-pill-stroke text-[11px] text-cyan-200">
+                  {nextTier
+                    ? `Lv.${maxLv}/${maxLv}（升品至 Lv.${nextMax}）`
+                    : `已达满级 Lv.${maxLv}/${maxLv}`}
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-1 whitespace-nowrap">
+                <span className="text-[11px] font-bold text-slate-400">
+                  下级预览 (Lv.{item.level + 1}/{maxLv})
+                </span>
+                <span className="sc-pill-stroke text-xs text-emerald-300">
+                  +{nextStat} (▲+{nextStat - curStat})
+                </span>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-1 whitespace-nowrap">
               <span className="text-[11px] font-bold text-slate-400">持有金币</span>
@@ -554,53 +577,98 @@ const GearDetailModal: React.FC<GearDetailModalProps> = ({
           onConvertSet={onConvertSet}
         />
 
+        {/* Tier Max Level Cap Action Guidance */}
+        {isAtTierCap && (
+          <div
+            data-testid="gear-tier-cap-hint"
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-cyan-300/65 bg-gradient-to-r from-amber-950/85 via-[#132540]/95 to-cyan-950/85 px-3 py-2 text-center text-[11px] font-bold text-amber-200"
+          >
+            <span className="sc-emoji text-xs">✨</span>
+            <span>
+              {nextTier
+                ? `当前品质已满级（三合一升品可突破至 Lv.${nextMax}）`
+                : `当前神话品质已达最高等级 (Lv.${maxLv}/${maxLv})`}
+            </span>
+          </div>
+        )}
+
         {/* Bottom Upgrade Action Buttons: [+1级] & [连升5级] */}
         <div className="grid grid-cols-2 gap-2 pt-0.5">
           <JuicyButton
             data-testid="btn-gear-upgrade-1"
             variant={canAfford1 ? 'green' : 'slate'}
             size="md"
+            disabled={isAtTierCap}
             onClick={() => onUpgrade(slot, 1)}
             className="w-full"
             faceClassName="px-2 py-1.5 whitespace-nowrap"
             labelClassName="flex-col gap-0.5 text-xs whitespace-nowrap"
           >
-            <span className="inline-flex items-center gap-1">
-              <span className="sc-emoji text-xs">⬆️</span>
-              <span>强化 +1级</span>
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[11px]">
-              <CoinIcon size={12} />
-              <span className={canAfford1 ? 'text-amber-200' : 'text-rose-300'}>
-                {cost1}
-              </span>
-            </span>
+            {isAtTierCap ? (
+              <>
+                <span className="inline-flex items-center gap-1">
+                  <span className="sc-emoji text-xs">🔒</span>
+                  <span>满级·升品</span>
+                </span>
+                <span className="rounded-full bg-black/45 px-2 py-0.5 text-[10px] text-cyan-200">
+                  {nextTier ? `当前上限 Lv.${maxLv}` : `最高 Lv.${maxLv}`}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1">
+                  <span className="sc-emoji text-xs">⬆️</span>
+                  <span>强化 +1级</span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[11px]">
+                  <CoinIcon size={12} />
+                  <span className={canAfford1 ? 'text-amber-200' : 'text-rose-300'}>
+                    {cost1}
+                  </span>
+                </span>
+              </>
+            )}
           </JuicyButton>
 
           <JuicyButton
             data-testid="btn-gear-upgrade-5"
             variant={canAfford1 ? 'gold' : 'slate'}
             size="md"
+            disabled={isAtTierCap}
             onClick={() => onUpgrade(slot, 5)}
             className="w-full"
             faceClassName="px-2 py-1.5 whitespace-nowrap"
             labelClassName="flex-col gap-0.5 text-xs whitespace-nowrap"
           >
-            <span className="inline-flex items-center gap-1">
-              <span className="sc-emoji text-xs">⚡</span>
-              <span>
-                连升 5级{canAfford1 && multi5.steps < 5 ? ` (可升${multi5.steps}级)` : ''}
-              </span>
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[11px]">
-              <CoinIcon size={12} />
-              <span className={canAfford1 ? 'text-amber-200' : 'text-rose-300'}>
-                {multi5.totalCost}
-              </span>
-              {canAfford1 && fiveStepGain > 0 && (
-                <span className="text-emerald-300">(+{fiveStepGain})</span>
-              )}
-            </span>
+            {isAtTierCap ? (
+              <>
+                <span className="inline-flex items-center gap-1">
+                  <span className="sc-emoji text-xs">✨</span>
+                  <span>{nextTier ? '三合一升品' : '已达满级'}</span>
+                </span>
+                <span className="rounded-full bg-black/45 px-2 py-0.5 text-[10px] text-amber-200">
+                  {nextTier ? `可突破至 Lv.${nextMax}` : `Lv.${maxLv}/${maxLv}`}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1">
+                  <span className="sc-emoji text-xs">⚡</span>
+                  <span>
+                    连升 {multi5.steps < 5 ? `${multi5.steps}级` : '5级'}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[11px]">
+                  <CoinIcon size={12} />
+                  <span className={canAfford1 ? 'text-amber-200' : 'text-rose-300'}>
+                    {multi5.totalCost}
+                  </span>
+                  {canAfford1 && fiveStepGain > 0 && (
+                    <span className="text-emerald-300">(+{fiveStepGain})</span>
+                  )}
+                </span>
+              </>
+            )}
           </JuicyButton>
         </div>
       </div>
@@ -644,7 +712,9 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
 }) => {
   const meta = GEAR_META[bagItem.slot];
   const statLabel = meta.statType === 'atk' ? '攻击' : '生命';
-  const inheritedLevel = Math.max(bagItem.level, equippedItem.level);
+  const eqMaxLv = GEAR_TIER_MAX_LEVEL[equippedItem.tier];
+  const candMaxLv = GEAR_TIER_MAX_LEVEL[bagItem.tier];
+  const inheritedLevel = Math.min(candMaxLv, Math.max(bagItem.level, equippedItem.level));
   const candidateInherited: GearItemData = { ...bagItem, level: inheritedLevel };
 
   const eqStat = computePieceStat(equippedItem);
@@ -727,7 +797,7 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
               style={{ color: TIER_META[equippedItem.tier].colorHex }}
               className="sc-pill-stroke max-w-full truncate whitespace-nowrap text-[11px]"
             >
-              {eqDisplayName} · Lv.{equippedItem.level}
+              {eqDisplayName} · Lv.{equippedItem.level}/{eqMaxLv}
             </span>
 
             <span className="sc-pill-stroke whitespace-nowrap rounded-full border border-black/75 bg-[#1b2440] px-2.5 py-0.5 text-xs text-slate-100">
@@ -787,7 +857,7 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
               style={{ color: TIER_META[bagItem.tier].colorHex }}
               className="sc-pill-stroke max-w-full truncate whitespace-nowrap text-[11px]"
             >
-              {TIER_META[bagItem.tier].name} · 继承Lv.{inheritedLevel}
+              {TIER_META[bagItem.tier].name} · 继承Lv.{inheritedLevel}/{candMaxLv}
             </span>
 
             {/* Real Inherited Stat + Green-Up / Red-Down Delta Capsule */}
@@ -848,7 +918,7 @@ const BagCompareModal: React.FC<BagCompareModalProps> = ({
         <div className="flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[#1e294b] bg-[#0e1428] px-2.5 py-1 text-[10.5px]">
           <span className="sc-emoji text-xs">✨</span>
           <span className="font-bold text-cyan-200">
-            换装 100% 无损继承当前部位强化等级 (Lv.{inheritedLevel})
+            换装无损继承部位强化等级 (Lv.{inheritedLevel}/{candMaxLv})
           </span>
         </div>
 
@@ -1123,7 +1193,7 @@ const BatchSmeltModal: React.FC<BatchSmeltModalProps> = ({
           </div>
 
           <span className="text-center text-[10px] font-bold text-emerald-300/95">
-            🛡️ 已自动跳过🔒锁定装备、S级神装与比当前穿戴更强的装备
+            自动保留已锁定装备、S神装及属性更高的装备
           </span>
         </div>
 
@@ -1269,6 +1339,12 @@ export const EquipmentSheet: React.FC = () => {
   const activeMageMeta = MAGE_HERO_META[activeMageId] ?? MAGE_HERO_META.arcane_apprentice;
   const activeMageState = (save.mages ?? buildDefaultMagesRecord())[activeMageId];
   const activeMageStars = activeMageState?.stars ?? 1;
+  const unlockedMageCount = useMemo(
+    () => Object.values(save.mages ?? {}).filter((m) => m?.unlocked).length,
+    [save.mages],
+  );
+  const isMagesUnlocked = save.unlockedChapter >= 2 || unlockedMageCount > 1;
+  const isSummonUnlocked = save.unlockedChapter >= 3 || (save.totalSummons ?? 0) > 0;
 
   const heroStats = useMemo(() => computeHeroTotalStats(save), [save]);
   const setCounts = useMemo(() => computeEquippedSetCounts(save.equipped), [save.equipped]);
@@ -1323,7 +1399,23 @@ export const EquipmentSheet: React.FC = () => {
 
   const handleDetailUpgrade = (slot: GearSlotId, steps: 1 | 5) => {
     soundDirector.unlock();
-    const res = upgradeEquippedSlot(slot, steps);
+    const piece = save.equipped[slot];
+    const maxLv = GEAR_TIER_MAX_LEVEL[piece.tier];
+    if (piece.level >= maxLv) {
+      soundDirector.playButtonDown();
+      const nextMax =
+        piece.tier < 5 ? GEAR_TIER_MAX_LEVEL[(piece.tier + 1) as GearTier] : maxLv;
+      showToast(
+        'amber',
+        '✨',
+        piece.tier < 5
+          ? `当前品质已满级（三合一升品可突破至 Lv.${nextMax}）`
+          : `当前神话品质已达最高等级 (Lv.${maxLv}/${maxLv})`,
+      );
+      return;
+    }
+    const cappedSteps = Math.min(steps, maxLv - piece.level);
+    const res = upgradeEquippedSlot(slot, cappedSteps);
     if (!res.ok) {
       soundDirector.playButtonDown();
       showToast('amber', '🪙', '金币不足：可一键熔炼闲置装备或挑战秘境获取');
@@ -1331,7 +1423,7 @@ export const EquipmentSheet: React.FC = () => {
     }
     soundDirector.playCoinZipper();
     triggerSlotBounce(slot);
-    setDetailUpgradeFlash(`+${res.stepsUpgraded}级! Lv.${res.newLevel}`);
+    setDetailUpgradeFlash(`+${res.stepsUpgraded}级! Lv.${res.newLevel}/${maxLv}`);
     const tid = window.setTimeout(() => {
       setDetailUpgradeFlash(null);
     }, 950);
@@ -1500,7 +1592,7 @@ export const EquipmentSheet: React.FC = () => {
     showToast(
       'purple',
       '🔥',
-      `爽快熔炼 ${res.count} 件闲置装备！`,
+      `已熔炼 ${res.count} 件闲置装备`,
       res.goldGain,
       res.crystalGain,
     );
@@ -1510,7 +1602,7 @@ export const EquipmentSheet: React.FC = () => {
     soundDirector.unlock();
     soundDirector.playButtonUp();
     sortInventory();
-    showToast('emerald', '↕️', '已按锁定与神装品阶整齐归位！');
+    showToast('emerald', '↕️', '已按锁定状态与品质整理背包');
   };
 
   const renderPaperdollSlot = (slot: GearSlotId) => {
@@ -1520,8 +1612,10 @@ export const EquipmentSheet: React.FC = () => {
     const iconPath = getGearIconPath(item);
     const tierStyle = TIER_CARD_STYLES[item.tier];
     const statVal = computePieceStat(item);
+    const maxLv = GEAR_TIER_MAX_LEVEL[item.tier];
+    const isAtTierCap = item.level >= maxLv;
     const upgradeCost = getGearUpgradeCost(item);
-    const canUpgrade = save.gold >= upgradeCost;
+    const canUpgrade = !isAtTierCap && save.gold >= upgradeCost;
     const isBouncing = bouncingSlot === slot;
     const isPartOfMerge = mergeableKeys.has(`${item.slot}_${item.tier}`);
     const showSetBadge = (item.tier >= 2 || Boolean(item.relicId)) && Boolean(item.setId);
@@ -1540,10 +1634,10 @@ export const EquipmentSheet: React.FC = () => {
           data-testid={`gear-slot-${slot}`}
           className="flex h-full w-full flex-col items-center justify-between"
         >
-          {/* Top Row: Level + S神装 / Mythic / Upgrade Arrow */}
+          {/* Top Row: Level/Cap + S神装 / Mythic / Upgrade Arrow */}
           <span className="flex w-full items-center justify-between gap-0.5">
-            <span className="sc-pill-stroke whitespace-nowrap rounded-md bg-black/50 px-1 py-0.5 text-[9.5px] leading-none">
-              Lv.{item.level}
+            <span className="sc-pill-stroke whitespace-nowrap rounded-md bg-black/50 px-1 py-0.5 text-[9px] leading-none">
+              Lv.{item.level}/{maxLv}
             </span>
             {item.relicId ? (
               <span className="sc-pill-stroke whitespace-nowrap rounded-full border border-[#ffe066] bg-gradient-to-r from-[#dc2626] via-[#d97706] to-[#dc2626] px-1 py-0.5 text-[8px] leading-none text-amber-100 shadow-[0_0_6px_rgba(251,191,36,0.5)]">
@@ -1581,17 +1675,26 @@ export const EquipmentSheet: React.FC = () => {
             </span>
           </span>
 
-          {/* Bottom Single-Line Gold Cost Pill */}
-          <span className="mt-0.5 flex w-full items-center justify-center gap-0.5 whitespace-nowrap rounded-md bg-black/55 px-1 py-0.5 text-[9.5px] leading-none">
-            <CoinIcon size={11} />
+          {/* Bottom Single-Line Gold Cost Pill or Tier Cap Prompt */}
+          {isAtTierCap ? (
             <span
-              className={`font-extrabold ${
-                canUpgrade ? 'text-emerald-300' : 'text-slate-400'
-              }`}
+              data-testid={`gear-slot-cap-chip-${slot}`}
+              className="sc-pill-stroke mt-0.5 flex w-full items-center justify-center whitespace-nowrap rounded-md border border-cyan-300/75 bg-gradient-to-r from-amber-600/95 via-amber-500/90 to-cyan-600/95 px-1 py-0.5 text-[9px] leading-none text-amber-100 shadow-xs"
             >
-              {upgradeCost}
+              {item.tier < 5 ? '满级·升品' : '已达满级'}
             </span>
-          </span>
+          ) : (
+            <span className="mt-0.5 flex w-full items-center justify-center gap-0.5 whitespace-nowrap rounded-md bg-black/55 px-1 py-0.5 text-[9.5px] leading-none">
+              <CoinIcon size={11} />
+              <span
+                className={`font-extrabold ${
+                  canUpgrade ? 'text-emerald-300' : 'text-slate-400'
+                }`}
+              >
+                {upgradeCost}
+              </span>
+            </span>
+          )}
         </span>
 
         {item.relicId && canUpgrade && (
@@ -1725,6 +1828,11 @@ export const EquipmentSheet: React.FC = () => {
             data-testid="btn-paperdoll-mage"
             onClick={() => {
               soundDirector.unlock();
+              if (!isMagesUnlocked) {
+                soundDirector.playButtonDown();
+                showToast('amber', '🔒', '通关第 1 章解锁【法师殿堂】');
+                return;
+              }
               soundDirector.playButtonUp();
               setActiveTab('mages');
             }}
@@ -1804,13 +1912,18 @@ export const EquipmentSheet: React.FC = () => {
       >
         <div className="flex items-center justify-between gap-2 px-0.5">
           <span className="sc-pill-stroke whitespace-nowrap text-[10.5px] text-slate-200">
-            {renderEmojiSafeText('✨ 套装共鸣（凑齐2件/4件激活法则）')}
+            {renderEmojiSafeText('✨ 套装共鸣（2件 / 4件激活加成）')}
           </span>
           <button
             type="button"
             data-testid="btn-goto-summon-relics"
             onClick={() => {
               soundDirector.unlock();
+              if (!isSummonUnlocked) {
+                soundDirector.playButtonDown();
+                showToast('amber', '🔒', '通关第 2 章解锁【星界祈愿】');
+                return;
+              }
               soundDirector.playButtonUp();
               setActiveTab('summon');
             }}
@@ -2006,8 +2119,12 @@ export const EquipmentSheet: React.FC = () => {
             const highlightMerge =
               !item.locked && !item.relicId && mergeableKeys.has(`${item.slot}_${item.tier}`);
             const curEq = save.equipped[item.slot];
+            const candInheritedLv = Math.min(
+              GEAR_TIER_MAX_LEVEL[item.tier],
+              Math.max(item.level, curEq.level),
+            );
             const isBetterThanEquipped =
-              computePieceStat({ ...item, level: Math.max(item.level, curEq.level) }) >
+              computePieceStat({ ...item, level: candInheritedLv }) >
               computePieceStat(curEq);
             const showSetIcon =
               (item.tier >= 2 || Boolean(item.relicId)) && Boolean(item.setId);
@@ -2203,7 +2320,7 @@ export const EquipmentSheet: React.FC = () => {
               </div>
               <span className="mt-3 inline-flex items-center gap-1.5 whitespace-nowrap text-lg">
                 <span className="sc-emoji">✨</span>
-                <span className="sc-text-stroke text-amber-300">轻点开启秘宝!</span>
+                <span className="sc-text-stroke text-amber-300">点击开启宝箱</span>
               </span>
             </div>
           ) : (
@@ -2216,8 +2333,8 @@ export const EquipmentSheet: React.FC = () => {
                 className="sc-pill-stroke mb-3 whitespace-nowrap rounded-full border-2 border-[#120c22] px-4 py-1 text-sm"
               >
                 {chestReward.relicId
-                  ? `S级传世神装 · Lv.${chestReward.level}`
-                  : `${TIER_META[chestReward.tier].name}秘宝 · Lv.${chestReward.level}`}
+                  ? `S级神装 · Lv.${chestReward.level}/${GEAR_TIER_MAX_LEVEL[chestReward.tier]}`
+                  : `${TIER_META[chestReward.tier].name}装备 · Lv.${chestReward.level}/${GEAR_TIER_MAX_LEVEL[chestReward.tier]}`}
               </span>
 
               <div

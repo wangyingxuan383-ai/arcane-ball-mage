@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
 import {
   CHAPTER_CONFIGS,
@@ -7,24 +7,30 @@ import {
   computeHeroTotalStats,
   getChapterById,
 } from '../core/catalog';
-import { TOTAL_CAMPAIGN_CHAPTERS } from '../core/contracts';
+import {
+  CHAPTERS_PER_REALM,
+  GEAR_TIER_MAX_LEVEL,
+  TOTAL_CAMPAIGN_CHAPTERS,
+} from '../core/contracts';
 import {
   MAGE_HERO_META,
   computeMageSchoolVsBossMultiplier,
 } from '../core/mageArsenalCatalog';
+import { persistSaveDualLayer } from '../store/savePersistence';
 import {
+  ALL_GEAR_SLOTS,
   buildDefaultMagesRecord,
+  countMergeableTriplets,
   getClaimableStarMilestones,
   getCodexNotificationCount,
   getGearNotificationCount,
+  getGearUpgradeCost,
   getMageNotificationCount,
   getSummonNotificationCount,
   getTalentAndPetNotificationCount,
   getTotalEarnedStars,
   useGameStore,
 } from '../store/useGameStore';
-import { ChapterMapModal } from './ChapterMapModal';
-import { EquipmentSheet } from './EquipmentSheet';
 import {
   CodexBookIcon,
   CoinIcon,
@@ -36,9 +42,29 @@ import {
   TicketIcon,
 } from './GameIcons';
 import { JuicyButton } from './JuicyButton';
-import { MageHeroRosterSheet } from './MageHeroRosterSheet';
-import { SummonAltarSheet } from './SummonAltarSheet';
-import { TalentAndPetSheet } from './TalentAndPetSheet';
+import { renderEmojiSafeText } from './emojiText';
+
+const ChapterMapModal = lazy(() =>
+  import('./ChapterMapModal').then((m) => ({ default: m.ChapterMapModal })),
+);
+const EquipmentSheet = lazy(() =>
+  import('./EquipmentSheet').then((m) => ({ default: m.EquipmentSheet })),
+);
+const MageHeroRosterSheet = lazy(() =>
+  import('./MageHeroRosterSheet').then((m) => ({ default: m.MageHeroRosterSheet })),
+);
+const SummonAltarSheet = lazy(() =>
+  import('./SummonAltarSheet').then((m) => ({ default: m.SummonAltarSheet })),
+);
+const TalentAndPetSheet = lazy(() =>
+  import('./TalentAndPetSheet').then((m) => ({ default: m.TalentAndPetSheet })),
+);
+
+const SHEET_LOADING_FALLBACK = (
+  <div className="flex h-full items-center justify-center text-xs text-slate-400">
+    加载中...
+  </div>
+);
 
 function splitPaceTag(paceTag: string): { emoji: string | null; label: string } {
   if (paceTag.startsWith('🎓')) return { emoji: '🎓', label: paceTag.slice('🎓'.length) };
@@ -101,6 +127,121 @@ export const HomeLobby: React.FC = () => {
     [save],
   );
   const totalStars = useMemo(() => getTotalEarnedStars(save), [save]);
+  const realmStars = useMemo(() => {
+    const startChap = (chapter.realmId - 1) * CHAPTERS_PER_REALM + 1;
+    const endChap = chapter.realmId * CHAPTERS_PER_REALM;
+    let sum = 0;
+    for (let id = startChap; id <= endChap; id += 1) {
+      sum += save.chapterStars[id] ?? 0;
+    }
+    return sum;
+  }, [chapter.realmId, save.chapterStars]);
+
+  // Progressive 5-Tab Unlock Gates
+  const unlockedMageCount = useMemo(
+    () => Object.values(save.mages ?? {}).filter((m) => m?.unlocked).length,
+    [save.mages],
+  );
+  const isMagesUnlocked = save.unlockedChapter >= 2 || unlockedMageCount > 1;
+  const isSummonUnlocked = save.unlockedChapter >= 3 || (save.totalSummons ?? 0) > 0;
+  const isTalentsUnlocked = useMemo(
+    () =>
+      save.unlockedChapter >= 5 ||
+      Object.values(save.talents ?? {}).some((lv) => lv > 0),
+    [save.unlockedChapter, save.talents],
+  );
+
+  const effectiveTab =
+    (activeTab === 'mages' && !isMagesUnlocked) ||
+    (activeTab === 'summon' && !isSummonUnlocked) ||
+    (activeTab === 'talents' && !isTalentsUnlocked)
+      ? 'adventure'
+      : activeTab;
+
+  // Strict Red-Dot Budget (<= 1 red dot on Ch.1 onboarding; locked tabs NEVER show dots)
+  const ch1GearActionable = useMemo(() => {
+    if (save.unlockedChapter !== 1) return false;
+    if (countMergeableTriplets(save) > 0) return true;
+    return ALL_GEAR_SLOTS.some((slot) => {
+      const piece = save.equipped[slot];
+      return (
+        piece.level < GEAR_TIER_MAX_LEVEL[piece.tier] &&
+        save.gold >= getGearUpgradeCost(piece)
+      );
+    });
+  }, [save]);
+
+  const displayedGearBadge =
+    save.unlockedChapter === 1 ? (ch1GearActionable ? 1 : 0) : gearBadgeCount;
+  const displayedMageBadge =
+    !isMagesUnlocked || save.unlockedChapter === 1 ? 0 : mageBadgeCount;
+  const displayedSummonBadge =
+    !isSummonUnlocked || save.unlockedChapter === 1 ? 0 : summonBadgeCount;
+  const displayedTalentBadge =
+    !isTalentsUnlocked || save.unlockedChapter === 1 ? 0 : talentBadgeCount;
+  const displayedMapBadge = save.unlockedChapter === 1 ? 0 : claimableMilestonesCount;
+
+  // First-Time Tab Unlock Celebration Toast (persisted in save.seenTabUnlocks)
+  useEffect(() => {
+    const seen = save.seenTabUnlocks ?? [];
+    const newlyUnlocked: Array<'mages' | 'summon' | 'talents'> = [];
+    if (save.unlockedChapter >= 2 && !seen.includes('mages')) {
+      newlyUnlocked.push('mages');
+    }
+    if (save.unlockedChapter >= 3 && !seen.includes('summon')) {
+      newlyUnlocked.push('summon');
+    }
+    if (save.unlockedChapter >= 5 && !seen.includes('talents')) {
+      newlyUnlocked.push('talents');
+    }
+    if (newlyUnlocked.length === 0) return;
+
+    const unlockLabels: Record<'mages' | 'summon' | 'talents', string> = {
+      mages: '【法师殿堂】',
+      summon: '【星界祈愿】',
+      talents: '【魔宠与天赋】',
+    };
+    const labelText =
+      newlyUnlocked.length === 1
+        ? unlockLabels[newlyUnlocked[0]!]
+        : newlyUnlocked.map((id) => unlockLabels[id]).join(' · ');
+
+    showToast(`✨ 新系统开启：${labelText}已解锁`);
+    useGameStore.setState((state) => {
+      const prevSeen = state.save.seenTabUnlocks ?? [];
+      const mergedSeen = Array.from(new Set([...prevSeen, ...newlyUnlocked]));
+      const nextSave = {
+        ...state.save,
+        seenTabUnlocks: mergedSeen,
+      };
+      persistSaveDualLayer(nextSave);
+      return { save: nextSave };
+    });
+  }, [save.unlockedChapter, save.seenTabUnlocks]);
+
+  const handleTrySwitchTab = (
+    tab: 'adventure' | 'mages' | 'summon' | 'gear' | 'talents',
+  ) => {
+    if (tab === 'mages' && !isMagesUnlocked) {
+      soundDirector.unlock();
+      soundDirector.playButtonDown();
+      showToast('通关第 1 章解锁【法师殿堂】');
+      return;
+    }
+    if (tab === 'summon' && !isSummonUnlocked) {
+      soundDirector.unlock();
+      soundDirector.playButtonDown();
+      showToast('通关第 2 章解锁【星界祈愿】');
+      return;
+    }
+    if (tab === 'talents' && !isTalentsUnlocked) {
+      soundDirector.unlock();
+      soundDirector.playButtonDown();
+      showToast('通关第 4 章解锁【魔宠与天赋】');
+      return;
+    }
+    setActiveTab(tab);
+  };
 
   const activePetMeta = PET_META[save.activePetId] ?? PET_META.ice_dragon;
   const activePetLv = Math.max(1, save.unlockedPets?.[save.activePetId] ?? 1);
@@ -112,6 +253,8 @@ export const HomeLobby: React.FC = () => {
 
   const schoolVsBossMult = computeMageSchoolVsBossMultiplier(activeMageId, chapter.bossKind);
   const isSchoolCounter = schoolVsBossMult > 1;
+  const showSchoolCounter =
+    isSchoolCounter && !(save.unlockedChapter < 4 && unlockedMageCount <= 1);
 
   const bestWave = save.bestWaves[chapter.id] ?? 0;
   const earnedStars = save.chapterStars[chapter.id] ?? 0;
@@ -142,7 +285,7 @@ export const HomeLobby: React.FC = () => {
     if (res.skipped) {
       soundDirector.playStarStamp(3);
       showToast(
-        `直入第2章硬核挑战！获赠 +${res.goldGranted}金币 +${res.gemsGranted}宝石 +${res.scrollsGranted}祈愿券`,
+        `已跳过序章前往第 2 章，发放奖励：+${res.goldGranted}金币 +${res.gemsGranted}宝石 +${res.scrollsGranted}祈愿券`,
       );
     }
   };
@@ -171,7 +314,9 @@ export const HomeLobby: React.FC = () => {
           className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)+56px)] z-50 flex justify-center"
         >
           <div className="animate-ribbon-slam rounded-2xl border-2 border-amber-300 bg-[#141b36]/95 px-4 py-2 text-center shadow-[0_8px_24px_rgba(0,0,0,0.85)]">
-            <span className="sc-pill-stroke text-xs text-amber-200">{lobbyToast}</span>
+            <span className="sc-pill-stroke text-xs text-amber-200">
+              {renderEmojiSafeText(lobbyToast)}
+            </span>
           </div>
         </div>
       )}
@@ -185,7 +330,7 @@ export const HomeLobby: React.FC = () => {
             <button
               type="button"
               data-testid="hud-gold-pill"
-              onClick={() => setActiveTab('gear')}
+              onClick={() => handleTrySwitchTab('gear')}
               className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border-[2.5px] border-[#110c20] bg-gradient-to-b from-[#2b3556] to-[#171d33] px-2 py-1 shadow-[0_4px_0_#0b0e1c,inset_0_1px_0_rgba(255,255,255,0.2)] active:translate-y-0.5"
             >
               <CoinIcon size={16} />
@@ -198,7 +343,7 @@ export const HomeLobby: React.FC = () => {
             <button
               type="button"
               data-testid="hud-gems-pill"
-              onClick={() => setActiveTab('summon')}
+              onClick={() => handleTrySwitchTab('summon')}
               className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border-[2.5px] border-[#110c20] bg-gradient-to-b from-[#2b3556] to-[#171d33] px-2 py-1 shadow-[0_4px_0_#0b0e1c,inset_0_1px_0_rgba(255,255,255,0.2)] active:translate-y-0.5"
             >
               <GemIcon size={16} />
@@ -211,7 +356,7 @@ export const HomeLobby: React.FC = () => {
             <button
               type="button"
               data-testid="hud-crystals-pill"
-              onClick={() => setActiveTab('mages')}
+              onClick={() => handleTrySwitchTab('mages')}
               className="flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border-[2.5px] border-[#110c20] bg-gradient-to-b from-[#342358] to-[#1b1233] px-2 py-1 shadow-[0_4px_0_#0b0e1c,inset_0_1px_0_rgba(255,255,255,0.2)] active:translate-y-0.5"
             >
               <CrystalIcon size={16} />
@@ -227,8 +372,8 @@ export const HomeLobby: React.FC = () => {
               data-testid="btn-open-codex"
               variant="purple"
               size="icon"
-              badgeCount={codexBadgeCount}
-              aria-label="万象秘术百科"
+              badgeDot={codexBadgeCount > 0 && save.unlockedChapter >= 2}
+              aria-label="秘术图鉴"
               onClick={() => openCodex('rules')}
               className="min-h-[48px] min-w-[48px] shrink-0"
             >
@@ -260,25 +405,33 @@ export const HomeLobby: React.FC = () => {
         </header>
 
         {/* CENTER STAGE: Gear / Mages / Summon Sanctuary / Talents / Adventure Diorama */}
-        {activeTab === 'gear' ? (
+        {effectiveTab === 'gear' ? (
           <main className="min-h-0 flex-1">
-            <EquipmentSheet />
+            <Suspense fallback={SHEET_LOADING_FALLBACK}>
+              <EquipmentSheet />
+            </Suspense>
           </main>
-        ) : activeTab === 'mages' ? (
+        ) : effectiveTab === 'mages' ? (
           <main className="min-h-0 flex-1">
-            <MageHeroRosterSheet />
+            <Suspense fallback={SHEET_LOADING_FALLBACK}>
+              <MageHeroRosterSheet />
+            </Suspense>
           </main>
-        ) : activeTab === 'summon' ? (
+        ) : effectiveTab === 'summon' ? (
           <main className="min-h-0 flex-1">
-            <SummonAltarSheet />
+            <Suspense fallback={SHEET_LOADING_FALLBACK}>
+              <SummonAltarSheet />
+            </Suspense>
           </main>
-        ) : activeTab === 'talents' ? (
+        ) : effectiveTab === 'talents' ? (
           <main className="min-h-0 flex-1">
-            <TalentAndPetSheet />
+            <Suspense fallback={SHEET_LOADING_FALLBACK}>
+              <TalentAndPetSheet />
+            </Suspense>
           </main>
         ) : (
           <>
-            {/* ZONE 2: Arcane Crest + 200-Chapter Diorama Carousel + Playable Mage & Companion Pet */}
+            {/* ZONE 2: Arcane Crest + 100-Chapter Diorama Carousel + Playable Mage & Companion Pet */}
             <main className="flex min-h-0 flex-1 flex-col items-center justify-evenly gap-1">
               {/* Studio Brand Crest + Wish Scrolls Quick Pill */}
               <div className="flex items-center gap-2">
@@ -288,17 +441,19 @@ export const HomeLobby: React.FC = () => {
                     秘术弹珠法师
                   </h1>
                 </div>
-                <button
-                  type="button"
-                  data-testid="hud-tickets-pill"
-                  onClick={() => setActiveTab('summon')}
-                  className="relative flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#b45309] to-[#d97706] px-2.5 py-0.5 shadow-[0_3px_0_#451a03] after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] active:translate-y-0.5"
-                >
-                  <span className="sc-emoji text-xs">📜</span>
-                  <span className="sc-pill-stroke text-[11px] text-amber-100">
-                    祈愿券 ×{save.wishScrolls ?? 0}
-                  </span>
-                </button>
+                {isSummonUnlocked && (
+                  <button
+                    type="button"
+                    data-testid="hud-tickets-pill"
+                    onClick={() => handleTrySwitchTab('summon')}
+                    className="relative flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#b45309] to-[#d97706] px-2.5 py-0.5 shadow-[0_3px_0_#451a03] after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] active:translate-y-0.5"
+                  >
+                    <span className="sc-emoji text-xs">📜</span>
+                    <span className="sc-pill-stroke text-[11px] text-amber-100">
+                      祈愿券 ×{save.wishScrolls ?? 0}
+                    </span>
+                  </button>
+                )}
               </div>
 
               {/* Chapter Carousel Card + Realm Info & [🗺️ 章节地图] CTA */}
@@ -400,7 +555,7 @@ export const HomeLobby: React.FC = () => {
                             </button>
                           )}
 
-                          {isSchoolCounter && (
+                          {showSchoolCounter && (
                             <span
                               data-testid="lobby-school-counter-badge"
                               className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border border-amber-300/80 bg-gradient-to-r from-emerald-700/95 to-teal-700/95 px-2 py-0.5 text-[10px] shadow"
@@ -441,7 +596,7 @@ export const HomeLobby: React.FC = () => {
                       <button
                         type="button"
                         data-testid="btn-lobby-boss-inspect"
-                        aria-label={`检视首领${chapter.bossName}韧性弱点与流派克制`}
+                        aria-label={`查看首领${chapter.bossName}信息`}
                         onClick={() => openQuickInspect(`monster:${chapter.bossKind}`)}
                         className="flex shrink-0 cursor-pointer flex-col items-center border-0 bg-transparent p-0 active:scale-95"
                       >
@@ -455,7 +610,7 @@ export const HomeLobby: React.FC = () => {
                             <span className="sc-emoji">👑</span>
                             <span>?</span>
                           </span>
-                          {isSchoolCounter && (
+                          {showSchoolCounter && (
                             <span className="sc-pill-stroke absolute -bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full border border-black bg-emerald-600 px-1.5 py-0.5 text-[9px] leading-none text-amber-200">
                               <span className="sc-emoji">⚡</span>
                               <span>1.25×</span>
@@ -487,7 +642,7 @@ export const HomeLobby: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsMapModalOpen(true)}
-                    className="relative flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-[#131a32]/92 px-3 py-1 text-xs after:absolute after:-inset-x-1 after:-inset-y-2 after:content-[''] active:scale-95"
+                    className="relative flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-[#131a32]/92 px-2.5 py-1 text-xs after:absolute after:-inset-x-1 after:-inset-y-2 after:content-[''] active:scale-95"
                   >
                     <span className="sc-pill-stroke text-sky-200">
                       第{chapter.realmId}界 · {chapter.realmName}
@@ -495,7 +650,9 @@ export const HomeLobby: React.FC = () => {
                     <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5 text-[10px]">
                       <Star3DIcon size={12} lit={true} uid="lobby_total_star" />
                       <span className="sc-pill-stroke text-amber-300">
-                        {totalStars}/600
+                        {totalStars > realmStars
+                          ? `${realmStars}/${CHAPTERS_PER_REALM * 3} · 总${totalStars}/${TOTAL_CAMPAIGN_CHAPTERS * 3}`
+                          : `${realmStars}/${CHAPTERS_PER_REALM * 3}`}
                       </span>
                     </span>
                   </button>
@@ -504,7 +661,7 @@ export const HomeLobby: React.FC = () => {
                     data-testid="btn-open-chapter-map"
                     variant="blue"
                     size="sm"
-                    badgeCount={claimableMilestonesCount}
+                    badgeCount={displayedMapBadge}
                     onClick={() => setIsMapModalOpen(true)}
                     className="shrink-0"
                     faceClassName="px-3 py-1 whitespace-nowrap"
@@ -568,7 +725,7 @@ export const HomeLobby: React.FC = () => {
                   <button
                     type="button"
                     data-testid="home-companion-pet"
-                    onClick={() => setActiveTab('talents')}
+                    onClick={() => handleTrySwitchTab('talents')}
                     className="absolute right-0 bottom-3 z-20 flex cursor-pointer flex-col items-center border-0 bg-transparent p-0 active:scale-95"
                   >
                     <img
@@ -588,7 +745,7 @@ export const HomeLobby: React.FC = () => {
                 <button
                   type="button"
                   data-testid="home-active-mage-pill"
-                  onClick={() => setActiveTab('mages')}
+                  onClick={() => handleTrySwitchTab('mages')}
                   className="relative mt-0.5 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-amber-300/75 bg-gradient-to-r from-[#172042]/95 via-[#241b4b]/95 to-[#172042]/95 px-3 py-0.5 shadow-[0_3px_0_#090c18] after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] active:translate-y-0.5"
                 >
                   <span className="sc-emoji text-xs">{activeMageMeta.schoolBadgeIcon}</span>
@@ -607,7 +764,7 @@ export const HomeLobby: React.FC = () => {
                 <div className="mt-1 flex items-center gap-2.5 whitespace-nowrap">
                   <button
                     type="button"
-                    onClick={() => setActiveTab('gear')}
+                    onClick={() => handleTrySwitchTab('gear')}
                     className="relative flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#332238] to-[#1c1324] px-3 py-0.5 shadow-[0_3px_0_#0b0e1c] after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] active:translate-y-0.5"
                   >
                     <span className="sc-emoji text-xs">⚔️</span>
@@ -617,7 +774,7 @@ export const HomeLobby: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('talents')}
+                    onClick={() => handleTrySwitchTab('talents')}
                     className="relative flex cursor-pointer items-center gap-1 rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#1d392b] to-[#11231a] px-3 py-0.5 shadow-[0_3px_0_#0b0e1c] after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] active:translate-y-0.5"
                   >
                     <span className="sc-emoji text-xs">❤️</span>
@@ -640,7 +797,7 @@ export const HomeLobby: React.FC = () => {
                 >
                   <NextIcon size={14} />
                   <span className="sc-pill-stroke text-xs text-amber-100">
-                    熟悉玩法？直入第2章硬核挑战（赠启动金+3祈愿券）
+                    熟悉弹射玩法？跳过序章前往第 2 章（领首通奖励）
                   </span>
                 </button>
               )}
@@ -691,7 +848,7 @@ export const HomeLobby: React.FC = () => {
                 size="sm"
                 onClick={() => {
                   if (isEndlessLocked) {
-                    showToast('通关或跳过第1章序章后即刻解锁【无尽魔塔】！');
+                    showToast('通关第 1 章后解锁【无尽魔塔】');
                     return;
                   }
                   startEndlessTower();
@@ -703,7 +860,7 @@ export const HomeLobby: React.FC = () => {
                 <span className="sc-emoji">{isEndlessLocked ? '🔒' : '🗼'}</span>
                 <span>
                   {isEndlessLocked
-                    ? '无尽魔塔（通关或跳过第1章解锁）'
+                    ? '无尽魔塔（通关第 1 章解锁）'
                     : `无尽魔塔 · 最高 ${save.endlessBestWave} 层`}
                 </span>
               </JuicyButton>
@@ -715,9 +872,9 @@ export const HomeLobby: React.FC = () => {
         <nav aria-label="主城导航" className="grid grid-cols-5 gap-1.5 pt-0.5">
           <JuicyButton
             data-testid="tab-adventure"
-            variant={activeTab === 'adventure' ? 'blue' : 'slate'}
+            variant={effectiveTab === 'adventure' ? 'blue' : 'slate'}
             size="md"
-            onClick={() => setActiveTab('adventure')}
+            onClick={() => handleTrySwitchTab('adventure')}
             className="min-h-[54px] w-full"
             faceClassName="flex-col gap-0.5 px-1 py-1 whitespace-nowrap"
             labelClassName="flex-col gap-0.5 text-[11px] leading-none whitespace-nowrap"
@@ -728,38 +885,46 @@ export const HomeLobby: React.FC = () => {
 
           <JuicyButton
             data-testid="tab-mages"
-            variant={activeTab === 'mages' ? 'gold' : 'slate'}
+            variant={effectiveTab === 'mages' ? 'gold' : 'slate'}
             size="md"
-            badgeCount={mageBadgeCount}
-            onClick={() => setActiveTab('mages')}
-            className="min-h-[54px] w-full"
+            badgeCount={displayedMageBadge}
+            onClick={() => handleTrySwitchTab('mages')}
+            className={`min-h-[54px] w-full ${!isMagesUnlocked ? 'opacity-80' : ''}`}
             faceClassName="flex-col gap-0.5 px-1 py-1 whitespace-nowrap"
-            labelClassName="flex-col gap-0.5 text-[11px] leading-none whitespace-nowrap"
+            labelClassName={`flex-col gap-0.5 text-[11px] leading-none whitespace-nowrap ${
+              !isMagesUnlocked ? 'text-slate-300' : ''
+            }`}
           >
-            <span className="sc-emoji text-base leading-none">🧙</span>
+            <span className="sc-emoji text-base leading-none">
+              {isMagesUnlocked ? '🧙' : '🔒'}
+            </span>
             <span>法师</span>
           </JuicyButton>
 
           <JuicyButton
             data-testid="tab-summon"
-            variant={activeTab === 'summon' ? 'crimson' : 'slate'}
+            variant={effectiveTab === 'summon' ? 'crimson' : 'slate'}
             size="md"
-            badgeCount={summonBadgeCount}
-            onClick={() => setActiveTab('summon')}
-            className="min-h-[54px] w-full"
+            badgeCount={displayedSummonBadge}
+            onClick={() => handleTrySwitchTab('summon')}
+            className={`min-h-[54px] w-full ${!isSummonUnlocked ? 'opacity-80' : ''}`}
             faceClassName="flex-col gap-0.5 px-1 py-1 whitespace-nowrap"
-            labelClassName="flex-col gap-0.5 text-[11px] leading-none whitespace-nowrap"
+            labelClassName={`flex-col gap-0.5 text-[11px] leading-none whitespace-nowrap ${
+              !isSummonUnlocked ? 'text-slate-300' : ''
+            }`}
           >
-            <span className="sc-emoji text-base leading-none">🔮</span>
+            <span className="sc-emoji text-base leading-none">
+              {isSummonUnlocked ? '🔮' : '🔒'}
+            </span>
             <span>祈愿</span>
           </JuicyButton>
 
           <JuicyButton
             data-testid="tab-gear"
-            variant={activeTab === 'gear' ? 'purple' : 'slate'}
+            variant={effectiveTab === 'gear' ? 'purple' : 'slate'}
             size="md"
-            badgeCount={gearBadgeCount}
-            onClick={() => setActiveTab('gear')}
+            badgeCount={displayedGearBadge}
+            onClick={() => handleTrySwitchTab('gear')}
             className="min-h-[54px] w-full"
             faceClassName="flex-col gap-0.5 px-1 py-1 whitespace-nowrap"
             labelClassName="flex-col gap-0.5 text-[11px] leading-none whitespace-nowrap"
@@ -770,23 +935,29 @@ export const HomeLobby: React.FC = () => {
 
           <JuicyButton
             data-testid="tab-talents"
-            variant={activeTab === 'talents' ? 'green' : 'slate'}
+            variant={effectiveTab === 'talents' ? 'green' : 'slate'}
             size="md"
-            badgeCount={talentBadgeCount}
-            onClick={() => setActiveTab('talents')}
-            className="min-h-[54px] w-full"
+            badgeCount={displayedTalentBadge}
+            onClick={() => handleTrySwitchTab('talents')}
+            className={`min-h-[54px] w-full ${!isTalentsUnlocked ? 'opacity-80' : ''}`}
             faceClassName="flex-col gap-0.5 px-1 py-1 whitespace-nowrap"
-            labelClassName="flex-col gap-0.5 text-[11px] leading-none whitespace-nowrap"
+            labelClassName={`flex-col gap-0.5 text-[11px] leading-none whitespace-nowrap ${
+              !isTalentsUnlocked ? 'text-slate-300' : ''
+            }`}
           >
-            <span className="sc-emoji text-base leading-none">🐾</span>
+            <span className="sc-emoji text-base leading-none">
+              {isTalentsUnlocked ? '🐾' : '🔒'}
+            </span>
             <span>天赋</span>
           </JuicyButton>
         </nav>
       </div>
 
-      {/* 200-Chapter × 10-Realm Interactive Map & Star Milestone Chest Modal */}
+      {/* 100-Chapter × 10-Realm Interactive Map & Star Milestone Chest Modal */}
       {isMapModalOpen && (
-        <ChapterMapModal onClose={() => setIsMapModalOpen(false)} />
+        <Suspense fallback={SHEET_LOADING_FALLBACK}>
+          <ChapterMapModal onClose={() => setIsMapModalOpen(false)} />
+        </Suspense>
       )}
     </div>
   );

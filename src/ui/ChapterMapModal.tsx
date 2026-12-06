@@ -8,7 +8,8 @@ import {
   STAR_MILESTONES,
   TIER_META,
 } from '../core/catalog';
-import { CHAPTERS_PER_REALM } from '../core/contracts';
+import { BOARD_PROP_META } from '../core/codexCatalog';
+import { CHAPTERS_PER_REALM, TOTAL_CAMPAIGN_CHAPTERS } from '../core/contracts';
 import { computeMageSchoolVsBossMultiplier } from '../core/mageArsenalCatalog';
 import {
   getClaimableStarMilestones,
@@ -33,6 +34,8 @@ function splitPaceTag(paceTag: string): { emoji: string | null; label: string } 
   if (paceTag.startsWith('💀')) return { emoji: '💀', label: paceTag.slice('💀'.length) };
   if (paceTag.startsWith('👑')) return { emoji: '👑', label: paceTag.slice('👑'.length) };
   if (paceTag.startsWith('🎓')) return { emoji: '🎓', label: paceTag.slice('🎓'.length) };
+  if (paceTag.startsWith('🧭')) return { emoji: '🧭', label: paceTag.slice('🧭'.length) };
+  if (paceTag.startsWith('⚔️')) return { emoji: '⚔️', label: paceTag.slice('⚔️'.length) };
   return { emoji: null, label: paceTag };
 }
 
@@ -43,6 +46,11 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
   const openQuickInspect = useGameStore((s) => s.openQuickInspect);
 
   const activeMageId = save.activeMageId ?? 'arcane_apprentice';
+  const unlockedMageCount = useMemo(
+    () => Object.values(save.mages ?? {}).filter((m) => m?.unlocked).length,
+    [save.mages],
+  );
+  const showSchoolAffinity = save.unlockedChapter >= 4 || unlockedMageCount > 1;
 
   const initialRealmId = Math.max(
     1,
@@ -120,7 +128,13 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
     return sum;
   }, [realmChapters, save.chapterStars]);
 
+  const maxTotalStars = TOTAL_CAMPAIGN_CHAPTERS * 3;
+  const maxRealmStars = CHAPTERS_PER_REALM * 3;
+  const sigMonsterMeta = MONSTER_META[selectedRealm.signatureMonsterKind];
+  const sigPropMeta = BOARD_PROP_META[selectedRealm.signaturePropKind];
+
   const isRealmBossCountered =
+    showSchoolAffinity &&
     computeMageSchoolVsBossMultiplier(activeMageId, selectedRealm.primaryBossKind) > 1;
 
   const handleClaimAllMilestones = () => {
@@ -173,7 +187,9 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
           </h2>
           <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-[#161f3a] px-2.5 py-0.5 text-xs">
             <Star3DIcon size={16} lit={true} uid="map_hdr_star" />
-            <span className="sc-pill-stroke text-amber-300">{totalStars}/600</span>
+            <span className="sc-pill-stroke text-amber-300">
+              {totalStars}/{maxTotalStars}
+            </span>
           </span>
         </div>
 
@@ -338,8 +354,8 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
         })}
       </div>
 
-      {/* Selected Realm Painted Diorama Banner */}
-      <div className="sc-card relative flex h-19 shrink-0 items-center justify-between overflow-hidden px-3.5 py-2">
+      {/* Selected Realm Painted Diorama Banner + Signature Monster & Prop Showcase */}
+      <div className="sc-card relative flex min-h-[86px] shrink-0 items-center justify-between gap-2 overflow-hidden px-3.5 py-2">
         <img
           src={selectedRealm.dioramaBgPath}
           alt=""
@@ -348,20 +364,23 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090d1eed] via-[#0e152e99] to-[#090d1edc]"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090d1ef2] via-[#0e152eb3] to-[#090d1ee0]"
         />
 
-        <div className="relative z-10 flex flex-col gap-0.5">
-          <span className="sc-title-stroke whitespace-nowrap text-base text-amber-200">
-            第{selectedRealm.id}界 · {selectedRealm.name}
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap text-xs">
-            <span className="sc-pill-stroke text-slate-200">
-              第 {(selectedRealm.id - 1) * 20 + 1}–{selectedRealm.id * 20} 章
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
+            <span className="sc-title-stroke text-base text-amber-200">
+              第{selectedRealm.id}界 · {selectedRealm.name}
             </span>
-            <span className="inline-flex items-center gap-0.5 rounded-full bg-black/50 px-2 py-0.5 text-[11px]">
+            <span className="sc-pill-stroke text-xs text-slate-200">
+              第 {(selectedRealm.id - 1) * CHAPTERS_PER_REALM + 1}–
+              {selectedRealm.id * CHAPTERS_PER_REALM} 章
+            </span>
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-black/55 px-2 py-0.5 text-[11px]">
               <Star3DIcon size={13} lit={true} uid={`realm_star_${selectedRealm.id}`} />
-              <span className="sc-pill-stroke text-amber-300">{realmEarnedStars}/60</span>
+              <span className="sc-pill-stroke text-amber-300">
+                {realmEarnedStars}/{maxRealmStars}
+              </span>
             </span>
             {isRealmBossCountered && (
               <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-300/80 bg-emerald-700/90 px-2 py-0.5 text-[10px]">
@@ -369,6 +388,50 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
                 <span className="sc-pill-stroke text-amber-200">流派克制 1.25×</span>
               </span>
             )}
+          </div>
+
+          {/* Realm Signature Monster & Signature Prop Chips */}
+          <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
+            <button
+              type="button"
+              data-testid="realm-signature-monster-chip"
+              onClick={(e) => {
+                e.stopPropagation();
+                soundDirector.unlock();
+                soundDirector.playButtonUp();
+                openQuickInspect(`monster:${selectedRealm.signatureMonsterKind}`);
+              }}
+              className="inline-flex min-h-[26px] cursor-pointer items-center gap-1 rounded-full border border-sky-300/65 bg-[#0c142bd9] px-2 py-0.5 text-[10px] shadow transition-transform active:scale-95"
+            >
+              <img
+                src={sigMonsterMeta.spritePath}
+                alt=""
+                aria-hidden="true"
+                className="h-3.5 w-3.5 object-contain"
+              />
+              <span className="sc-pill-stroke text-sky-200">
+                驻界魔物·{sigMonsterMeta.name}
+              </span>
+              <span className="sc-pill-stroke text-[9px] text-amber-300">?</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="realm-signature-prop-chip"
+              onClick={(e) => {
+                e.stopPropagation();
+                soundDirector.unlock();
+                soundDirector.playButtonUp();
+                openQuickInspect(`prop:${selectedRealm.signaturePropKind}`);
+              }}
+              className="inline-flex min-h-[26px] cursor-pointer items-center gap-1 rounded-full border border-amber-300/65 bg-[#1b1433d9] px-2 py-0.5 text-[10px] shadow transition-transform active:scale-95"
+            >
+              <span className="sc-emoji text-[10px] leading-none">{sigPropMeta.icon}</span>
+              <span className="sc-pill-stroke text-amber-200">
+                专属机关·{sigPropMeta.name}
+              </span>
+              <span className="sc-pill-stroke text-[9px] text-cyan-200">?</span>
+            </button>
           </div>
         </div>
 
@@ -395,18 +458,19 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
         </button>
       </div>
 
-      {/* 20-Chapter Tactical Card List (Boss Avatar Badge & Modifier Capsule Support Quick Inspect!) */}
+      {/* 10-Stage Tactical Card List (Boss Avatar Badge & Modifier Capsule Support Quick Inspect!) */}
       <div className="sc-card min-h-0 flex-1 overflow-y-auto p-2.5">
         <div className="flex flex-col gap-2">
           {realmChapters.map((chap) => {
             const isLocked = chap.id > save.unlockedChapter;
             const isSelected = chap.id === save.selectedChapter;
             const stars = save.chapterStars[chap.id] ?? 0;
-            const isRealmFinale = chap.stageIndexInRealm === 20;
+            const isRealmFinale = chap.stageIndexInRealm === CHAPTERS_PER_REALM;
             const isBossMilestone = chap.stageIndexInRealm % 5 === 0;
             const modMeta = MODIFIER_META[chap.modifierId];
             const paceParts = splitPaceTag(chap.paceTag);
             const isBossCountered =
+              showSchoolAffinity &&
               computeMageSchoolVsBossMultiplier(activeMageId, chap.bossKind) > 1;
 
             return (

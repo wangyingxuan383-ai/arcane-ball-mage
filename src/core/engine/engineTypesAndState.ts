@@ -1,0 +1,973 @@
+import {
+  type ChapterConfig,
+  MONSTER_META,
+  REALM_CONFIGS,
+  getChapterById,
+} from '../catalog';
+import {
+  BOARD,
+  type BallKind,
+  type BoardPropEntity,
+  type BoardPropKind,
+  type ChapterModifierId,
+  type CombatRunState,
+  type EliteAffixId,
+  type GearSetId,
+  type GearSlotId,
+  type MageHeroId,
+  type MonsterEntity,
+  type MonsterKind,
+  type PendingArcaneEvent,
+  type PersistentSave,
+  type RelicGearId,
+  type RunRelicId,
+  type SimBall,
+  type TalentKeystoneId,
+  type Vec2,
+  gridCellCenter,
+} from '../contracts';
+import {
+  ALL_RUN_RELIC_IDS,
+  ARCANE_WORKSHOP_EVENTS,
+  MAGE_HERO_META,
+  RUN_RELIC_META,
+  computeEquippedSetCounts,
+} from '../mageArsenalCatalog';
+
+export const FIXED_PHYSICS_DT = 1 / 240;
+export const BALL_SPEED = 980;
+export const RETURN_SLIDE_SPEED = 2400;
+export const DEFAULT_LAUNCH_INTERVAL_MS = 65;
+export const LAUNCH_ORIGIN_OFFSET_Y = 18;
+export const MIN_AIM_SIN = Math.sin((10 * Math.PI) / 180);
+
+export const MONSTER_HITBOX_INSET = 4;
+export const MONSTER_CORNER_RADIUS = 8;
+export const PASS_THROUGH_PROP_RADIUS = 34;
+export const MAX_ACTIVE_BALLS_CAP = 28;
+export const MAX_ACTIVE_PROPS = 5;
+export const MAX_PORTAL_USES_PER_BALL = 2;
+export const MAX_CLONE_GATE_TRIGGERS_PER_TURN = 10;
+export const MAX_HOMING_REDIRECTS = 4;
+export const MAX_PRISM_DAMAGE_HITS = 4;
+export const WALL_DRIFT_BOUNCES = 60;
+export const MAX_BALL_BOUNCES = 90;
+
+export const BASELINE_HERO_ATK = 100;
+export const BASELINE_HERO_MAX_HP = 1000;
+
+export const HERO_CATCH_DURATION_MS = 260;
+export const ENEMY_ATTACK_ACTIVE_MS = 620;
+export const ENEMY_ATTACK_IDLE_MS = 80;
+export const ENEMY_MARCH_DURATION_MS = 380;
+export const BOSS_DEATH_CLIMAX_MS = 1250;
+export const DEFEAT_CLIMAX_MS = 750;
+export const VICTORY_CEREMONY_MS = 2350;
+export const DEFEAT_SCREEN_MS = 850;
+
+export const ALL_EQUIP_SLOTS: readonly GearSlotId[] = [
+  'staff',
+  'robe',
+  'ring',
+  'crown',
+  'bracer',
+  'boots',
+];
+
+export interface RunInternalCounters {
+  nextBallId: number;
+  nextProjectileId: number;
+  nextLootId: number;
+  nextMonsterSeq: number;
+  nextPropSeq: number;
+  lastPetSupportTurn: number;
+  launchedInVolley: number;
+  totalInVolley: number;
+  hourglassBonusStartIdx: number;
+  infernoMeteorGuard: boolean;
+  marchedMonsterIdsThisPhase: Set<string>;
+}
+
+export interface WaveSpawnSpec {
+  kind: MonsterKind;
+  col: number;
+  row: number;
+  gridW?: 1 | 2;
+  gridH?: 1 | 2;
+  isBoss?: boolean;
+  isMiniBoss?: boolean;
+  isElite?: boolean;
+  affixes?: EliteAffixId[];
+  customName?: string;
+  actionCd?: number;
+}
+
+export interface SweptHit {
+  kind: 'wall_left' | 'wall_right' | 'wall_top' | 'floor' | 'monster' | 'prop';
+  t: number;
+  nx: number;
+  ny: number;
+  monster?: MonsterEntity;
+  prop?: BoardPropEntity;
+  pushOut?: number;
+}
+
+export interface DamageOptions {
+  hitX?: number;
+  hitY?: number;
+  dirX?: number;
+  dirY?: number;
+  isCrit?: boolean;
+  isShieldBlocked?: boolean;
+  isFlankCrit?: boolean;
+  isStoneReduced?: boolean;
+  heavyHit?: boolean;
+  fromUltimate?: boolean;
+  skipSchoolCounter?: boolean;
+  isFireDamage?: boolean;
+  isAoE?: boolean;
+}
+
+export interface InitialRunLoadout {
+  activePetId: CombatRunState['activePetId'];
+  petLevel: number;
+  activeMageId: MageHeroId;
+  mageStars: 1 | 2 | 3 | 4 | 5;
+  activeSetCounts: Partial<Record<GearSetId, number>>;
+  activeRelicGearIds: RelicGearId[];
+  activeKeystoneIds: TalentKeystoneId[];
+  starterDeck: BallKind[];
+  critRate: number;
+  wallBounceBonus: number;
+  bossDamageBonus: number;
+  robeWaveHealRatio: number;
+  manaCharge: number;
+  waveStartShieldRatio: number;
+  starterShield: number;
+  modifierId: ChapterModifierId;
+  goldDropMultiplier: number;
+  freezeChanceBonus: number;
+  reactionDamageBonus: number;
+  flankDamageBonus: number;
+  bossBreakMultiplier: number;
+  ultChargeMultiplier: number;
+  starterEvade: number;
+  launchIntervalMs: number;
+}
+
+const runtimeCounters = new WeakMap<CombatRunState, RunInternalCounters>();
+
+export function getCounters(state: CombatRunState): RunInternalCounters {
+  let counters = runtimeCounters.get(state);
+  if (!counters) {
+    let maxBallId = 0;
+    for (const b of state.balls) {
+      if (b.id > maxBallId) maxBallId = b.id;
+    }
+    let maxProjId = 0;
+    for (const p of state.enemyProjectiles) {
+      if (p.id > maxProjId) maxProjId = p.id;
+    }
+    let maxMonsterSeq = 0;
+    for (const m of state.monsters) {
+      const parts = m.id.split('_');
+      const seqNum = Number(parts[2]);
+      if (Number.isFinite(seqNum) && seqNum > maxMonsterSeq) {
+        maxMonsterSeq = seqNum;
+      }
+    }
+    let maxPropSeq = 0;
+    if (Array.isArray(state.props)) {
+      for (const p of state.props) {
+        const parts = p.id.split('_');
+        const seqNum = Number(parts[2]);
+        if (Number.isFinite(seqNum) && seqNum > maxPropSeq) {
+          maxPropSeq = seqNum;
+        }
+      }
+    }
+    const restoredLaunched =
+      typeof state.volleyLaunchedCount === 'number' &&
+      Number.isFinite(state.volleyLaunchedCount) &&
+      state.volleyLaunchedCount >= 0
+        ? state.volleyLaunchedCount
+        : 0;
+    const restoredTotal =
+      typeof state.volleyTotalCount === 'number' &&
+      Number.isFinite(state.volleyTotalCount) &&
+      state.volleyTotalCount >= 1
+        ? state.volleyTotalCount
+        : Math.max(
+            1,
+            restoredLaunched + (state.launchQueue?.length ?? 0),
+            state.ballDeck?.length ?? 1,
+          );
+    const restoredHourglassStart =
+      typeof state.volleyHourglassStartIdx === 'number' &&
+      Number.isFinite(state.volleyHourglassStartIdx) &&
+      state.volleyHourglassStartIdx >= 0
+        ? state.volleyHourglassStartIdx
+        : Infinity;
+
+    counters = {
+      nextBallId: maxBallId + 1,
+      nextProjectileId: maxProjId + 1,
+      nextLootId: state.monstersKilled * 10 + 1,
+      nextMonsterSeq: Math.max(state.monstersKilled + state.monsters.length, maxMonsterSeq) + 1,
+      nextPropSeq: Math.max(state.props?.length ?? 0, maxPropSeq) + 1,
+      lastPetSupportTurn: -1,
+      launchedInVolley: restoredLaunched,
+      totalInVolley: restoredTotal,
+      hourglassBonusStartIdx: restoredHourglassStart,
+      infernoMeteorGuard: false,
+      marchedMonsterIdsThisPhase: new Set<string>(),
+    };
+    runtimeCounters.set(state, counters);
+  }
+  return counters;
+}
+
+export function pureHash(seed: number, a: number, b: number): number {
+  let h = (seed ^ Math.imul(a + 1, 0x9e3779b9) ^ Math.imul(b + 1, 0x85ebca6b)) | 0;
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+export function nextRandom(state: CombatRunState): number {
+  let t = (state.rngState + 0x6d2b79f5) | 0;
+  state.rngState = t;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+export function hasRunRelic(state: CombatRunState, relicId: RunRelicId): boolean {
+  return Array.isArray(state.runRelics) && state.runRelics.includes(relicId);
+}
+
+export function hasRelicGear(state: CombatRunState, relicId: RelicGearId): boolean {
+  return Array.isArray(state.activeRelicGearIds) && state.activeRelicGearIds.includes(relicId);
+}
+
+export function hasKeystone(state: CombatRunState, keystoneId: TalentKeystoneId): boolean {
+  return Array.isArray(state.activeKeystoneIds) && state.activeKeystoneIds.includes(keystoneId);
+}
+
+export function getSetCount(state: CombatRunState, setId: GearSetId): number {
+  return state.activeSetCounts?.[setId] ?? 0;
+}
+
+export function addManaCharge(
+  state: CombatRunState,
+  baseDelta: number,
+  applyEfficiency = true,
+): void {
+  if (baseDelta <= 0) return;
+  const effMult = applyEfficiency
+    ? (state.ultChargeMultiplier ?? 1) * (hasRunRelic(state, 'relic_mana_chalice') ? 1.35 : 1)
+    : 1;
+  const gain = Math.max(1, Math.round(baseDelta * effMult));
+  state.manaCharge = Math.min(200, state.manaCharge + gain);
+}
+
+export function isPassThroughProp(kind: BoardPropKind): boolean {
+  return (
+    kind === 'clone_gate' ||
+    kind === 'portal_in' ||
+    kind === 'portal_out' ||
+    kind === 'spike_grate' ||
+    kind === 'lava_vent' ||
+    kind === 'vine_snare' ||
+    kind === 'sand_vortex' ||
+    kind === 'gravity_well'
+  );
+}
+
+export function grantRunRelicDeterministic(
+  state: CombatRunState,
+  salt: number,
+  preferMythic = false,
+): RunRelicId | null {
+  if (!Array.isArray(state.runRelics)) {
+    state.runRelics = [];
+  }
+  const unowned = ALL_RUN_RELIC_IDS.filter((id) => !state.runRelics.includes(id));
+  if (unowned.length === 0) return null;
+
+  const pool = preferMythic
+    ? unowned.filter((id) => RUN_RELIC_META[id].rarity === 'mythic')
+    : unowned;
+  const effectivePool = pool.length > 0 ? pool : unowned;
+  const picked =
+    effectivePool[pureHash(state.seed, state.wave + salt, state.runRelics.length) % effectivePool.length]!;
+
+  state.runRelics.push(picked);
+  state.events.push({
+    type: 'relic_obtained',
+    relicId: picked,
+  });
+
+  if (picked === 'relic_aegis_crest') {
+    const shieldGain = Math.round(state.heroMaxHp * 0.12);
+    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldGain);
+    state.events.push({
+      type: 'hero_healed',
+      amount: 0,
+      shieldGained: shieldGain,
+    });
+  }
+  return picked;
+}
+
+export function getEffectiveChapterConfig(
+  state: CombatRunState,
+  wave = state.wave,
+): ChapterConfig {
+  const base = getChapterById(state.mode === 'endless_tower' ? 0 : state.chapterId);
+  if (state.mode !== 'endless_tower') {
+    return {
+      ...base,
+      modifierId: state.modifierId ?? base.modifierId,
+    };
+  }
+
+  const w = Math.max(1, wave);
+  const realmIdx = Math.floor((w - 1) / 5) % REALM_CONFIGS.length;
+  const realm = REALM_CONFIGS[realmIdx]!;
+  const hpMult = 1.45 + (w - 1) * 0.24 + Math.pow(w - 1, 1.48) * 0.048;
+  const atkMult = 1.2 + (w - 1) * 0.095;
+  const bossRotation: readonly MonsterKind[] = [
+    'boss_minotaur',
+    'boss_dragon',
+    'boss_golem',
+    'boss_pharaoh',
+    'boss_lich',
+  ];
+  const bossKind = bossRotation[Math.floor((w - 1) / 5) % bossRotation.length]!;
+
+  return {
+    ...base,
+    realmId: realm.id,
+    realmName: realm.name,
+    boardBgPath: realm.boardBgPath,
+    dioramaBgPath: realm.dioramaBgPath,
+    maxWaves: 999,
+    modifierId: state.modifierId ?? base.modifierId,
+    bossKind,
+    bossName: MONSTER_META[bossKind].name,
+    bossSpritePath: MONSTER_META[bossKind].spritePath,
+    hpMult,
+    atkMult,
+  };
+}
+
+export function computeXpToNext(level: number): number {
+  return Math.round(125 * (1 + (Math.max(1, level) - 1) * 0.28));
+}
+
+export function clampLandingX(x: number): number {
+  return Math.max(BOARD.left + 32, Math.min(BOARD.right - 32, x));
+}
+
+export function normalizeAimVector(rawAimVec: Vec2): Vec2 {
+  const len = Math.hypot(rawAimVec.x, rawAimVec.y);
+  if (len < 1e-5) {
+    return { x: 0, y: -1 };
+  }
+  let dx = rawAimVec.x / len;
+  let dy = rawAimVec.y / len;
+
+  if (dy > -MIN_AIM_SIN) {
+    const signX = dx === 0 ? 1 : Math.sign(dx);
+    dy = -MIN_AIM_SIN;
+    dx = signX * Math.sqrt(Math.max(0, 1 - MIN_AIM_SIN * MIN_AIM_SIN));
+  }
+  const norm = Math.hypot(dx, dy);
+  return { x: dx / norm, y: dy / norm };
+}
+
+export function rectsOverlap(
+  c1: number,
+  r1: number,
+  w1: number,
+  h1: number,
+  c2: number,
+  r2: number,
+  w2: number,
+  h2: number,
+): boolean {
+  return c1 < c2 + w2 && c1 + w1 > c2 && r1 < r2 + h2 && r1 + h1 > r2;
+}
+
+export function isWithinTileRadius(
+  a: { col: number; row: number; gridW: 1 | 2; gridH: 1 | 2 },
+  b: { col: number; row: number; gridW: 1 | 2; gridH: 1 | 2 },
+  radiusTiles: number,
+): boolean {
+  const aLeft = a.col - radiusTiles;
+  const aRight = a.col + a.gridW - 1 + radiusTiles;
+  const aTop = a.row - radiusTiles;
+  const aBottom = a.row + a.gridH - 1 + radiusTiles;
+
+  const bLeft = b.col;
+  const bRight = b.col + b.gridW - 1;
+  const bTop = b.row;
+  const bBottom = b.row + b.gridH - 1;
+
+  return bLeft <= aRight && bRight >= aLeft && bTop <= aBottom && bBottom >= aTop;
+}
+
+export function isWithinFloatTileDistance(
+  origin: MonsterEntity,
+  target: MonsterEntity,
+  radiusTiles: number,
+): boolean {
+  if (origin.id === target.id) return true;
+  const c1 = gridCellCenter(origin.col, origin.row, origin.gridW, origin.gridH);
+  const c2 = gridCellCenter(target.col, target.row, target.gridW, target.gridH);
+  const extraHalfSpan =
+    ((origin.gridW - 1 + target.gridW - 1 + origin.gridH - 1 + target.gridH - 1) * 0.25) *
+    BOARD.tileSize;
+  const distPx = Math.hypot(c2.x - c1.x, c2.y - c1.y);
+  return distPx <= radiusTiles * BOARD.tileSize + extraHalfSpan + 2;
+}
+
+export function isCellOccupiedByMonster(
+  monsters: MonsterEntity[],
+  col: number,
+  row: number,
+): boolean {
+  for (const m of monsters) {
+    if (m.hp <= 0) continue;
+    if (rectsOverlap(col, row, 1, 1, m.col, m.row, m.gridW, m.gridH)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function canOccupyGrid(
+  monsters: MonsterEntity[],
+  col: number,
+  row: number,
+  gridW: 1 | 2,
+  gridH: 1 | 2,
+  ignoreId?: string,
+): boolean {
+  if (col < 0 || col + gridW > BOARD.cols || row < 0 || row + gridH > BOARD.rows - 1) {
+    return false;
+  }
+  for (const m of monsters) {
+    if (m.hp <= 0 || m.id === ignoreId) continue;
+    if (rectsOverlap(col, row, gridW, gridH, m.col, m.row, m.gridW, m.gridH)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function hasOverlappingSolidProp(
+  props: BoardPropEntity[],
+  col: number,
+  row: number,
+  gridW: 1 | 2,
+  gridH: 1 | 2,
+  allowPowderKeg = false,
+): boolean {
+  for (const p of props) {
+    if (isPassThroughProp(p.kind)) continue;
+    if (allowPowderKeg && p.kind === 'powder_keg') continue;
+    if (rectsOverlap(col, row, gridW, gridH, p.col, p.row, 1, 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function findSpawnCell(
+  monsters: MonsterEntity[],
+  prefCol: number,
+  prefRow: number,
+  gridW: 1 | 2,
+  gridH: 1 | 2,
+  props: BoardPropEntity[] = [],
+): { col: number; row: number } | null {
+  if (
+    canOccupyGrid(monsters, prefCol, prefRow, gridW, gridH) &&
+    !hasOverlappingSolidProp(props, prefCol, prefRow, gridW, gridH)
+  ) {
+    return { col: prefCol, row: prefRow };
+  }
+  const maxSpawnRow = Math.max(0, BOARD.rows - 2 - gridH);
+  for (let row = 0; row <= maxSpawnRow; row += 1) {
+    for (let offset = 0; offset <= BOARD.cols - gridW; offset += 1) {
+      const col = (prefCol + offset) % (BOARD.cols - gridW + 1);
+      if (
+        canOccupyGrid(monsters, col, row, gridW, gridH) &&
+        !hasOverlappingSolidProp(props, col, row, gridW, gridH)
+      ) {
+        return { col, row };
+      }
+    }
+  }
+  if (canOccupyGrid(monsters, prefCol, prefRow, gridW, gridH)) {
+    return { col: prefCol, row: prefRow };
+  }
+  for (let row = 0; row <= maxSpawnRow; row += 1) {
+    for (let offset = 0; offset <= BOARD.cols - gridW; offset += 1) {
+      const col = (prefCol + offset) % (BOARD.cols - gridW + 1);
+      if (canOccupyGrid(monsters, col, row, gridW, gridH)) {
+        return { col, row };
+      }
+    }
+  }
+  return null;
+}
+
+export function forceClearBossFootprint(
+  monsters: MonsterEntity[],
+  targetCol: number,
+  targetRow: number,
+  gridW: 1 | 2,
+  gridH: 1 | 2,
+): { col: number; row: number } {
+  const safeCol = Math.max(0, Math.min(BOARD.cols - gridW, targetCol));
+  const safeRow = Math.max(0, Math.min(BOARD.rows - 2 - gridH, targetRow));
+
+  const blockers = monsters.filter(
+    (m) =>
+      !m.isBoss &&
+      !m.isMiniBoss &&
+      rectsOverlap(safeCol, safeRow, gridW, gridH, m.col, m.row, m.gridW, m.gridH),
+  );
+
+  for (const blocker of blockers) {
+    let relocated = false;
+    outer: for (let r = BOARD.rows - 2 - blocker.gridH; r >= 0; r -= 1) {
+      for (let c = 0; c <= BOARD.cols - blocker.gridW; c += 1) {
+        if (rectsOverlap(safeCol, safeRow, gridW, gridH, c, r, blocker.gridW, blocker.gridH)) {
+          continue;
+        }
+        if (canOccupyGrid(monsters, c, r, blocker.gridW, blocker.gridH, blocker.id)) {
+          blocker.prevCol = blocker.col;
+          blocker.prevRow = blocker.row;
+          blocker.col = c;
+          blocker.row = r;
+          relocated = true;
+          break outer;
+        }
+      }
+    }
+    if (!relocated) {
+      const idx = monsters.indexOf(blocker);
+      if (idx !== -1) monsters.splice(idx, 1);
+    }
+  }
+
+  return { col: safeCol, row: safeRow };
+}
+
+export function computeBossSlamColumns(heroX: number): number[] {
+  const heroCol = Math.max(
+    0,
+    Math.min(BOARD.cols - 1, Math.floor((heroX - BOARD.left) / BOARD.tileSize)),
+  );
+  const secondCol = heroCol + 1 < BOARD.cols ? heroCol + 1 : Math.max(0, heroCol - 1);
+  return heroCol <= secondCol ? [heroCol, secondCol] : [secondCol, heroCol];
+}
+
+export function redirectSniperBall(
+  state: CombatRunState,
+  ball: SimBall,
+  prioritizeBoss = false,
+): void {
+  if (state.monsters.length === 0) return;
+
+  let bestTarget: MonsterEntity | null = null;
+  let bestScore = -Infinity;
+
+  for (const m of state.monsters) {
+    if (m.hp <= 0) continue;
+    let score = 0;
+    if (prioritizeBoss && (m.isBoss || m.isMiniBoss)) score += 580;
+    else if (m.isRanged && m.actionCd <= 1) score += 520;
+    else if (m.isBoss || m.isMiniBoss) score += 340;
+    else if (m.isHealer) score += 420;
+    else if (m.isRanged) score += 360;
+    score += (BOARD.rows - m.row) * 15;
+    if (score > bestScore) {
+      bestScore = score;
+      bestTarget = m;
+    }
+  }
+
+  if (!bestTarget) return;
+  const center = gridCellCenter(
+    bestTarget.col,
+    bestTarget.row,
+    bestTarget.gridW,
+    bestTarget.gridH,
+  );
+  const dx = center.x - ball.x;
+  const dy = center.y - ball.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist > 1e-3) {
+    const speed = Math.hypot(ball.vx, ball.vy) || BALL_SPEED;
+    let nvx = (dx / dist) * speed;
+    let nvy = (dy / dist) * speed;
+    const minVy = speed * 0.22;
+    if (Math.abs(nvy) < minVy) {
+      const signY = nvy >= 0 ? 1 : -1;
+      nvy = signY * minVy;
+      const horizMag = Math.sqrt(Math.max(0, speed * speed - nvy * nvy));
+      nvx = (nvx >= 0 ? 1 : -1) * horizMag;
+    }
+    if (ball.y <= BOARD.top + ball.radius + 1 && nvy < 0) {
+      nvy = Math.abs(nvy);
+    }
+    if (ball.x <= BOARD.left + ball.radius + 1 && nvx < 0) {
+      nvx = Math.abs(nvx);
+    } else if (ball.x >= BOARD.right - ball.radius - 1 && nvx > 0) {
+      nvx = -Math.abs(nvx);
+    }
+    const norm = Math.hypot(nvx, nvy) || 1;
+    ball.vx = (nvx / norm) * speed;
+    ball.vy = (nvy / norm) * speed;
+  }
+}
+
+export function applyShallowBounceGuard(ball: SimBall): void {
+  if (Math.abs(ball.vy) < 95) {
+    ball.shallowWallHits += 1;
+    if (ball.shallowWallHits >= 2) {
+      ball.vy += (ball.vy >= 0 ? 1 : -1) * 85;
+      const len = Math.hypot(ball.vx, ball.vy) || 1;
+      ball.vx = (ball.vx / len) * BALL_SPEED;
+      ball.vy = (ball.vy / len) * BALL_SPEED;
+      ball.shallowWallHits = 0;
+    }
+  } else {
+    ball.shallowWallHits = 0;
+  }
+}
+
+export function applyVerticalColumnGuard(ball: SimBall): void {
+  if (Math.abs(ball.vx) < 65) {
+    const speed = Math.hypot(ball.vx, ball.vy) || BALL_SPEED;
+    let dir = ball.id % 2 === 0 ? 1 : -1;
+    if (ball.x <= BOARD.left + ball.radius + 24) {
+      dir = 1;
+    } else if (ball.x >= BOARD.right - ball.radius - 24) {
+      dir = -1;
+    }
+    ball.vx += dir * 115;
+    const len = Math.hypot(ball.vx, ball.vy) || 1;
+    ball.vx = (ball.vx / len) * speed;
+    ball.vy = (ball.vy / len) * speed;
+  }
+}
+
+export function enterBossDeathClimax(state: CombatRunState): void {
+  state.phase = 'boss_death_climax';
+  state.phaseElapsedMs = 0;
+  state.phaseDurationMs = BOSS_DEATH_CLIMAX_MS;
+  state.balls = [];
+  state.launchQueue = [];
+  state.enemyProjectiles = [];
+  state.events.push({
+    type: 'vfx_explosion',
+    x: BOARD.width * 0.5,
+    y: BOARD.top + BOARD.tileSize * 2,
+    radius: 210,
+    color: 0xfbbf24,
+  });
+}
+
+export function enterDefeatClimax(state: CombatRunState): void {
+  state.heroHp = 0;
+  state.phase = 'defeat_climax';
+  state.phaseElapsedMs = 0;
+  state.phaseDurationMs = DEFEAT_CLIMAX_MS;
+  state.balls = [];
+  state.launchQueue = [];
+  state.enemyProjectiles = [];
+}
+
+export function buildDeterministicArcaneEvent(
+  state: CombatRunState,
+  wave: number,
+): PendingArcaneEvent {
+  const normalCount = state.ballDeck.filter((b) => b === 'normal').length;
+  const canOfferDeckCull = normalCount >= 1 && state.ballDeck.length > 2;
+  const canOfferTransmute = normalCount >= 2;
+  const candidatePool = ARCANE_WORKSHOP_EVENTS.filter((ev) => {
+    if (ev.eventId === 'workshop_deck_forge' && !canOfferDeckCull) return false;
+    if (ev.eventId === 'alchemist_transmute' && !canOfferTransmute) return false;
+    return true;
+  });
+  const pool = candidatePool.length > 0 ? candidatePool : ARCANE_WORKSHOP_EVENTS;
+  const poolLen = pool.length;
+  const wave6Idx = pureHash(state.seed, state.chapterId, 6) % poolLen;
+  let pickedIdx = wave6Idx;
+  if (wave !== 6 && poolLen > 1) {
+    const offset = 1 + (pureHash(state.seed, state.chapterId, wave) % (poolLen - 1));
+    pickedIdx = (wave6Idx + offset) % poolLen;
+  }
+  const tpl = pool[pickedIdx]!;
+  return {
+    eventId: tpl.eventId,
+    wave,
+    title: tpl.title,
+    subtitle: tpl.subtitle,
+    choices: [
+      { ...tpl.choices[0] },
+      { ...tpl.choices[1] },
+      { ...tpl.choices[2] },
+    ],
+  };
+}
+
+export function deriveInitialRunLoadout(
+  save: PersistentSave,
+  chapter: ChapterConfig,
+  heroMaxHp: number,
+): InitialRunLoadout {
+  const staffTier = save.equipped?.staff?.tier ?? 1;
+  const robeTier = save.equipped?.robe?.tier ?? 1;
+  const ringTier = save.equipped?.ring?.tier ?? 1;
+  const crownTier = save.equipped?.crown?.tier ?? 1;
+  const bracerTier = save.equipped?.bracer?.tier ?? 1;
+  const bootsTier = save.equipped?.boots?.tier ?? 1;
+
+  const arsenalLv = Math.max(0, save.talents?.arsenal ?? 0);
+  const precisionLv = Math.max(0, save.talents?.precision ?? 0);
+  const ricochetLv = Math.max(0, save.talents?.ricochet ?? 0);
+  const aegisLv = Math.max(0, save.talents?.aegis ?? 0);
+  const manaFlowLv = Math.max(0, save.talents?.mana_flow ?? 0);
+  const fortuneLv = Math.max(0, save.talents?.fortune ?? 0);
+  const giantSlayerLv = Math.max(0, save.talents?.giant_slayer ?? 0);
+
+  const activePetId = save.activePetId ?? null;
+  const petLevel = activePetId ? Math.max(1, save.unlockedPets?.[activePetId] ?? 1) : 1;
+
+  // Fallback to arcane_apprentice ★1 when loading legacy saves without mages roster
+  const activeMageId: MageHeroId =
+    save.activeMageId && MAGE_HERO_META[save.activeMageId]
+      ? save.activeMageId
+      : 'arcane_apprentice';
+  const mageState = save.mages?.[activeMageId];
+  const mageStars = (mageState?.stars ?? 1) as 1 | 2 | 3 | 4 | 5;
+  const mageMeta = MAGE_HERO_META[activeMageId];
+  const hasExplicitMageRoster = Boolean(save.mages);
+
+  // Aggregate 6-slot set bonuses, random affixes, S-grade relic gear, and talent keystones
+  const activeSetCounts = computeEquippedSetCounts(save.equipped ?? {});
+  const activeRelicGearIds: RelicGearId[] = [];
+  const activeKeystoneIds: TalentKeystoneId[] = Array.isArray(save.unlockedKeystones)
+    ? [...save.unlockedKeystones]
+    : [];
+
+  let affixCritAdd = 0;
+  let affixWallBounceAdd = 0;
+  let affixBossBreakAdd = 0;
+  let affixReactionAdd = 0;
+  let affixFlankAdd = 0;
+  let affixUltChargeAdd = 0;
+  let affixWaveShieldAdd = 0;
+
+  for (const slot of ALL_EQUIP_SLOTS) {
+    const piece = save.equipped?.[slot];
+    if (!piece) continue;
+    if (piece.relicId && !activeRelicGearIds.includes(piece.relicId)) {
+      activeRelicGearIds.push(piece.relicId);
+    }
+    if (Array.isArray(piece.affixes)) {
+      for (const af of piece.affixes) {
+        switch (af.kind) {
+          case 'crit_rate':
+            affixCritAdd += af.value;
+            break;
+          case 'wall_bounce':
+            affixWallBounceAdd += af.value;
+            break;
+          case 'boss_break':
+            affixBossBreakAdd += af.value;
+            break;
+          case 'reaction_dmg':
+            affixReactionAdd += af.value;
+            break;
+          case 'flank_dmg':
+            affixFlankAdd += af.value;
+            break;
+          case 'ult_charge':
+            affixUltChargeAdd += af.value;
+            break;
+          case 'wave_shield':
+            affixWaveShieldAdd += af.value;
+            break;
+          case 'atk_pct':
+            break;
+        }
+      }
+    }
+  }
+
+  const starterDeck: BallKind[] = [
+    'normal',
+    'normal',
+    'normal',
+    'normal',
+    'lightning',
+    'fire',
+  ];
+  if (bootsTier >= 3) {
+    starterDeck.push('normal');
+  }
+  for (let i = 0; i < arsenalLv; i += 1) {
+    starterDeck.push('normal');
+  }
+  if (staffTier >= 3) {
+    starterDeck.push('lightning');
+  }
+  if (activePetId === 'thunder_owl') {
+    starterDeck.push('lightning');
+  }
+  starterDeck.push(...mageMeta.getStarterExtraBalls(mageStars));
+
+  const mageCritAdd = activeMageId === 'shadow_trickster' ? 0.12 : 0;
+  const setCritAdd = (activeSetCounts.shadow_stalker ?? 0) >= 2 ? 0.1 : 0;
+  const critRate = Math.min(
+    0.95,
+    Number(
+      (
+        0.08 +
+        (ringTier >= 3 ? 0.1 : 0) +
+        (activePetId === 'thunder_owl' ? 0.08 : 0) +
+        precisionLv * 0.02 +
+        mageCritAdd +
+        setCritAdd +
+        affixCritAdd
+      ).toFixed(4),
+    ),
+  );
+
+  // Gate arcane_apprentice ★1 wall bounce bonus on explicit v4+ mages roster to preserve legacy save baselines
+  const apprenticeWallAdd =
+    activeMageId === 'arcane_apprentice' && (hasExplicitMageRoster || mageStars >= 2) ? 0.08 : 0;
+  const stormSetWallAdd = (activeSetCounts.arcane_storm ?? 0) >= 2 ? 0.12 : 0;
+  const wallBounceBonus = Number(
+    (
+      (bracerTier >= 3 ? 0.2 : 0) +
+      ricochetLv * 0.04 +
+      apprenticeWallAdd +
+      stormSetWallAdd +
+      affixWallBounceAdd
+    ).toFixed(4),
+  );
+
+  const bossDamageBonus = Number((giantSlayerLv * 0.05 + affixBossBreakAdd * 0.35).toFixed(4));
+  const robeWaveHealRatio = activeRelicGearIds.includes('relic_robe_astral')
+    ? 0.1
+    : robeTier >= 3
+      ? 0.06
+      : 0;
+
+  const hasSolsticeCrown = activeRelicGearIds.includes('relic_crown_solstice');
+  const rawBaseMana = 35 + manaFlowLv * 6;
+  const crownBoostedMana = crownTier >= 3 ? Math.max(70, rawBaseMana) : rawBaseMana;
+  const manaCharge = hasSolsticeCrown
+    ? Math.min(200, crownBoostedMana + 50)
+    : Math.min(100, crownBoostedMana);
+
+  const waveStartShieldRatio = Number(
+    (
+      (activeMageId === 'storm_warder' ? 0.14 : 0) +
+      affixWaveShieldAdd
+    ).toFixed(4),
+  );
+  const starterShield =
+    (aegisLv > 0 ? Math.round(heroMaxHp * aegisLv * 0.04) : 0) +
+    (waveStartShieldRatio > 0 ? Math.round(heroMaxHp * waveStartShieldRatio) : 0);
+
+  const modifierId = chapter.modifierId;
+  const goldDropMultiplier = Number(
+    (
+      1 +
+      fortuneLv * 0.06 +
+      (activePetId === 'gold_slime' ? 0.25 : 0) +
+      (modifierId === 'treasure_trove' ? 0.4 : 0)
+    ).toFixed(4),
+  );
+
+  const freezeChanceBonus = Number(
+    (
+      (activeMageId === 'frost_archmage' ? 0.15 : 0) +
+      ((activeSetCounts.frost_soul ?? 0) >= 2 ? 0.12 : 0)
+    ).toFixed(4),
+  );
+
+  const reactionDamageBonus = Number(
+    (
+      (activeMageId === 'frost_archmage' ? (mageStars >= 4 ? 0.35 : 0.2) : 0) +
+      (activeMageId === 'ember_pyromancer' ? (mageStars >= 2 ? 0.4 : 0.25) : 0) +
+      ((activeSetCounts.inferno_core ?? 0) >= 2 ? 0.22 : 0) +
+      affixReactionAdd
+    ).toFixed(4),
+  );
+
+  const flankDamageBonus = Number(
+    (
+      (activeMageId === 'shadow_trickster' ? (mageStars >= 2 ? 0.35 : 0.2) : 0) +
+      ((activeSetCounts.shadow_stalker ?? 0) >= 2 ? 0.2 : 0) +
+      (activeRelicGearIds.includes('relic_boots_phantom') ? 0.25 : 0) +
+      affixFlankAdd
+    ).toFixed(4),
+  );
+
+  const bossBreakMultiplier = Number(
+    (
+      1 +
+      (activeMageId === 'ember_pyromancer' && mageStars >= 2 ? 0.25 : 0) +
+      affixBossBreakAdd
+    ).toFixed(4),
+  );
+
+  const ultChargeMultiplier = Number(
+    (
+      1 +
+      (activeMageId === 'void_chronomancer' ? (mageStars >= 2 ? 0.3 : 0.18) : 0) +
+      ((activeSetCounts.arcane_storm ?? 0) >= 2 ? 0.18 : 0) +
+      affixUltChargeAdd
+    ).toFixed(4),
+  );
+
+  const starterEvade = activeMageId === 'shadow_trickster' && mageStars >= 3 ? 1 : 0;
+
+  return {
+    activePetId,
+    petLevel,
+    activeMageId,
+    mageStars,
+    activeSetCounts,
+    activeRelicGearIds,
+    activeKeystoneIds,
+    starterDeck,
+    critRate,
+    wallBounceBonus,
+    bossDamageBonus,
+    robeWaveHealRatio,
+    manaCharge,
+    waveStartShieldRatio,
+    starterShield,
+    modifierId,
+    goldDropMultiplier,
+    freezeChanceBonus,
+    reactionDamageBonus,
+    flankDamageBonus,
+    bossBreakMultiplier,
+    ultChargeMultiplier,
+    starterEvade,
+    launchIntervalMs: mageMeta.launchIntervalMs,
+  };
+}

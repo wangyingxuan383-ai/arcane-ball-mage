@@ -1,0 +1,967 @@
+import { SKILL_UPGRADES } from '../catalog';
+import {
+  BOARD,
+  type BallKind,
+  type CombatRunState,
+  type MageHeroId,
+  type SkillSchoolTag,
+  type SkillUpgradeDef,
+  gridCellCenter,
+} from '../contracts';
+import { MAGE_HERO_META } from '../mageArsenalCatalog';
+import {
+  applyFreezeToMonster,
+  damageMonster,
+  detonatePowderKeg,
+  resolveMonsterFootprintProps,
+  shredBossBreakGauge,
+} from './damageAndMonsters';
+import { enterEnemyMarchPhase } from './enemyPhaseAndThreat';
+import {
+  BALL_SPEED,
+  DEFAULT_LAUNCH_INTERVAL_MS,
+  LAUNCH_ORIGIN_OFFSET_Y,
+  buildDeterministicArcaneEvent,
+  canOccupyGrid,
+  enterBossDeathClimax,
+  getCounters,
+  getSetCount,
+  grantRunRelicDeterministic,
+  hasOverlappingSolidProp,
+  hasRelicGear,
+  hasRunRelic,
+  nextRandom,
+  pureHash,
+} from './engineTypesAndState';
+import {
+  advanceWaveWithHeal,
+  enterAimingPhase,
+  spawnBoardPropDeterministic,
+  spawnPortalPairDeterministic,
+} from './propsAndWaves';
+
+export { buildDeterministicArcaneEvent };
+
+function shuffleInPlace<T>(items: T[], state: CombatRunState): void {
+  for (let i = items.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(nextRandom(state) * (i + 1));
+    const tmp = items[i]!;
+    items[i] = items[j]!;
+    items[j] = tmp;
+  }
+}
+
+function pickWeightedSkills(
+  pool: SkillUpgradeDef[],
+  count: number,
+  topSchool: SkillSchoolTag | null,
+  state: CombatRunState,
+): SkillUpgradeDef[] {
+  if (!topSchool || pool.length <= count) {
+    const copy = [...pool];
+    shuffleInPlace(copy, state);
+    return copy.slice(0, count);
+  }
+
+  const available = [...pool];
+  const picked: SkillUpgradeDef[] = [];
+  const limit = Math.min(count, available.length);
+  for (let k = 0; k < limit; k += 1) {
+    let totalWeight = 0;
+    for (const item of available) {
+      totalWeight += item.schoolTag === topSchool ? 1.45 : 1.0;
+    }
+    let roll = nextRandom(state) * totalWeight;
+    let chosenIdx = available.length - 1;
+    for (let i = 0; i < available.length; i += 1) {
+      const w = available[i]!.schoolTag === topSchool ? 1.45 : 1.0;
+      roll -= w;
+      if (roll <= 0) {
+        chosenIdx = i;
+        break;
+      }
+    }
+    picked.push(available.splice(chosenIdx, 1)[0]!);
+  }
+  return picked;
+}
+
+export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
+  const schoolCounts: Partial<Record<SkillSchoolTag, number>> = {};
+  for (const s of SKILL_UPGRADES) {
+    const owned = state.ownedSkills[s.id] ?? 0;
+    if (owned > 0 && s.schoolTag) {
+      schoolCounts[s.schoolTag] = (schoolCounts[s.schoolTag] ?? 0) + owned;
+    }
+  }
+  let topSchool: SkillSchoolTag | null = null;
+  let topCount = 0;
+  for (const [tag, cnt] of Object.entries(schoolCounts) as Array<[SkillSchoolTag, number]>) {
+    if (cnt > topCount) {
+      topCount = cnt;
+      topSchool = tag;
+    }
+  }
+
+  const eligibleCombos: SkillUpgradeDef[] = [];
+  const regularPool: SkillUpgradeDef[] = [];
+
+  for (const s of SKILL_UPGRADES) {
+    if (s.isAwakeningCombo) {
+      if ((state.ownedSkills[s.id] ?? 0) >= 2) continue;
+      if (!s.comboRequires) continue;
+      const [reqA, reqB] = s.comboRequires;
+      if (!state.ballDeck.includes(reqA) || !state.ballDeck.includes(reqB)) continue;
+      eligibleCombos.push(s);
+      continue;
+    }
+
+    if (s.enableDeathBlast && state.hasDeathBlast) continue;
+    if (s.enableTurnShield && state.hasTurnShield) continue;
+    if (s.vampireComboHeal && state.vampireComboHeal) continue;
+    if (s.critAdd && state.critRate >= 0.85) continue;
+    regularPool.push(s);
+  }
+
+  shuffleInPlace(eligibleCombos, state);
+
+  if (eligibleCombos.length > 0) {
+    const prioritized = eligibleCombos[0]!;
+    const rest = [...eligibleCombos.slice(1), ...regularPool];
+    return [prioritized, ...pickWeightedSkills(rest, 2, topSchool, state)];
+  }
+
+  if (regularPool.length >= 3) {
+    return pickWeightedSkills(regularPool, 3, topSchool, state);
+  }
+
+  const fallback = SKILL_UPGRADES.filter((s) => !s.isAwakeningCombo);
+  return pickWeightedSkills(fallback, 3, topSchool, state);
+}
+
+export function applySkillChoice(state: CombatRunState, skillId: string): boolean {
+  const def =
+    state.skillChoices.find((s) => s.id === skillId) ??
+    SKILL_UPGRADES.find((s) => s.id === skillId);
+  if (!def) return false;
+
+  state.ownedSkills[def.id] = (state.ownedSkills[def.id] ?? 0) + 1;
+
+  if (def.ballGrant) {
+    state.ballDeck.push(def.ballGrant);
+  }
+  if (def.extraBalls && def.extraBalls > 0) {
+    for (let i = 0; i < def.extraBalls; i += 1) {
+      state.ballDeck.push('normal');
+    }
+  }
+  if (def.atkMultAdd) {
+    state.atkMultiplier = Number((state.atkMultiplier + def.atkMultAdd).toFixed(4));
+  }
+  if (def.critAdd) {
+    state.critRate = Math.min(0.95, Number((state.critRate + def.critAdd).toFixed(4)));
+  }
+  if (def.wallBounceDmgAdd) {
+    state.wallBounceBonus = Number((state.wallBounceBonus + def.wallBounceDmgAdd).toFixed(4));
+  }
+  if (def.bossDmgAdd) {
+    state.bossDamageBonus = Number((state.bossDamageBonus + def.bossDmgAdd).toFixed(4));
+  }
+  if (def.vampireComboHeal) {
+    state.vampireComboHeal = true;
+  }
+  if (def.manaOnKillAdd) {
+    state.manaOnKillBonus = (state.manaOnKillBonus || 0) + def.manaOnKillAdd;
+  }
+
+  let totalHealed = 0;
+  let shieldGained = 0;
+  if (def.maxHpAddRatio) {
+    const hpBoost = Math.round(state.heroMaxHp * def.maxHpAddRatio);
+    state.heroMaxHp += hpBoost;
+    state.heroHp = Math.min(state.heroMaxHp, state.heroHp + hpBoost);
+    totalHealed += hpBoost;
+  }
+  if (def.healRatio) {
+    const rawHeal = Math.round(state.heroMaxHp * def.healRatio);
+    const actualHeal = Math.min(state.heroMaxHp - state.heroHp, rawHeal);
+    state.heroHp += actualHeal;
+    totalHealed += actualHeal;
+  }
+  if (def.enableDeathBlast) {
+    state.hasDeathBlast = true;
+  }
+  if (def.enableTurnShield) {
+    state.hasTurnShield = true;
+    const shieldAmt = Math.round(state.heroMaxHp * 0.12);
+    state.heroShield = Math.max(state.heroShield, shieldAmt);
+    shieldGained = shieldAmt;
+  }
+
+  if (totalHealed > 0 || shieldGained > 0) {
+    state.events.push({
+      type: 'hero_healed',
+      amount: totalHealed,
+      shieldGained,
+    });
+  }
+
+  if (state.pendingLevelUps > 0) {
+    state.pendingLevelUps -= 1;
+  }
+
+  if (state.pendingLevelUps > 0) {
+    state.skillChoices = rollSkillChoices(state);
+    state.phase = 'skill_picker';
+    state.phaseElapsedMs = 0;
+    state.phaseDurationMs = 0;
+  } else if (state.phase === 'skill_picker') {
+    state.skillChoices = [];
+    enterAimingPhase(state);
+  }
+  return true;
+}
+
+export function castActiveMageNova(state: CombatRunState): boolean {
+  if (state.manaCharge < 100 || (state.phase !== 'aiming' && state.phase !== 'shooting')) {
+    return false;
+  }
+
+  const isOvercharged = state.manaCharge >= 200;
+  const mageId: MageHeroId =
+    state.activeMageId && MAGE_HERO_META[state.activeMageId]
+      ? state.activeMageId
+      : 'arcane_apprentice';
+  const meta = MAGE_HERO_META[mageId];
+  const starSteps = Math.max(0, (state.mageStars ?? 1) - 1);
+
+  state.manaCharge = isOvercharged && hasRelicGear(state, 'relic_crown_solstice') ? 45 : 0;
+  state.chilledBallPenalty = 0;
+
+  if (hasRunRelic(state, 'relic_mana_chalice')) {
+    const chaliceShield = Math.max(1, Math.round(state.heroMaxHp * 0.12));
+    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + chaliceShield);
+    state.events.push({
+      type: 'hero_healed',
+      amount: 0,
+      shieldGained: chaliceShield,
+    });
+  }
+
+  state.events.push({
+    type: 'mage_active_nova',
+    x: state.heroX,
+    y: BOARD.heroY - 36,
+  });
+  state.events.push({
+    type: 'mage_ultimate_cast',
+    mageId,
+    ultName: meta.ultName,
+    isOvercharged,
+  });
+
+  // Apply baseline ultimate break shred to all bosses/mini-bosses (45 normal / 75 overcharged)
+  const baseBreakShred = isOvercharged ? 75 : 45;
+  for (const m of state.monsters) {
+    if (m.hp > 0 && (m.isBoss || m.isMiniBoss)) {
+      shredBossBreakGauge(state, m, baseBreakShred, 1);
+    }
+  }
+
+  const unitAtk = state.baseBallAtk * state.atkMultiplier;
+  const counters = getCounters(state);
+
+  switch (mageId) {
+    case 'arcane_apprentice': {
+      state.events.push({
+        type: 'vfx_explosion',
+        x: BOARD.width * 0.5,
+        y: BOARD.height * 0.44,
+        radius: isOvercharged ? 360 : 320,
+        color: 0x38bdf8,
+      });
+
+      const mult = (isOvercharged ? 3.8 : 2.4) + starSteps * 0.16;
+      const novaDmg = Math.max(1, Math.round(mult * unitAtk));
+      const hitSnapshot = [...state.monsters];
+      for (const m of hitSnapshot) {
+        if (m.hp <= 0) continue;
+        damageMonster(state, m, novaDmg, {
+          dirX: 0,
+          dirY: -1,
+          heavyHit: true,
+          fromUltimate: true,
+          isAoE: true,
+        });
+      }
+
+      const pushSnapshot = [...state.monsters].sort((a, b) => a.row - b.row);
+      for (const m of pushSnapshot) {
+        if (m.hp <= 0) continue;
+        m.frozenTurns = Math.max(m.frozenTurns, 1);
+        const c = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+        state.events.push({
+          type: 'monster_frozen',
+          monsterId: m.id,
+          x: c.x,
+          y: c.y,
+        });
+
+        if (m.row > 0 && canOccupyGrid(state.monsters, m.col, m.row - 1, m.gridW, m.gridH, m.id)) {
+          m.prevCol = m.col;
+          m.prevRow = m.row;
+          m.row -= 1;
+          resolveMonsterFootprintProps(state, m.col, m.row, m.gridW, m.gridH, m);
+        }
+      }
+
+      if (isOvercharged) {
+        spawnBoardPropDeterministic(state, 'clone_gate', 701, 2, 4, true);
+      }
+      break;
+    }
+
+    case 'frost_archmage': {
+      state.events.push({
+        type: 'vfx_explosion',
+        x: BOARD.width * 0.5,
+        y: BOARD.height * 0.42,
+        radius: isOvercharged ? 380 : 330,
+        color: 0x0ea5e9,
+      });
+
+      const mult = (isOvercharged ? 4.6 : 3.1) + starSteps * 0.18;
+      const stormDmg = Math.max(1, Math.round(mult * unitAtk));
+      const snapshot = [...state.monsters];
+      for (const m of snapshot) {
+        if (m.hp <= 0) continue;
+        damageMonster(state, m, stormDmg, {
+          dirX: 0,
+          dirY: -1,
+          heavyHit: true,
+          fromUltimate: true,
+          isAoE: true,
+        });
+      }
+
+      const freezeSnapshot = [...state.monsters];
+      for (const m of freezeSnapshot) {
+        if (m.hp <= 0) continue;
+        m.superconductTurns = Math.max(m.superconductTurns ?? 0, 2);
+        applyFreezeToMonster(state, m, 2, true);
+      }
+
+      if (isOvercharged) {
+        state.overchargeTempLightning = true;
+      }
+      break;
+    }
+
+    case 'ember_pyromancer': {
+      state.events.push({
+        type: 'vfx_explosion',
+        x: BOARD.width * 0.5,
+        y: BOARD.height * 0.42,
+        radius: isOvercharged ? 390 : 340,
+        color: 0xf97316,
+      });
+
+      const activeKegs = state.props.filter((p) => p.kind === 'powder_keg');
+      for (const keg of activeKegs) {
+        if (state.props.includes(keg)) {
+          detonatePowderKeg(state, keg);
+        }
+      }
+
+      const mult = (isOvercharged ? 4.2 : 3.4) + starSteps * 0.2;
+      const meteorDmg = Math.max(1, Math.round(mult * unitAtk));
+      const pyroBurnMult = 1.25 * (getSetCount(state, 'inferno_core') >= 2 ? 1.22 : 1.0);
+      const burnDot = Math.max(1, Math.round(0.65 * unitAtk * pyroBurnMult));
+      const snapshot = [...state.monsters];
+      for (const m of snapshot) {
+        if (m.hp <= 0) continue;
+        m.burnTurns = Math.max(m.burnTurns, 3);
+        m.burnTickDmg = Math.max(m.burnTickDmg, burnDot);
+        damageMonster(state, m, meteorDmg, {
+          dirX: 0,
+          dirY: 1,
+          heavyHit: true,
+          fromUltimate: true,
+          isFireDamage: true,
+          isAoE: true,
+        });
+      }
+
+      if (isOvercharged) {
+        const freeCount = Math.min(8, Math.max(5, state.ballDeck.length));
+        if (state.phase === 'aiming') {
+          if (state.monsters.length === 0 && state.wave < state.maxWaves) {
+            advanceWaveWithHeal(state);
+          }
+          if (state.monsters.length > 0) {
+            const originX = Math.max(
+              BOARD.left + BOARD.ballRadius + 6,
+              Math.min(BOARD.right - BOARD.ballRadius - 6, state.heroX),
+            );
+            const originY = BOARD.heroY - LAUNCH_ORIGIN_OFFSET_Y;
+            const shotDmg = Math.max(1, Math.round(unitAtk * 1.1));
+
+            counters.launchedInVolley = freeCount;
+            counters.totalInVolley = freeCount;
+            counters.hourglassBonusStartIdx = Infinity;
+            state.volleyLaunchedCount = freeCount;
+            state.volleyTotalCount = freeCount;
+            state.volleyHourglassStartIdx = null;
+            state.balls = [];
+            state.launchQueue = [];
+            for (let i = 0; i < freeCount; i += 1) {
+              const frac = freeCount > 1 ? i / (freeCount - 1) - 0.5 : 0;
+              const rad = ((-90 + frac * 52) * Math.PI) / 180;
+              state.balls.push({
+                id: counters.nextBallId++,
+                kind: 'meteor',
+                isMiniClone: false,
+                x: originX,
+                y: originY,
+                vx: Math.cos(rad) * BALL_SPEED,
+                vy: Math.sin(rad) * BALL_SPEED,
+                radius: BOARD.ballRadius,
+                damage: shotDmg,
+                bounces: 0,
+                shallowWallHits: 0,
+                specialUsed: false,
+                piercedIds: new Set<string>(),
+                clonedGateIds: [],
+                returning: false,
+                active: true,
+              });
+            }
+            state.firstLandedBallX = state.heroX;
+            state.flightElapsedMs = 0;
+            state.phaseElapsedMs = 0;
+            state.phaseDurationMs = 0;
+            state.speedScale = state.userSpeedScale ?? 1;
+            state.isFreeUltVolley = true;
+            state.phase = 'shooting';
+          }
+        } else if (state.phase === 'shooting') {
+          if (state.monsters.length === 0 && state.wave < state.maxWaves) {
+            advanceWaveWithHeal(state);
+          }
+          if (state.monsters.length > 0) {
+            for (let i = 0; i < freeCount; i += 1) {
+              state.launchQueue.push('meteor');
+            }
+            if (
+              typeof state.volleyTotalCount === 'number' &&
+              Number.isFinite(state.volleyTotalCount)
+            ) {
+              counters.totalInVolley = state.volleyTotalCount;
+            }
+            counters.totalInVolley += freeCount;
+            state.volleyTotalCount = counters.totalInVolley;
+          }
+        }
+      }
+      break;
+    }
+
+    case 'shadow_trickster': {
+      state.events.push({
+        type: 'vfx_explosion',
+        x: BOARD.width * 0.5,
+        y: BOARD.height * 0.44,
+        radius: 330,
+        color: 0xa855f7,
+      });
+
+      const mult = (isOvercharged ? 4.1 : 2.9) + starSteps * 0.18;
+      const slashDmg = Math.max(1, Math.round(mult * unitAtk));
+      const snapshot = [...state.monsters];
+      for (const m of snapshot) {
+        if (m.hp <= 0) continue;
+        m.stoneSkinActive = false;
+        const backlineBonus = m.isRanged || m.isHealer ? 1.3 : 1.0;
+        damageMonster(state, m, Math.round(slashDmg * backlineBonus), {
+          dirX: 1,
+          dirY: -0.5,
+          isFlankCrit: true,
+          heavyHit: true,
+          fromUltimate: true,
+        });
+      }
+
+      state.evadeCharges = Math.min(5, (state.evadeCharges ?? 0) + (isOvercharged ? 2 : 1));
+      if (isOvercharged) {
+        state.overchargePierceCrit = true;
+      }
+      break;
+    }
+
+    case 'storm_warder': {
+      const shieldGain = Math.max(1, Math.round(state.heroMaxHp * 0.35));
+      state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldGain);
+      state.events.push({
+        type: 'hero_healed',
+        amount: 0,
+        shieldGained: shieldGain,
+      });
+
+      state.events.push({
+        type: 'vfx_laser',
+        x1: BOARD.left,
+        y1: BOARD.top + BOARD.tileSize * 2.5,
+        x2: BOARD.right,
+        y2: BOARD.top + BOARD.tileSize * 2.5,
+        isHorizontal: true,
+      });
+      state.events.push({
+        type: 'vfx_laser',
+        x1: BOARD.width * 0.5,
+        y1: BOARD.top,
+        x2: BOARD.width * 0.5,
+        y2: BOARD.bottom,
+        isHorizontal: false,
+      });
+
+      const mult = (isOvercharged ? 3.9 : 2.8) + starSteps * 0.18;
+      const holyDmg = Math.max(1, Math.round(mult * unitAtk));
+      const snapshot = [...state.monsters];
+      for (const m of snapshot) {
+        if (m.hp <= 0) continue;
+        if (isOvercharged) {
+          m.arcaneVulnTurns = Math.max(m.arcaneVulnTurns ?? 0, 2);
+          shredBossBreakGauge(state, m, 25, 1);
+        }
+        damageMonster(state, m, holyDmg, {
+          dirX: 0,
+          dirY: -1,
+          heavyHit: true,
+          fromUltimate: true,
+        });
+      }
+      break;
+    }
+
+    case 'void_chronomancer': {
+      state.events.push({
+        type: 'vfx_explosion',
+        x: BOARD.width * 0.5,
+        y: BOARD.height * 0.42,
+        radius: 360,
+        color: 0xc084fc,
+      });
+
+      const healRaw = Math.max(1, Math.round(state.heroMaxHp * 0.25));
+      const actualHeal = Math.min(Math.max(0, state.heroMaxHp - state.heroHp), healRaw);
+      state.heroHp += actualHeal;
+      state.events.push({
+        type: 'hero_healed',
+        amount: actualHeal,
+        shieldGained: 0,
+      });
+
+      const mult = (isOvercharged ? 4.3 : 3.2) + starSteps * 0.18;
+      const singularityDmg = Math.max(1, Math.round(mult * unitAtk));
+      const snapshot = [...state.monsters];
+      for (const m of snapshot) {
+        if (m.hp <= 0) continue;
+        if (!m.isBoss && !m.isMiniBoss && m.col !== 2 && m.col !== 3) {
+          const stepCol = m.col < 2 ? 1 : -1;
+          const targetCol = m.col + stepCol;
+          if (
+            canOccupyGrid(state.monsters, targetCol, m.row, m.gridW, m.gridH, m.id) &&
+            !hasOverlappingSolidProp(state.props, targetCol, m.row, m.gridW, m.gridH, true)
+          ) {
+            m.prevCol = m.col;
+            m.prevRow = m.row;
+            m.col = targetCol;
+            resolveMonsterFootprintProps(state, m.col, m.row, m.gridW, m.gridH, m);
+          }
+        }
+        if (m.hp > 0) {
+          damageMonster(state, m, singularityDmg, {
+            dirX: 0,
+            dirY: -1,
+            heavyHit: true,
+            fromUltimate: true,
+            isAoE: true,
+          });
+        }
+      }
+
+      spawnBoardPropDeterministic(state, 'prism_bumper', 801, 2, 5, true);
+      if (isOvercharged) {
+        spawnBoardPropDeterministic(state, 'clone_gate', 802, 2, 4, true);
+        spawnPortalPairDeterministic(state, 803, true);
+      }
+      break;
+    }
+  }
+
+  if (state.wave >= state.maxWaves && state.monsters.length === 0) {
+    enterBossDeathClimax(state);
+  } else if (state.phase === 'aiming' && state.monsters.length === 0) {
+    state.isFreeWaveAdvance = true;
+    enterEnemyMarchPhase(state);
+  } else if (state.phase === 'aiming' && state.pendingLevelUps > 0) {
+    state.skillChoices = rollSkillChoices(state);
+    state.phase = 'skill_picker';
+    state.phaseElapsedMs = 0;
+    state.phaseDurationMs = 0;
+  }
+
+  return true;
+}
+
+function transmuteNormalBallsInDeck(
+  state: CombatRunState,
+  targetKind: BallKind,
+  count: number,
+): void {
+  let converted = 0;
+  for (let i = 0; i < state.ballDeck.length && converted < count; i += 1) {
+    if (state.ballDeck[i] === 'normal') {
+      state.ballDeck[i] = targetKind;
+      converted += 1;
+    }
+  }
+  while (converted < count) {
+    state.ballDeck.push(targetKind);
+    converted += 1;
+  }
+}
+
+function healHeroAndShieldFromEvent(
+  state: CombatRunState,
+  healRatio: number,
+  shieldRatio: number,
+): void {
+  let actualHeal = 0;
+  if (healRatio > 0 && state.heroHp > 0 && state.heroHp < state.heroMaxHp) {
+    const rawHeal = Math.max(1, Math.round(state.heroMaxHp * healRatio));
+    actualHeal = Math.min(state.heroMaxHp - state.heroHp, rawHeal);
+    state.heroHp += actualHeal;
+  }
+  let shieldGain = 0;
+  if (shieldRatio > 0 && state.heroHp > 0) {
+    shieldGain = Math.max(1, Math.round(state.heroMaxHp * shieldRatio));
+    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldGain);
+  }
+  if (actualHeal > 0 || shieldGain > 0) {
+    state.events.push({
+      type: 'hero_healed',
+      amount: actualHeal,
+      shieldGained: shieldGain,
+    });
+  }
+}
+
+export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string): boolean {
+  const pending = state.pendingArcaneEvent;
+  if (!pending) {
+    return false;
+  }
+  const matched = pending.choices.find((c) => c.id === choiceId);
+  if (!matched) {
+    return false;
+  }
+
+  switch (choiceId) {
+    case 'cull_normal_boost': {
+      const normalIdx = state.ballDeck.indexOf('normal');
+      if (normalIdx !== -1 && state.ballDeck.length > 1) {
+        state.ballDeck.splice(normalIdx, 1);
+      }
+      state.atkMultiplier = Number((state.atkMultiplier + 0.22).toFixed(4));
+      break;
+    }
+
+    case 'awaken_ball_fusion': {
+      const comboPool: readonly BallKind[] = [
+        'blizzard',
+        'meteor',
+        'cross_laser',
+        'god_lance',
+        'supernova',
+      ];
+      const picked =
+        comboPool[pureHash(state.seed, state.wave, state.ballDeck.length) % comboPool.length]!;
+      state.ballDeck.push(picked);
+      break;
+    }
+
+    case 'forge_random_relic': {
+      const granted = grantRunRelicDeterministic(state, 311, false);
+      if (!granted) {
+        state.atkMultiplier = Number((state.atkMultiplier + 0.18).toFixed(4));
+      }
+      break;
+    }
+
+    case 'pact_mythic_relic': {
+      const hpCost = Math.floor(state.heroHp * 0.18);
+      state.heroHp = Math.max(1, state.heroHp - hpCost);
+      const granted = grantRunRelicDeterministic(state, 411, true);
+      const atkAdd = granted ? 0.18 : 0.36;
+      state.atkMultiplier = Number((state.atkMultiplier + atkAdd).toFixed(4));
+      break;
+    }
+
+    case 'pact_portal_gate': {
+      const spawnedPortals = spawnPortalPairDeterministic(state, 501, true);
+      if (!spawnedPortals) {
+        for (const p of state.props) {
+          if (p.kind === 'portal_in' || p.kind === 'portal_out') {
+            p.turnsLeft = Math.max(p.turnsLeft, 5);
+          }
+        }
+      }
+      spawnBoardPropDeterministic(state, 'clone_gate', 502, 2, 4, true);
+      state.manaCharge = Math.min(200, state.manaCharge + 80);
+      break;
+    }
+
+    case 'pact_holy_spring': {
+      state.chilledBallPenalty = 0;
+      healHeroAndShieldFromEvent(state, 0.5, 0.2);
+      break;
+    }
+
+    case 'obs_overcharge_now': {
+      state.manaCharge = 200;
+      state.critRate = Math.min(0.95, Number((state.critRate + 0.12).toFixed(4)));
+      break;
+    }
+
+    case 'obs_twin_special': {
+      state.ballDeck.push('lightning', 'ice');
+      break;
+    }
+
+    case 'obs_evade_cloak': {
+      state.evadeCharges = (state.evadeCharges ?? 0) + 2;
+      state.bossBreakMultiplier = Number(((state.bossBreakMultiplier ?? 1) + 0.3).toFixed(4));
+      break;
+    }
+
+    case 'alc_transmute_frost': {
+      transmuteNormalBallsInDeck(state, 'ice', 2);
+      break;
+    }
+
+    case 'alc_transmute_fire': {
+      transmuteNormalBallsInDeck(state, 'fire', 2);
+      break;
+    }
+
+    case 'alc_transmute_storm': {
+      transmuteNormalBallsInDeck(state, 'lightning', 2);
+      break;
+    }
+
+    case 'mirror_clone_best': {
+      const rankOrder: readonly BallKind[] = [
+        'supernova',
+        'god_lance',
+        'blizzard',
+        'meteor',
+        'cross_laser',
+        'blackhole',
+        'drill',
+        'sniper',
+        'laser_h',
+        'laser_v',
+        'split',
+        'fire',
+        'ice',
+        'lightning',
+      ];
+      const best = rankOrder.find((kind) => state.ballDeck.includes(kind)) ?? 'lightning';
+      state.ballDeck.push(best);
+      break;
+    }
+
+    case 'mirror_split_infuse': {
+      state.ballDeck.push('split');
+      state.wallBounceBonus = Number((state.wallBounceBonus + 0.16).toFixed(4));
+      break;
+    }
+
+    case 'mirror_calm_ward': {
+      state.evadeCharges = (state.evadeCharges ?? 0) + 1;
+      healHeroAndShieldFromEvent(state, 0.35, 0);
+      break;
+    }
+
+    case 'titan_boss_slayer': {
+      state.bossDamageBonus = Number((state.bossDamageBonus + 0.28).toFixed(4));
+      break;
+    }
+
+    case 'titan_break_shred': {
+      state.bossBreakMultiplier = Number(((state.bossBreakMultiplier ?? 1) + 0.45).toFixed(4));
+      state.ballDeck.push('drill');
+      break;
+    }
+
+    case 'titan_aegis_plate': {
+      const hpBoost = Math.max(1, Math.round(state.heroMaxHp * 0.15));
+      state.heroMaxHp += hpBoost;
+      state.heroHp = Math.min(state.heroMaxHp, state.heroHp + hpBoost);
+      const shieldGain = Math.max(1, Math.round(state.heroMaxHp * 0.35));
+      state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldGain);
+      state.events.push({
+        type: 'hero_healed',
+        amount: hpBoost,
+        shieldGained: shieldGain,
+      });
+      break;
+    }
+
+    case 'shadow_wall_edge': {
+      state.wallBounceBonus = Number((state.wallBounceBonus + 0.24).toFixed(4));
+      break;
+    }
+
+    case 'shadow_drill_gift': {
+      state.ballDeck.push('drill');
+      state.flankDamageBonus = Number(((state.flankDamageBonus ?? 0) + 0.22).toFixed(4));
+      break;
+    }
+
+    case 'shadow_smoke_veil': {
+      state.evadeCharges = (state.evadeCharges ?? 0) + 2;
+      state.critRate = Math.min(0.95, Number((state.critRate + 0.08).toFixed(4)));
+      break;
+    }
+
+    case 'cap_crit_overclock': {
+      state.critRate = Math.min(0.95, Number((state.critRate + 0.12).toFixed(4)));
+      state.atkMultiplier = Number((state.atkMultiplier + 0.14).toFixed(4));
+      break;
+    }
+
+    case 'cap_lightning_charge': {
+      state.ballDeck.push('lightning');
+      state.manaCharge = Math.min(200, state.manaCharge + 80);
+      break;
+    }
+
+    case 'cap_tesla_turret': {
+      spawnBoardPropDeterministic(state, 'tesla_coil', 601, 2, 5, true);
+      healHeroAndShieldFromEvent(state, 0, 0.25);
+      break;
+    }
+
+    case 'chalice_blood_fury': {
+      const hpCost = Math.floor(state.heroHp * 0.2);
+      state.heroHp = Math.max(1, state.heroHp - hpCost);
+      state.atkMultiplier = Number((state.atkMultiplier + 0.25).toFixed(4));
+      state.vampireComboHeal = true;
+      break;
+    }
+
+    case 'chalice_crimson_orb': {
+      const hpCost = Math.floor(state.heroHp * 0.12);
+      state.heroHp = Math.max(1, state.heroHp - hpCost);
+      state.ballDeck.push('blackhole');
+      state.critRate = Math.min(0.95, Number((state.critRate + 0.1).toFixed(4)));
+      break;
+    }
+
+    case 'chalice_pure_draught': {
+      state.chilledBallPenalty = 0;
+      healHeroAndShieldFromEvent(state, 0.35, 0);
+      break;
+    }
+
+    case 'loom_rapid_volley': {
+      state.launchIntervalMs = Math.max(
+        28,
+        Math.round((state.launchIntervalMs || DEFAULT_LAUNCH_INTERVAL_MS) * 0.78),
+      );
+      state.ballDeck.push('normal');
+      break;
+    }
+
+    case 'loom_sniper_prism': {
+      state.ballDeck.push('sniper');
+      spawnBoardPropDeterministic(state, 'prism_bumper', 611, 2, 5, true);
+      spawnBoardPropDeterministic(state, 'prism_bumper', 612, 2, 5, true);
+      break;
+    }
+
+    case 'loom_mana_weave': {
+      state.ultChargeMultiplier = Number(((state.ultChargeMultiplier ?? 1) + 0.3).toFixed(4));
+      state.manaCharge = Math.min(200, state.manaCharge + 30);
+      healHeroAndShieldFromEvent(state, 0.25, 0);
+      break;
+    }
+
+    case 'glacial_freeze_aegis': {
+      state.freezeChanceBonus = Number(((state.freezeChanceBonus ?? 0) + 0.14).toFixed(4));
+      state.waveStartShieldRatio = Number(((state.waveStartShieldRatio ?? 0) + 0.1).toFixed(4));
+      break;
+    }
+
+    case 'glacial_ice_twin': {
+      state.ballDeck.push('ice', 'ice');
+      break;
+    }
+
+    case 'glacial_calm_heal': {
+      state.chilledBallPenalty = 0;
+      healHeroAndShieldFromEvent(state, 0.4, 0.25);
+      break;
+    }
+
+    case 'hoard_gold_relic': {
+      const counters = getCounters(state);
+      const effectiveChap =
+        state.mode === 'endless_tower'
+          ? Math.max(1, Math.ceil(state.wave / 2))
+          : Math.max(1, state.chapterId);
+      const bonusGold = Math.max(
+        50,
+        Math.round((160 + effectiveChap * 25) * (state.goldDropMultiplier || 1)),
+      );
+      state.goldCollected += bonusGold;
+      state.events.push({
+        type: 'loot_spawned',
+        drops: [
+          {
+            id: counters.nextLootId++,
+            kind: 'gold_coin',
+            spawnX: BOARD.width * 0.5,
+            spawnY: BOARD.top + BOARD.tileSize * 2.5,
+            value: bonusGold,
+            staggerIndex: 0,
+          },
+        ],
+      });
+      const granted = grantRunRelicDeterministic(state, 621, false);
+      if (!granted) {
+        state.atkMultiplier = Number((state.atkMultiplier + 0.16).toFixed(4));
+      }
+      break;
+    }
+
+    case 'hoard_dragon_might': {
+      state.atkMultiplier = Number((state.atkMultiplier + 0.16).toFixed(4));
+      healHeroAndShieldFromEvent(state, 0, 0.25);
+      break;
+    }
+
+    case 'hoard_laser_cross': {
+      state.ballDeck.push('laser_h', 'laser_v');
+      break;
+    }
+
+    default:
+      return false;
+  }
+
+  state.pendingArcaneEvent = null;
+  return true;
+}

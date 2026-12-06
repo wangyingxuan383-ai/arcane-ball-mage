@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
 import { GEAR_META } from '../core/catalog';
-import { BOARD, gridCellFeetPos } from '../core/contracts';
+import { BOARD, GEAR_TIER_MAX_LEVEL, gridCellFeetPos } from '../core/contracts';
+import {
+  VIEW_CROP_X,
+  VIEW_CROP_Y,
+  VIEW_HEIGHT,
+  VIEW_WIDTH,
+} from '../render/DungeonStageRenderer';
 import {
   ALL_GEAR_SLOTS,
   countMergeableTriplets,
@@ -37,6 +43,7 @@ export const TutorialOverlay: React.FC = () => {
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const [domAnchor, setDomAnchor] = useState<AnchorBox | null>(null);
   const [canvasBox, setCanvasBox] = useState<OverlayRect | null>(null);
+  const [skipSlotTopY, setSkipSlotTopY] = useState<number | null>(null);
   const [hpBarBox, setHpBarBox] = useState<OverlayRect | null>(null);
   const [isActivelyAiming, setIsActivelyAiming] = useState(false);
 
@@ -44,8 +51,13 @@ export const TutorialOverlay: React.FC = () => {
   const mergeCount = useMemo(() => countMergeableTriplets(save), [save]);
   const affordableSlot = useMemo(
     () =>
-      ALL_GEAR_SLOTS.find((slot) => save.gold >= getGearUpgradeCost(save.equipped[slot])) ??
-      null,
+      ALL_GEAR_SLOTS.find((slot) => {
+        const piece = save.equipped[slot];
+        return (
+          piece.level < GEAR_TIER_MAX_LEVEL[piece.tier] &&
+          save.gold >= getGearUpgradeCost(piece)
+        );
+      }) ?? null,
     [save],
   );
 
@@ -118,6 +130,7 @@ export const TutorialOverlay: React.FC = () => {
     if (!mode) {
       setDomAnchor(null);
       setCanvasBox(null);
+      setSkipSlotTopY(null);
       setHpBarBox(null);
       return;
     }
@@ -126,6 +139,18 @@ export const TutorialOverlay: React.FC = () => {
       const rootEl = overlayRef.current;
       if (!rootEl) return;
       const rootRect = rootEl.getBoundingClientRect();
+
+      const skipSlotEl = document.querySelector<HTMLElement>('[data-testid="tutorial-skip-slot"]');
+      if (skipSlotEl) {
+        const sr = skipSlotEl.getBoundingClientRect();
+        if (sr.height > 0) {
+          setSkipSlotTopY(sr.top - rootRect.top + 1);
+        } else {
+          setSkipSlotTopY(null);
+        }
+      } else {
+        setSkipSlotTopY(null);
+      }
 
       // 1. Measure actual PixiJS <canvas> (or host fallback before async Pixi boot)
       const canvasEl =
@@ -222,17 +247,19 @@ export const TutorialOverlay: React.FC = () => {
     skipPrologueToChapter2();
   };
 
-  // Helper: convert exact BOARD (660x980) coordinates to TutorialOverlay pixel coordinates!
+  // Helper: convert exact BOARD (660x980) coordinates through cropped viewport (608x912) to overlay px!
   const boardToOverlayPx = (bx: number, by: number): { x: number; y: number } => {
+    const normX = (bx - VIEW_CROP_X) / VIEW_WIDTH;
+    const normY = (by - VIEW_CROP_Y) / VIEW_HEIGHT;
     if (!canvasBox) {
       return {
-        x: (bx / BOARD.width) * 412,
-        y: 120 + (by / BOARD.height) * 620,
+        x: normX * 412,
+        y: 120 + normY * 600,
       };
     }
     return {
-      x: canvasBox.left + (bx / BOARD.width) * canvasBox.width,
-      y: canvasBox.top + (by / BOARD.height) * canvasBox.height,
+      x: canvasBox.left + normX * canvasBox.width,
+      y: canvasBox.top + normY * canvasBox.height,
     };
   };
 
@@ -264,8 +291,8 @@ export const TutorialOverlay: React.FC = () => {
     return boardToOverlayPx(feet.x, feet.y - 44);
   })();
 
-  // Unoccupied bottom stone threshold below the Mage's boots
-  const safeBannerY = boardToOverlayPx(BOARD.width * 0.5, 944).y;
+  // Unoccupied bottom stone threshold below the Mage's boots inside cropped viewport (y=22..934)
+  const safeBannerY = boardToOverlayPx(BOARD.width * 0.5, 902).y;
 
   // Step 1 exact BOARD coordinates for trajectory SVG
   const heroOriginX = activeRun?.heroX ?? BOARD.width * 0.5;
@@ -278,15 +305,18 @@ export const TutorialOverlay: React.FC = () => {
     mode === 'sniper_warning' ||
     mode === 'skill_pick';
 
-  const hideWhileAiming =
-    isActivelyAiming &&
-    (mode === 'drag_aim' || mode === 'bomb_bat' || mode === 'sniper_warning');
+  const isBoardAimTutorialStep =
+    mode === 'drag_aim' || mode === 'bomb_bat' || mode === 'sniper_warning';
 
+  const hideWhileAiming = isActivelyAiming && isBoardAimTutorialStep;
+
+  // Dock Skip Bar inside the dedicated 50px reserved slot ABOVE <main>/<canvas> so it never touches
+  // row 0 HP bars, Step-1 Ghost-Hand, bounce trajectories, or Step-3 sniper lines!
   const skipBarTopStyle =
-    screen === 'battle' && canvasBox
-      ? `${Math.max(92, canvasBox.top + 8)}px`
-      : screen === 'battle'
-        ? 'calc(var(--safe-inset-top) + 92px)'
+    isBoardAimTutorialStep && skipSlotTopY !== null
+      ? `${Math.round(skipSlotTopY)}px`
+      : isBoardAimTutorialStep && canvasBox
+        ? `${Math.max(82, Math.round(canvasBox.top - 52))}px`
         : 'calc(var(--safe-inset-top) + 58px)';
 
   return (
@@ -295,7 +325,7 @@ export const TutorialOverlay: React.FC = () => {
       data-testid={`tutorial-overlay-${mode}`}
       className="pointer-events-none fixed inset-0 z-40 mx-auto max-w-[480px] overflow-hidden"
     >
-      {/* Dual-Choice Humane Skip Controls inside Safe Arena Top Margin (>=48px Touch Targets!) */}
+      {/* Dual-Choice Humane Skip Controls Docked in Empty Lower Board Margin (>=48px Touch Targets!) */}
       <div
         style={{ top: skipBarTopStyle }}
         className={`absolute right-3.5 left-3.5 z-40 flex items-center justify-end gap-2 transition-opacity duration-150 ${
@@ -335,7 +365,7 @@ export const TutorialOverlay: React.FC = () => {
           <>
             {canvasBox && (
               <svg
-                viewBox={`0 0 ${BOARD.width} ${BOARD.height}`}
+                viewBox={`${VIEW_CROP_X} ${VIEW_CROP_Y} ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
                 style={{
                   left: `${canvasBox.left}px`,
                   top: `${canvasBox.top}px`,
@@ -470,7 +500,7 @@ export const TutorialOverlay: React.FC = () => {
               <span className="sc-emoji text-5xl">👆</span>
             </div>
             <div className="sc-pill-stroke whitespace-nowrap rounded-full border-[2.5px] border-[#120c22] bg-gradient-to-b from-[#3be268] to-[#139c38] px-4 py-1.5 text-sm text-white shadow-[0_4px_0_#07541c]">
-              点选一张强力魔球卡！
+              点选一张魔球升级卡
             </div>
           </div>
         )}

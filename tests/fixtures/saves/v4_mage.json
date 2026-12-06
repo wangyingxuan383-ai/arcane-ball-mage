@@ -1,0 +1,146 @@
+{
+  "gold": 36500,
+  "gems": 2840,
+  "crystals": 95,
+  "unlockedChapter": 168,
+  "selectedChapter": 168,
+  "bestWaves": {
+    "1": 20,
+    "2": 15,
+    "3": 20,
+    "60": 30,
+    "100": 30,
+    "150": 25,
+    "167": 20
+  },
+  "chapterStars": {
+    "1": 3,
+    "2": 3,
+    "3": 3,
+    "60": 3,
+    "100": 2,
+    "150": 3,
+    "167": 2
+  },
+  "claimedStarMilestones": [3, 9],
+  "endlessBestWave": 91,
+  "activeMageId": "frost_archmage",
+  "mages": {
+    "arcane_apprentice": {
+      "id": "arcane_apprentice",
+      "unlocked": true,
+      "level": 12,
+      "stars": 2,
+      "shards": 5
+    },
+    "frost_archmage": {
+      "id": "frost_archmage",
+      "unlocked": true,
+      "level": 28,
+      "stars": 3,
+      "shards": 15
+    }
+  },
+  "wishScrolls": 7,
+  "astralEmbers": 64,
+  "pityCounter": 41,
+  "totalSummons": 191,
+  "equipped": {
+    "staff": {
+      "uid": "v4_overcap_t1_staff",
+      "slot": "staff",
+      "tier": 1,
+      "level": 16
+    },
+    "robe": {
+      "uid": "v4_relic_robe",
+      "slot": "robe",
+      "tier": 5,
+      "level": 35,
+      "locked": true,
+      "relicId": "relic_robe_astral",
+      "setId": "frost_soul",
+      "affixes": [
+        { "kind": "crit_rate", "value": 0.07 },
+        { "kind": "boss_break", "value": 0.15 },
+        { "kind": "ult_charge", "value": 0.12 }
+      ]
+    },
+    "ring": {
+      "uid": "v4_overcap_t2_ring",
+      "slot": "ring",
+      "tier": 2,
+      "level": 24,
+      "setId": "frost_soul",
+      "affixes": [{ "kind": "reaction_dmg", "value": 0.14 }]
+    },
+    "crown": {
+      "uid": "v4_eq_crown",
+      "slot": "crown",
+      "tier": 3,
+      "level": 20,
+      "setId": "arcane_storm",
+      "affixes": [
+        { "kind": "wall_bounce", "value": 0.09 },
+        { "kind": "wave_shield", "value": 0.05 }
+      ]
+    },
+    "bracer": {
+      "uid": "v4_eq_bracer",
+      "slot": "bracer",
+      "tier": 3,
+      "level": 19,
+      "setId": "frost_soul",
+      "affixes": [
+        { "kind": "atk_pct", "value": 0.08 },
+        { "kind": "flank_dmg", "value": 0.11 }
+      ]
+    },
+    "boots": {
+      "uid": "v4_eq_boots",
+      "slot": "boots",
+      "tier": 4,
+      "level": 28,
+      "setId": "frost_soul",
+      "affixes": [
+        { "kind": "crit_rate", "value": 0.06 },
+        { "kind": "wall_bounce", "value": 0.1 },
+        { "kind": "atk_pct", "value": 0.09 }
+      ]
+    }
+  },
+  "inventory": [
+    {
+      "uid": "v4_bag_t1_overcap",
+      "slot": "bracer",
+      "tier": 1,
+      "level": 14
+    }
+  ],
+  "autoSmeltTier1WhenFull": true,
+  "activePetId": "ice_dragon",
+  "unlockedPets": {
+    "ice_dragon": 8,
+    "flame_fox": 5,
+    "thunder_owl": 4,
+    "gold_slime": 2
+  },
+  "talents": {
+    "might": 12,
+    "vitality": 10,
+    "arsenal": 3,
+    "precision": 6,
+    "ricochet": 5,
+    "aegis": 4,
+    "mana_flow": 4,
+    "fortune": 5,
+    "giant_slayer": 6
+  },
+  "unlockedKeystones": ["keystone_overdrive"],
+  "claimedCodexIds": ["rule:flank_backstab", "ball:ice"],
+  "tutorialStep": "completed",
+  "soundMuted": false,
+  "hapticsEnabled": true,
+  "showDamageNumbers": true,
+  "reducedScreenShake": true
+}

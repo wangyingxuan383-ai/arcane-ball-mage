@@ -1,7 +1,6 @@
 // ============================================================================
-// 《秘术弹珠法师》v4.0 正统多流派法师、装备套装洗练、S级传世神装、法则基石、
-// 魔宠三阶进化、星界祈愿圣坛、12件局内秘术遗物与弹珠工坊数据总表
-// 100% 原生魔法弹射世界观 · 四大养成生态位严格正交零重叠
+// 《秘术弹珠法师》多流派法师、装备套装洗练、S级传世神装、法则基石、
+// 魔宠三阶进化、星界祈愿圣坛、12件局内秘术遗物与12座秘术工坊奇遇数据总表
 // ============================================================================
 
 import type {
@@ -679,7 +678,7 @@ export function getPetEvolutionStageIndex(level: number): 0 | 1 | 2 {
 }
 
 // ============================================================================
-// 5. 星界祈愿圣坛（独立召唤页签：100% 原生世界观，抽可操控法师/S神装/稀有魔宠）
+// 5. 星界祈愿圣坛（独立召唤页签：契约可操控法师 / S神装 / 稀有魔宠）
 // ============================================================================
 
 export interface SummonBannerDef {
@@ -977,15 +976,15 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'awaken_ball_fusion',
         title: '高阶魔球聚变',
         costChip: '炉火灌注',
-        rewardChip: '直得1颗觉醒合体魔球',
+        rewardChip: '直得1颗觉醒魔球',
         icon: '🔮',
         variant: 'purple',
       },
       {
         id: 'forge_random_relic',
         title: '锻造秘术遗物',
-        costChip: '无代价稳健增益',
-        rewardChip: '随机获得1件局内遗物',
+        costChip: '稳健锻造',
+        rewardChip: '随机得1件秘术遗物',
         icon: '🏺',
         variant: 'gold',
       },
@@ -994,13 +993,13 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
   {
     eventId: 'sanctuary_blood_pact',
     title: '星蚀古神祭坛',
-    subtitle: '石坛上悬浮着古老的秘宝与圣泉，献出一丝生命本源即可换取破界之力。',
+    subtitle: '石坛上悬浮着古老秘宝与圣泉，献出一丝本源即可换取破界之力。',
     choices: [
       {
         id: 'pact_mythic_relic',
         title: '鲜血秘宝契约',
-        costChip: '消耗 18% 当前生命',
-        rewardChip: '必得1件神话遗物 + 伤害+18%',
+        costChip: '扣18%当前血',
+        rewardChip: '神话遗物·伤+18%',
         icon: '🩸',
         variant: 'crimson',
       },
@@ -1008,7 +1007,7 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'pact_portal_gate',
         title: '开启次元通道',
         costChip: '星轨共鸣',
-        rewardChip: '铺设空间虫洞+倍增门 & 充能+80%',
+        rewardChip: '虫洞+倍增门+80能',
         icon: '🌌',
         variant: 'purple',
       },
@@ -1016,7 +1015,7 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'pact_holy_spring',
         title: '沐浴星辰圣泉',
         costChip: '虔诚祈祷',
-        rewardChip: '恢复 50% 生命 + 20% 护盾',
+        rewardChip: '回50%血+20%盾',
         icon: '💚',
         variant: 'green',
       },
@@ -1025,13 +1024,13 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
   {
     eventId: 'chrono_observatory',
     title: '观星学者秘藏',
-    subtitle: '残存的星盘仍在推演命运，你可将魔力注入星轨换取超载爆发或永久暴击。',
+    subtitle: '残存的星盘仍在推演命运，注入魔力即可换取超载爆发或元素弹珠。',
     choices: [
       {
         id: 'obs_overcharge_now',
         title: '星核超载灌注',
         costChip: '立即充能',
-        rewardChip: '奥义直满 200% 超载 + 暴击+12%',
+        rewardChip: '200%超载+12%暴',
         icon: '⚡',
         variant: 'gold',
       },
@@ -1039,7 +1038,7 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'obs_twin_special',
         title: '双生元素馈赠',
         costChip: '拓展弹仓',
-        rewardChip: '获得闪电球+冰封寒球各1颗',
+        rewardChip: '得闪电球+冰封球',
         icon: '❄️',
         variant: 'purple',
       },
@@ -1047,9 +1046,288 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'obs_evade_cloak',
         title: '披挂幻影斗篷',
         costChip: '稳固防线',
-        rewardChip: '获得2次暗影免伤 + 削韧+30%',
+        rewardChip: '2次闪避·削韧+30%',
         icon: '🌙',
         variant: 'green',
+      },
+    ],
+  },
+  {
+    eventId: 'alchemist_transmute',
+    title: '炼金点金炉',
+    subtitle: '沸腾的元素坩埚散发异彩，可将普通弹珠染色转化为元素魔球。',
+    choices: [
+      {
+        id: 'alc_transmute_frost',
+        title: '极寒染色淬炼',
+        costChip: '转化2颗普通球',
+        rewardChip: '变2颗冰封寒球',
+        icon: '❄️',
+        variant: 'purple',
+      },
+      {
+        id: 'alc_transmute_fire',
+        title: '劫火染色淬炼',
+        costChip: '转化2颗普通球',
+        rewardChip: '变2颗爆裂火球',
+        icon: '🔥',
+        variant: 'crimson',
+      },
+      {
+        id: 'alc_transmute_storm',
+        title: '雷磁染色淬炼',
+        costChip: '转化2颗普通球',
+        rewardChip: '变2颗闪电魔球',
+        icon: '⚡',
+        variant: 'gold',
+      },
+    ],
+  },
+  {
+    eventId: 'mirror_cloning_vat',
+    title: '幻镜复制池',
+    subtitle: '水银魔镜映照出弹仓核心，可复刻牌组中最强的特殊或觉醒魔球。',
+    choices: [
+      {
+        id: 'mirror_clone_best',
+        title: '高阶魔球复刻',
+        costChip: '水银倒影',
+        rewardChip: '复制最强特殊魔球',
+        icon: '🪞',
+        variant: 'purple',
+      },
+      {
+        id: 'mirror_split_infuse',
+        title: '裂变棱镜灌注',
+        costChip: '镜面折射',
+        rewardChip: '得分裂球·墙反+16%',
+        icon: '🫧',
+        variant: 'gold',
+      },
+      {
+        id: 'mirror_calm_ward',
+        title: '镜花水月护佑',
+        costChip: '澄澈冥想',
+        rewardChip: '回35%血+1次闪避',
+        icon: '🌙',
+        variant: 'green',
+      },
+    ],
+  },
+  {
+    eventId: 'titan_anvil',
+    title: '泰坦破城砧',
+    subtitle: '远古巨神遗留的锻铁重砧，专为击碎巨型首领护甲与韧性打造。',
+    choices: [
+      {
+        id: 'titan_boss_slayer',
+        title: '重锤破城铭刻',
+        costChip: '巨砧淬火',
+        rewardChip: '首领与精英伤+28%',
+        icon: '🔨',
+        variant: 'crimson',
+      },
+      {
+        id: 'titan_break_shred',
+        title: '碎星削韧锻打',
+        costChip: '星铁重铸',
+        rewardChip: '削韧+45%·得钻头球',
+        icon: '🔩',
+        variant: 'gold',
+      },
+      {
+        id: 'titan_aegis_plate',
+        title: '泰坦碎星护盾',
+        costChip: '披挂重铠',
+        rewardChip: '35%护盾+15%血限',
+        icon: '🛡️',
+        variant: 'green',
+      },
+    ],
+  },
+  {
+    eventId: 'shadow_sharpening',
+    title: '暗影磨刀台',
+    subtitle: '幽影刺客留下的淬锋砂轮，令石墙折射与破甲贯穿更加凌厉。',
+    choices: [
+      {
+        id: 'shadow_wall_edge',
+        title: '折跃锋刃打磨',
+        costChip: '暗影淬刃',
+        rewardChip: '墙反伤害 +24%',
+        icon: '🔀',
+        variant: 'purple',
+      },
+      {
+        id: 'shadow_drill_gift',
+        title: '穿甲暗刃武装',
+        costChip: '诡道秘匣',
+        rewardChip: '得钻头球·背刺+22%',
+        icon: '🗡️',
+        variant: 'crimson',
+      },
+      {
+        id: 'shadow_smoke_veil',
+        title: '夜幕烟雾潜行',
+        costChip: '隐匿气息',
+        rewardChip: '2次闪避·暴击+8%',
+        icon: '🌑',
+        variant: 'green',
+      },
+    ],
+  },
+  {
+    eventId: 'storm_capacitor',
+    title: '雷磁蓄能舱',
+    subtitle: '嗡鸣运转的高压电弧蓄能舱，向外奔涌着充沛的雷霆魔力。',
+    choices: [
+      {
+        id: 'cap_crit_overclock',
+        title: '高压电弧超频',
+        costChip: '雷磁过载',
+        rewardChip: '暴击率+12%·伤↑',
+        icon: '💥',
+        variant: 'gold',
+      },
+      {
+        id: 'cap_lightning_charge',
+        title: '引雷入匣充能',
+        costChip: '导流线圈',
+        rewardChip: '得闪电球·充能+80%',
+        icon: '⚡',
+        variant: 'purple',
+      },
+      {
+        id: 'cap_tesla_turret',
+        title: '架设磁暴线圈',
+        costChip: '机关部署',
+        rewardChip: '铺磁暴塔·25%护盾',
+        icon: '🧲',
+        variant: 'green',
+      },
+    ],
+  },
+  {
+    eventId: 'blood_chalice_altar',
+    title: '猩红圣餐台',
+    subtitle: '暗夜礼堂中的黄金圣爵，可燃血换取狂暴输出或稳健调息回血。',
+    choices: [
+      {
+        id: 'chalice_blood_fury',
+        title: '狂血噬魂圣餐',
+        costChip: '扣20%当前血',
+        rewardChip: '伤+25%·连击吸血',
+        icon: '🩸',
+        variant: 'crimson',
+      },
+      {
+        id: 'chalice_crimson_orb',
+        title: '凝血黑洞秘仪',
+        costChip: '扣12%当前血',
+        rewardChip: '得黑洞球·暴+10%',
+        icon: '🌀',
+        variant: 'purple',
+      },
+      {
+        id: 'chalice_pure_draught',
+        title: '饮下净化甘露',
+        costChip: '稳健调息',
+        rewardChip: '恢复35%生命+清寒',
+        icon: '🍷',
+        variant: 'green',
+      },
+    ],
+  },
+  {
+    eventId: 'chrono_prism_loom',
+    title: '时之织星机',
+    subtitle: '交织星界光阴的精密织机，可提速齐射倾泻并扩充弹幕规模。',
+    choices: [
+      {
+        id: 'loom_rapid_volley',
+        title: '光阴连发提速',
+        costChip: '时轨校准',
+        rewardChip: '射速加快·+1魔球',
+        icon: '⏳',
+        variant: 'gold',
+      },
+      {
+        id: 'loom_sniper_prism',
+        title: '星轨索敌编织',
+        costChip: '折光织造',
+        rewardChip: '得狙击球·铺棱镜阵',
+        icon: '🎯',
+        variant: 'purple',
+      },
+      {
+        id: 'loom_mana_weave',
+        title: '星涌回流织锦',
+        costChip: '魔力回环',
+        rewardChip: '充能+30%·回血',
+        icon: '✨',
+        variant: 'green',
+      },
+    ],
+  },
+  {
+    eventId: 'glacial_fountain',
+    title: '凛冬冰泉',
+    subtitle: '永不干涸的极寒灵泉，浸润弹珠可提升冻结率并凝结寒冰护盾。',
+    choices: [
+      {
+        id: 'glacial_freeze_aegis',
+        title: '极寒霜脉洗礼',
+        costChip: '寒泉浸润',
+        rewardChip: '冰冻+14%·过波盾',
+        icon: '🧊',
+        variant: 'purple',
+      },
+      {
+        id: 'glacial_ice_twin',
+        title: '凝结冰封寒球',
+        costChip: '冰魄塑形',
+        rewardChip: '获得2颗冰封寒球',
+        icon: '❄️',
+        variant: 'gold',
+      },
+      {
+        id: 'glacial_calm_heal',
+        title: '冰泉净心疗愈',
+        costChip: '寒雾庇护',
+        rewardChip: '回40%血+25%盾',
+        icon: '💧',
+        variant: 'green',
+      },
+    ],
+  },
+  {
+    eventId: 'dragon_hoard_vault',
+    title: '古龙秘宝库',
+    subtitle: '沉睡古龙盘踞过的黄金宝窟，陈列着金币、秘术遗物与光棱魔球。',
+    choices: [
+      {
+        id: 'hoard_gold_relic',
+        title: '开启古龙秘匣',
+        costChip: '搜刮秘宝',
+        rewardChip: '丰厚金币+随机遗物',
+        icon: '💰',
+        variant: 'gold',
+      },
+      {
+        id: 'hoard_dragon_might',
+        title: '龙血战纹灌顶',
+        costChip: '龙威淬体',
+        rewardChip: '全伤+16%·25%盾',
+        icon: '🐉',
+        variant: 'crimson',
+      },
+      {
+        id: 'hoard_laser_cross',
+        title: '拾取圣龙光棱',
+        costChip: '古龙遗珍',
+        rewardChip: '得横激光+纵激光球',
+        icon: '💠',
+        variant: 'purple',
       },
     ],
   },

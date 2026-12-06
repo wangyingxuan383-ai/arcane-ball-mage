@@ -1,0 +1,1124 @@
+import { type ChapterConfig } from '../catalog';
+import {
+  BOARD,
+  type BoardPropKind,
+  type CombatRunState,
+  type EnemyProjectileEntity,
+  type IncomingThreatPreview,
+  type MonsterEntity,
+  type MonsterKind,
+  gridCellCenter,
+  gridCellFeetPos,
+} from '../contracts';
+import {
+  damageMonster,
+  resolveMonsterFootprintProps,
+  shredBossBreakGauge,
+} from './damageAndMonsters';
+import {
+  BASELINE_HERO_MAX_HP,
+  ENEMY_ATTACK_ACTIVE_MS,
+  ENEMY_ATTACK_IDLE_MS,
+  ENEMY_MARCH_DURATION_MS,
+  canOccupyGrid,
+  computeBossSlamColumns,
+  enterBossDeathClimax,
+  enterDefeatClimax,
+  getCounters,
+  getEffectiveChapterConfig,
+  hasKeystone,
+  hasRelicGear,
+  hasRunRelic,
+  isWithinTileRadius,
+  nextRandom,
+} from './engineTypesAndState';
+import {
+  advanceWaveWithHeal,
+  createMonsterFromSpec,
+  removePropWithLinkedPartner,
+  spawnBoardPropDeterministic,
+  spawnBoardPropOnFreeCell,
+} from './propsAndWaves';
+
+export { computeBossSlamColumns };
+
+export function computeBossBoulderDamage(
+  m: MonsterEntity,
+  chapter: ChapterConfig,
+  upcomingTurnCounter: number,
+  isEndless = false,
+): number {
+  const isCh1Prologue = !isEndless && chapter.id === 1;
+  const effAtkMult = chapter.atkMult * (isCh1Prologue ? 1.78 : 1);
+  const berserkMult = m.berserkTriggered ? 1.35 : 1;
+  const phase2Mult = m.phase2Triggered ? 1.15 : 1;
+  if (upcomingTurnCounter >= 14) {
+    return Math.round(
+      BASELINE_HERO_MAX_HP * 0.85 * effAtkMult * berserkMult * phase2Mult,
+    );
+  }
+  if (m.isBoss) {
+    return Math.round(
+      BASELINE_HERO_MAX_HP * (isCh1Prologue ? 0.34 : 0.36) * effAtkMult * berserkMult * phase2Mult,
+    );
+  }
+  return Math.round(
+    BASELINE_HERO_MAX_HP * (isCh1Prologue ? 0.28 : 0.3) * effAtkMult * berserkMult,
+  );
+}
+
+export function computeBreachDamage(
+  m: MonsterEntity,
+  chapter: ChapterConfig,
+  isEndless = false,
+): number {
+  if (m.kind === 'mimic_chest') {
+    return 0;
+  }
+  const isCh1Prologue = !isEndless && chapter.id === 1;
+  const effAtkMult = chapter.atkMult * (isCh1Prologue ? 1.78 : 1);
+  const berserkMult = m.berserkTriggered ? 1.35 : 1;
+  const ch2Scale = isCh1Prologue ? 1 : 1.06;
+
+  if (m.isBoss || m.isMiniBoss) {
+    return Math.round(BASELINE_HERO_MAX_HP * 0.6 * effAtkMult * berserkMult);
+  }
+  if (m.kind === 'fire_bat') {
+    return Math.round(BASELINE_HERO_MAX_HP * 0.38 * ch2Scale * effAtkMult * berserkMult);
+  }
+  if (m.kind === 'magma_beetle' || m.kind === 'void_reaver') {
+    return Math.round(BASELINE_HERO_MAX_HP * 0.34 * ch2Scale * effAtkMult * berserkMult);
+  }
+  if (m.kind === 'orc_shield' || m.kind === 'clockwork_automaton') {
+    return Math.round(BASELINE_HERO_MAX_HP * 0.32 * ch2Scale * effAtkMult * berserkMult);
+  }
+  if (m.kind === 'jailer_warden' || m.kind === 'astral_sentinel') {
+    return Math.round(BASELINE_HERO_MAX_HP * 0.31 * ch2Scale * effAtkMult * berserkMult);
+  }
+  if (
+    m.kind === 'gargoyle' ||
+    m.kind === 'void_assassin' ||
+    m.kind === 'frost_revenant' ||
+    m.kind === 'thorn_treant'
+  ) {
+    return Math.round(BASELINE_HERO_MAX_HP * 0.3 * ch2Scale * effAtkMult * berserkMult);
+  }
+  if (m.kind === 'sand_scarab') {
+    return Math.round(BASELINE_HERO_MAX_HP * 0.29 * ch2Scale * effAtkMult * berserkMult);
+  }
+  return Math.round(BASELINE_HERO_MAX_HP * 0.24 * ch2Scale * effAtkMult * berserkMult);
+}
+
+export function simulateSingleHeroHit(
+  sim: { hp: number; shield: number; clutchGate: boolean },
+  maxHp: number,
+  rawDamage: number,
+): { hpLoss: number; shieldBlocked: number; clutchGateSaved: boolean } {
+  if (sim.hp <= 0 || rawDamage <= 0) {
+    return { hpLoss: 0, shieldBlocked: 0, clutchGateSaved: false };
+  }
+  const shieldBlocked = Math.min(sim.shield, rawDamage);
+  sim.shield -= shieldBlocked;
+  const afterShield = rawDamage - shieldBlocked;
+
+  const prevHp = sim.hp;
+  let clutchGateSaved = false;
+  if (afterShield >= prevHp) {
+    if (prevHp >= maxHp * 0.5 && sim.clutchGate) {
+      sim.hp = Math.max(1, Math.round(maxHp * 0.05));
+      sim.clutchGate = false;
+      clutchGateSaved = true;
+    } else {
+      sim.hp = 0;
+    }
+  } else {
+    sim.hp = prevHp - afterShield;
+  }
+
+  return {
+    hpLoss: prevHp - sim.hp,
+    shieldBlocked,
+    clutchGateSaved,
+  };
+}
+
+export function applyHeroHit(
+  state: CombatRunState,
+  rawDamage: number,
+  hitX: number,
+  hitY: number,
+  cause?: 'ranged' | 'breach' | 'boss_slam' | 'frost',
+): void {
+  if (state.heroHp <= 0 || rawDamage <= 0) return;
+  if (cause) {
+    state.lastDamageCause = cause;
+  }
+
+  if ((state.evadeCharges ?? 0) > 0) {
+    state.evadeCharges = Math.max(0, (state.evadeCharges ?? 0) - 1);
+    state.events.push({
+      type: 'hero_hit',
+      x: hitX,
+      y: hitY,
+      damage: 0,
+      shieldBlocked: rawDamage,
+      clutchGateSaved: false,
+    });
+    return;
+  }
+
+  const sim = {
+    hp: state.heroHp,
+    shield: state.heroShield,
+    clutchGate: state.clutchGateAvailable,
+  };
+  const result = simulateSingleHeroHit(sim, state.heroMaxHp, rawDamage);
+  state.heroHp = sim.hp;
+  state.heroShield = sim.shield;
+  state.clutchGateAvailable = sim.clutchGate;
+
+  state.events.push({
+    type: 'hero_hit',
+    x: hitX,
+    y: hitY,
+    damage: rawDamage - result.shieldBlocked,
+    shieldBlocked: result.shieldBlocked,
+    clutchGateSaved: result.clutchGateSaved,
+  });
+
+  // relic_robe_astral grants 35% max HP shield and freezes enemies for 1 full player turn on clutch save
+  if (result.clutchGateSaved && hasRelicGear(state, 'relic_robe_astral')) {
+    const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
+    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + nirvanaShield);
+    state.events.push({
+      type: 'hero_healed',
+      amount: 0,
+      shieldGained: nirvanaShield,
+    });
+    const counters = getCounters(state);
+    for (const m of state.monsters) {
+      if (m.hp <= 0) continue;
+      const willDecrementInMarch =
+        state.phase === 'enemy_attack' ||
+        (state.phase === 'enemy_march' && !counters.marchedMonsterIdsThisPhase.has(m.id));
+      m.frozenTurns = Math.max(m.frozenTurns, willDecrementInMarch ? 2 : 1);
+      const mc = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+      state.events.push({
+        type: 'monster_frozen',
+        monsterId: m.id,
+        x: mc.x,
+        y: mc.y,
+      });
+    }
+  }
+}
+
+export function enterEnemyAttackPhase(state: CombatRunState): boolean {
+  const chapter = getEffectiveChapterConfig(state);
+  const counters = getCounters(state);
+  const isEndless = state.mode === 'endless_tower';
+  const preExistingIds = new Set(state.monsters.map((m) => m.id));
+
+  const burningSnapshot = state.monsters.filter((m) => m.hp > 0 && m.burnTurns > 0);
+  for (const m of burningSnapshot) {
+    if (m.hp <= 0) continue;
+    damageMonster(state, m, m.burnTickDmg, { dirX: 0, dirY: -1, skipSchoolCounter: true });
+    if (m.hp > 0) {
+      m.burnTurns = Math.max(0, m.burnTurns - 1);
+    }
+  }
+
+  if (state.wave >= state.maxWaves && state.monsters.length === 0) {
+    enterBossDeathClimax(state);
+    return true;
+  }
+
+  state.enemyProjectiles = [];
+  let anyEnemyActed = false;
+  const targetHeroX = state.heroX;
+  const targetHeroY = BOARD.heroY - 34;
+
+  const actingSnapshot = state.monsters.filter((m) => preExistingIds.has(m.id));
+  for (const m of actingSnapshot) {
+    if (m.hp <= 0 || m.frozenTurns > 0 || (m.bossStunnedTurns ?? 0) > 0) continue;
+
+    if (m.isBoss || m.isMiniBoss) {
+      m.bossTurnCounter += 1;
+    }
+
+    if (m.actionPeriod <= 0) continue;
+
+    if (m.actionCd <= 1) {
+      const mCenter = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+
+      if (m.kind === 'archer') {
+        anyEnemyActed = true;
+        state.enemyProjectiles.push({
+          id: counters.nextProjectileId++,
+          kind: 'fire_arrow',
+          fromMonsterId: m.id,
+          startX: mCenter.x,
+          startY: mCenter.y,
+          targetX: targetHeroX,
+          targetY: targetHeroY,
+          x: mCenter.x,
+          y: mCenter.y,
+          progress: 0,
+          durationMs: 420,
+          damage: m.atk,
+        });
+        state.events.push({
+          type: 'monster_attack_windup',
+          monsterId: m.id,
+          targetX: targetHeroX,
+          targetY: targetHeroY,
+        });
+      } else if (m.kind === 'frost_witch') {
+        anyEnemyActed = true;
+        state.enemyProjectiles.push({
+          id: counters.nextProjectileId++,
+          kind: 'frost_bolt',
+          fromMonsterId: m.id,
+          startX: mCenter.x,
+          startY: mCenter.y,
+          targetX: targetHeroX,
+          targetY: targetHeroY,
+          x: mCenter.x,
+          y: mCenter.y,
+          progress: 0,
+          durationMs: 430,
+          damage: m.atk,
+          chillsBall: true,
+        });
+        state.events.push({
+          type: 'monster_attack_windup',
+          monsterId: m.id,
+          targetX: targetHeroX,
+          targetY: targetHeroY,
+        });
+      } else if (m.kind === 'necromancer') {
+        anyEnemyActed = true;
+        state.enemyProjectiles.push({
+          id: counters.nextProjectileId++,
+          kind: 'shadow_orb',
+          fromMonsterId: m.id,
+          startX: mCenter.x,
+          startY: mCenter.y,
+          targetX: targetHeroX,
+          targetY: targetHeroY,
+          x: mCenter.x,
+          y: mCenter.y,
+          progress: 0,
+          durationMs: 440,
+          damage: m.atk,
+        });
+        state.events.push({
+          type: 'monster_attack_windup',
+          monsterId: m.id,
+          targetX: targetHeroX,
+          targetY: targetHeroY,
+        });
+
+        if (state.monsters.length < 9) {
+          const summonCol = Math.max(
+            0,
+            Math.min(BOARD.cols - 1, m.col + (nextRandom(state) < 0.5 ? -1 : 1)),
+          );
+          const summoned = createMonsterFromSpec(
+            state,
+            { kind: 'slime', col: summonCol, row: Math.min(2, m.row + 1) },
+            state.wave,
+            chapter,
+            0,
+            false,
+          );
+          if (summoned) {
+            state.monsters.push(summoned);
+          }
+        }
+      } else if (m.kind === 'blood_cultist') {
+        anyEnemyActed = true;
+        state.enemyProjectiles.push({
+          id: counters.nextProjectileId++,
+          kind: 'shadow_orb',
+          fromMonsterId: m.id,
+          startX: mCenter.x,
+          startY: mCenter.y,
+          targetX: targetHeroX,
+          targetY: targetHeroY,
+          x: mCenter.x,
+          y: mCenter.y,
+          progress: 0,
+          durationMs: 430,
+          damage: m.atk,
+          vampiricHealRatio: 0.15,
+        });
+        state.events.push({
+          type: 'monster_attack_windup',
+          monsterId: m.id,
+          targetX: targetHeroX,
+          targetY: targetHeroY,
+        });
+      } else if (m.kind === 'tide_siren') {
+        const unshieldedAllies = state.monsters
+          .filter((ally) => ally.hp > 0 && ally.id !== m.id && !ally.divineShield)
+          .map((ally) => {
+            const ac = gridCellCenter(ally.col, ally.row, ally.gridW, ally.gridH);
+            const near = isWithinTileRadius(m, ally, 2) ? 0 : 1;
+            return {
+              ally,
+              ac,
+              near,
+              dist: Math.hypot(ac.x - mCenter.x, ac.y - mCenter.y),
+            };
+          })
+          .sort((a, b) => a.near - b.near || a.dist - b.dist || b.ally.row - a.ally.row);
+        const chosen = unshieldedAllies[0];
+        if (chosen) {
+          anyEnemyActed = true;
+          chosen.ally.divineShield = true;
+          state.events.push({
+            type: 'monster_attack_windup',
+            monsterId: m.id,
+            targetX: chosen.ac.x,
+            targetY: chosen.ac.y,
+          });
+          state.events.push({
+            type: 'affix_triggered',
+            monsterId: chosen.ally.id,
+            affix: 'aegis_shield',
+            x: chosen.ac.x,
+            y: chosen.ac.y,
+          });
+        }
+      } else if (m.kind === 'shaman') {
+        let injuredAlly: MonsterEntity | null = null;
+        let lowestRatio = 1;
+        for (const ally of state.monsters) {
+          if (ally.hp <= 0 || ally.hp >= ally.maxHp) continue;
+          const ratio = ally.hp / ally.maxHp;
+          if (ratio < lowestRatio) {
+            lowestRatio = ratio;
+            injuredAlly = ally;
+          }
+        }
+        if (injuredAlly) {
+          anyEnemyActed = true;
+          const allyCenter = gridCellCenter(
+            injuredAlly.col,
+            injuredAlly.row,
+            injuredAlly.gridW,
+            injuredAlly.gridH,
+          );
+          state.enemyProjectiles.push({
+            id: counters.nextProjectileId++,
+            kind: 'heal_beam',
+            fromMonsterId: m.id,
+            startX: mCenter.x,
+            startY: mCenter.y,
+            targetX: allyCenter.x,
+            targetY: allyCenter.y,
+            x: mCenter.x,
+            y: mCenter.y,
+            progress: 0,
+            durationMs: 360,
+            damage: 0,
+            healTargetId: injuredAlly.id,
+          });
+          state.events.push({
+            type: 'monster_attack_windup',
+            monsterId: m.id,
+            targetX: allyCenter.x,
+            targetY: allyCenter.y,
+          });
+        }
+      } else if (m.isBoss || m.isMiniBoss) {
+        anyEnemyActed = true;
+        const heroCol = Math.max(
+          0,
+          Math.min(BOARD.cols - 1, Math.floor((state.heroX - BOARD.left) / BOARD.tileSize)),
+        );
+        const lockedCols = m.bossSlamCols;
+        const hasLockedZone = Boolean(lockedCols && lockedCols.length > 0);
+        const dodgedSlam = Boolean(hasLockedZone && lockedCols && !lockedCols.includes(heroCol));
+        const slamCenterX =
+          hasLockedZone && lockedCols
+            ? BOARD.left +
+              ((lockedCols[0]! + lockedCols[lockedCols.length - 1]! + 1) * 0.5) * BOARD.tileSize
+            : targetHeroX;
+        const boulderTargetX = dodgedSlam ? slamCenterX : targetHeroX;
+        const slamDmg = dodgedSlam
+          ? 0
+          : computeBossBoulderDamage(m, chapter, m.bossTurnCounter, isEndless);
+
+        state.enemyProjectiles.push({
+          id: counters.nextProjectileId++,
+          kind: 'boss_boulder',
+          fromMonsterId: m.id,
+          startX: mCenter.x,
+          startY: mCenter.y,
+          targetX: boulderTargetX,
+          targetY: targetHeroY,
+          x: mCenter.x,
+          y: mCenter.y,
+          progress: 0,
+          durationMs: 460,
+          damage: slamDmg,
+        });
+        state.events.push({
+          type: 'monster_attack_windup',
+          monsterId: m.id,
+          targetX: boulderTargetX,
+          targetY: targetHeroY,
+        });
+
+        if (m.kind === 'boss_golem') {
+          const golemPropKind: BoardPropKind =
+            nextRandom(state) < 0.5 ? 'stone_pillar' : 'prism_bumper';
+          spawnBoardPropOnFreeCell(state, golemPropKind, 2, 4, true);
+        } else if (m.kind === 'boss_pharaoh') {
+          if (state.monsters.length < 10) {
+            const summonKind: MonsterKind =
+              nextRandom(state) < 0.45 ? 'mimic_chest' : 'orc_shield';
+            const summonCol = Math.max(
+              0,
+              Math.min(BOARD.cols - 1, m.col + (nextRandom(state) < 0.5 ? -1 : m.gridW)),
+            );
+            const summoned = createMonsterFromSpec(
+              state,
+              { kind: summonKind, col: summonCol, row: Math.min(3, m.row + 1) },
+              state.wave,
+              chapter,
+              0,
+              false,
+            );
+            if (summoned) {
+              state.monsters.push(summoned);
+            }
+          }
+        }
+
+        m.bossSlamCols = null;
+      }
+
+      // Elite affix vampiric heals the attacker for 12% max HP on offensive actions
+      if (
+        m.affixes?.includes('vampiric') &&
+        m.kind !== 'shaman' &&
+        m.kind !== 'tide_siren' &&
+        m.hp > 0 &&
+        m.hp < m.maxHp
+      ) {
+        const vampHeal = Math.max(1, Math.round(m.maxHp * 0.12));
+        m.hp = Math.min(m.maxHp, m.hp + vampHeal);
+        state.events.push({
+          type: 'affix_triggered',
+          monsterId: m.id,
+          affix: 'vampiric',
+          x: mCenter.x,
+          y: mCenter.y,
+        });
+        state.events.push({
+          type: 'monster_healed',
+          monsterId: m.id,
+          x: mCenter.x,
+          y: mCenter.y,
+          amount: vampHeal,
+        });
+      }
+
+      m.actionCd = m.actionPeriod;
+      if (m.kind === 'boss_pharaoh' && m.actionPeriod <= 1) {
+        m.bossSlamCols = computeBossSlamColumns(state.heroX);
+      }
+    } else {
+      m.actionCd -= 1;
+      if ((m.isBoss || m.isMiniBoss) && m.actionCd <= 1) {
+        m.bossSlamCols = computeBossSlamColumns(state.heroX);
+      }
+    }
+  }
+
+  state.phase = 'enemy_attack';
+  state.phaseElapsedMs = 0;
+  state.phaseDurationMs = anyEnemyActed ? ENEMY_ATTACK_ACTIVE_MS : ENEMY_ATTACK_IDLE_MS;
+  return false;
+}
+
+function resolveProjectileArrival(state: CombatRunState, proj: EnemyProjectileEntity): void {
+  if (proj.kind === 'heal_beam' && proj.healTargetId) {
+    const ally = state.monsters.find((m) => m.id === proj.healTargetId && m.hp > 0);
+    if (ally) {
+      const healAmount = Math.max(1, Math.round(ally.maxHp * 0.35));
+      ally.hp = Math.min(ally.maxHp, ally.hp + healAmount);
+      const c = gridCellCenter(ally.col, ally.row, ally.gridW, ally.gridH);
+      state.events.push({
+        type: 'monster_healed',
+        monsterId: ally.id,
+        x: c.x,
+        y: c.y,
+        amount: healAmount,
+      });
+    }
+    return;
+  }
+
+  if (proj.kind === 'boss_boulder' && proj.damage <= 0) {
+    state.events.push({
+      type: 'vfx_explosion',
+      x: proj.targetX,
+      y: BOARD.bottom,
+      radius: 115,
+      color: 0xf97316,
+    });
+    return;
+  }
+
+  if (proj.chillsBall || proj.kind === 'frost_bolt') {
+    state.chilledBallPenalty = 1;
+  }
+
+  const prevHeroHp = state.heroHp;
+  const cause: 'ranged' | 'boss_slam' | 'frost' =
+    proj.kind === 'boss_boulder'
+      ? 'boss_slam'
+      : proj.chillsBall || proj.kind === 'frost_bolt'
+        ? 'frost'
+        : 'ranged';
+  applyHeroHit(state, proj.damage, proj.targetX, proj.targetY, cause);
+
+  if (proj.vampiricHealRatio && proj.vampiricHealRatio > 0 && prevHeroHp > state.heroHp) {
+    const caster = state.monsters.find((m) => m.id === proj.fromMonsterId && m.hp > 0);
+    if (caster && caster.hp < caster.maxHp) {
+      const selfHeal = Math.min(
+        caster.maxHp - caster.hp,
+        Math.max(1, Math.round(caster.maxHp * proj.vampiricHealRatio)),
+      );
+      if (selfHeal > 0) {
+        caster.hp += selfHeal;
+        const c = gridCellCenter(caster.col, caster.row, caster.gridW, caster.gridH);
+        state.events.push({
+          type: 'monster_healed',
+          monsterId: caster.id,
+          x: c.x,
+          y: c.y,
+          amount: selfHeal,
+        });
+      }
+    }
+  }
+}
+
+export function stepEnemyProjectiles(state: CombatRunState, sliceMs: number): boolean {
+  const remainingProjectiles: EnemyProjectileEntity[] = [];
+  for (const proj of state.enemyProjectiles) {
+    proj.progress = Math.min(1, proj.progress + sliceMs / Math.max(1, proj.durationMs));
+    proj.x = proj.startX + (proj.targetX - proj.startX) * proj.progress;
+    proj.y = proj.startY + (proj.targetY - proj.startY) * proj.progress;
+
+    if (proj.progress >= 1) {
+      resolveProjectileArrival(state, proj);
+      if (state.heroHp <= 0) {
+        enterDefeatClimax(state);
+        return true;
+      }
+    } else {
+      remainingProjectiles.push(proj);
+    }
+  }
+  state.enemyProjectiles = remainingProjectiles;
+
+  if (state.phaseElapsedMs >= state.phaseDurationMs) {
+    for (const proj of state.enemyProjectiles) {
+      resolveProjectileArrival(state, proj);
+      if (state.heroHp <= 0) {
+        enterDefeatClimax(state);
+        return true;
+      }
+    }
+    state.enemyProjectiles = [];
+
+    const enteredClimax = enterEnemyMarchPhase(state);
+    if (enteredClimax) return true;
+  }
+  return false;
+}
+
+function tickBoardPropsAtTurnEnd(state: CombatRunState, decrementTurns: boolean): void {
+  if (!state.props || state.props.length === 0) return;
+  if (decrementTurns) {
+    for (const p of state.props) {
+      p.turnsLeft -= 1;
+    }
+  }
+  const toRemoveIds = state.props
+    .filter((p) => {
+      if (p.hp <= 0 || p.turnsLeft <= 0) return true;
+      if ((p.kind === 'portal_in' || p.kind === 'portal_out') && p.linkedPropId) {
+        return !state.props.some(
+          (other) => other.id === p.linkedPropId && other.hp > 0 && other.turnsLeft > 0,
+        );
+      }
+      return false;
+    })
+    .map((p) => p.id);
+
+  for (const id of toRemoveIds) {
+    removePropWithLinkedPartner(state, id);
+  }
+}
+
+export function enterEnemyMarchPhase(state: CombatRunState): boolean {
+  const chapter = getEffectiveChapterConfig(state);
+  const counters = getCounters(state);
+  const isEndless = state.mode === 'endless_tower';
+  state.phase = 'enemy_march';
+  state.phaseElapsedMs = 0;
+  state.phaseDurationMs = ENEMY_MARCH_DURATION_MS;
+
+  tickBoardPropsAtTurnEnd(state, !state.isFreeWaveAdvance);
+
+  counters.marchedMonsterIdsThisPhase.clear();
+  const sortedBottomUp = [...state.monsters].sort((a, b) => b.row - a.row);
+  for (const m of sortedBottomUp) {
+    if (m.hp <= 0) continue;
+    counters.marchedMonsterIdsThisPhase.add(m.id);
+    m.prevCol = m.col;
+    m.prevRow = m.row;
+
+    if ((m.superconductTurns ?? 0) > 0) {
+      m.superconductTurns = Math.max(0, (m.superconductTurns ?? 0) - 1);
+    }
+    if ((m.arcaneVulnTurns ?? 0) > 0) {
+      m.arcaneVulnTurns = Math.max(0, (m.arcaneVulnTurns ?? 0) - 1);
+    }
+
+    if (m.kind === 'void_assassin') {
+      m.blinkReady = true;
+    }
+
+    // Stunned bosses skip marching and refill their break gauge only after spanning a full player volley turn
+    if ((m.bossStunnedTurns ?? 0) > 0) {
+      const stunTurn = m.bossStunAppliedTurn;
+      if (!state.isFreeWaveAdvance && (stunTurn === undefined || stunTurn < state.turnsPlayed)) {
+        m.bossStunnedTurns = Math.max(0, (m.bossStunnedTurns ?? 0) - 1);
+        if (m.bossStunnedTurns <= 0) {
+          m.bossStunAppliedTurn = undefined;
+          if (typeof m.breakMax === 'number') {
+            m.breakGauge = m.breakMax;
+          }
+          if (
+            (m.isBoss || m.isMiniBoss) &&
+            m.actionPeriod > 0 &&
+            m.actionCd <= 1 &&
+            !m.bossSlamCols
+          ) {
+            m.bossSlamCols = computeBossSlamColumns(state.heroX);
+          }
+        }
+      }
+      continue;
+    }
+
+    if (m.frozenTurns > 0) {
+      m.frozenTurns = Math.max(0, m.frozenTurns - 1);
+      continue;
+    }
+
+    if (m.kind === 'gargoyle') {
+      m.stoneSkinActive = !m.stoneSkinActive;
+    }
+
+    if (m.kind === 'mimic_chest') {
+      m.escapeTurnsLeft = (m.escapeTurnsLeft ?? 3) - 1;
+      if (m.escapeTurnsLeft <= 0) {
+        const idx = state.monsters.indexOf(m);
+        if (idx !== -1) state.monsters.splice(idx, 1);
+        const c = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+        state.events.push({
+          type: 'vfx_explosion',
+          x: c.x,
+          y: c.y,
+          radius: 75,
+          color: 0x94a3b8,
+        });
+        continue;
+      }
+
+      if (m.row + 1 < BOARD.rows - 1) {
+        const blocked = !canOccupyGrid(state.monsters, m.col, m.row + 1, m.gridW, m.gridH, m.id);
+        if (!blocked) {
+          m.row += 1;
+          resolveMonsterFootprintProps(state, m.col, m.row, m.gridW, m.gridH, m);
+        }
+      }
+      continue;
+    }
+
+    const nextBottomRow = m.row + 1 + m.gridH - 1;
+    if (nextBottomRow >= 7) {
+      const breachDmg = computeBreachDamage(m, chapter, isEndless);
+      const feet = gridCellFeetPos(m.col, m.row, m.gridW, m.gridH);
+      if (m.explodesOnDeath || m.isBoss || m.isMiniBoss) {
+        state.events.push({
+          type: 'vfx_explosion',
+          x: feet.x,
+          y: BOARD.bottom,
+          radius: 130,
+          color: 0xef4444,
+        });
+      }
+
+      applyHeroHit(state, breachDmg, state.heroX, BOARD.heroY - 30, 'breach');
+
+      if (m.isBoss || m.isMiniBoss) {
+        const recoilRow = Math.max(0, 7 - m.gridH - 1);
+        if (canOccupyGrid(state.monsters, m.col, recoilRow, m.gridW, m.gridH, m.id)) {
+          m.row = recoilRow;
+        } else {
+          m.row = Math.max(0, 7 - m.gridH);
+        }
+        resolveMonsterFootprintProps(state, m.col, m.row, m.gridW, m.gridH, m);
+      } else {
+        const idx = state.monsters.indexOf(m);
+        if (idx !== -1) state.monsters.splice(idx, 1);
+      }
+
+      if (state.heroHp <= 0) {
+        counters.marchedMonsterIdsThisPhase.clear();
+        enterDefeatClimax(state);
+        return true;
+      }
+      continue;
+    }
+
+    const blockedByOther = !canOccupyGrid(state.monsters, m.col, m.row + 1, m.gridW, m.gridH, m.id);
+    if (!blockedByOther) {
+      m.row += 1;
+      resolveMonsterFootprintProps(state, m.col, m.row, m.gridW, m.gridH, m);
+      if (m.hp <= 0) continue;
+
+      if (
+        m.berserkTriggered &&
+        !m.isBoss &&
+        !m.isMiniBoss &&
+        m.row <= 3 &&
+        canOccupyGrid(state.monsters, m.col, m.row + 1, m.gridW, m.gridH, m.id)
+      ) {
+        m.row += 1;
+        resolveMonsterFootprintProps(state, m.col, m.row, m.gridW, m.gridH, m);
+        if (m.hp <= 0) continue;
+      }
+    }
+
+    // Elite affix vampiric heals for 12% max HP on march if the monster was not hit this turn
+    if (
+      m.affixes?.includes('vampiric') &&
+      !m.hitThisTurn &&
+      m.hp > 0 &&
+      m.hp < m.maxHp
+    ) {
+      const vampHeal = Math.max(1, Math.round(m.maxHp * 0.12));
+      m.hp = Math.min(m.maxHp, m.hp + vampHeal);
+      const mc = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+      state.events.push({
+        type: 'affix_triggered',
+        monsterId: m.id,
+        affix: 'vampiric',
+        x: mc.x,
+        y: mc.y,
+      });
+      state.events.push({
+        type: 'monster_healed',
+        monsterId: m.id,
+        x: mc.x,
+        y: mc.y,
+        amount: vampHeal,
+      });
+    }
+  }
+
+  counters.marchedMonsterIdsThisPhase.clear();
+
+  if (!state.isFreeWaveAdvance) {
+    // Active lava_vent props apply 2-turn burn to monsters within 1 tile at turn end
+    const activeVents = state.props.filter((p) => p.kind === 'lava_vent' && p.hp > 0);
+    if (activeVents.length > 0) {
+      const ventBurnDot = Math.max(1, Math.round(0.45 * state.baseBallAtk * state.atkMultiplier));
+      for (const vent of activeVents) {
+        const ventBox = { col: vent.col, row: vent.row, gridW: 1 as const, gridH: 1 as const };
+        for (const m of state.monsters) {
+          if (m.hp > 0 && isWithinTileRadius(ventBox, m, 1)) {
+            m.burnTurns = Math.max(m.burnTurns, 2);
+            m.burnTickDmg = Math.max(m.burnTickDmg, ventBurnDot);
+            if (m.frostArmorActive) {
+              m.frostArmorActive = false;
+            }
+          }
+        }
+      }
+    }
+
+    // Unburned thorn_treant regenerates 10% of missing HP at turn end
+    for (const m of state.monsters) {
+      if (m.hp > 0 && m.kind === 'thorn_treant' && m.burnTurns <= 0 && m.hp < m.maxHp) {
+        const healAmt = Math.min(m.maxHp - m.hp, Math.max(1, Math.round((m.maxHp - m.hp) * 0.1)));
+        if (healAmt > 0) {
+          m.hp += healAmt;
+          const mc = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+          state.events.push({
+            type: 'monster_healed',
+            monsterId: m.id,
+            x: mc.x,
+            y: mc.y,
+            amount: healAmt,
+          });
+        }
+      }
+    }
+  }
+
+  if (state.wave >= state.maxWaves && state.monsters.length === 0 && state.heroHp > 0) {
+    enterBossDeathClimax(state);
+    return true;
+  }
+
+  if (state.wave < state.maxWaves) {
+    const activeBossOrMini = state.monsters.find(
+      (m) => (m.isBoss || m.isMiniBoss) && m.hp > 0,
+    );
+    const holdForBoss = Boolean(activeBossOrMini && activeBossOrMini.bossTurnCounter < 3);
+    if (!holdForBoss) {
+      advanceWaveWithHeal(state);
+    }
+  }
+
+  let dangerCount = 0;
+  for (const m of state.monsters) {
+    if (
+      m.hp > 0 &&
+      m.frozenTurns === 0 &&
+      (m.bossStunnedTurns ?? 0) <= 0 &&
+      m.kind !== 'mimic_chest' &&
+      m.row + m.gridH >= 7
+    ) {
+      dangerCount += 1;
+    }
+  }
+
+  state.events.push({
+    type: 'monsters_marched',
+    marchProgress: 0,
+    dangerCount,
+  });
+
+  return false;
+}
+
+export function applyTurnEndMageAndKeystoneEffects(state: CombatRunState): void {
+  // void_chronomancer ★3 spawns a prism_bumper or clone_gate every 3 turns played
+  if (
+    state.activeMageId === 'void_chronomancer' &&
+    state.mageStars >= 3 &&
+    state.turnsPlayed > 0 &&
+    state.turnsPlayed % 3 === 0
+  ) {
+    const kind: BoardPropKind = state.turnsPlayed % 6 === 0 ? 'clone_gate' : 'prism_bumper';
+    spawnBoardPropDeterministic(state, kind, 770 + state.turnsPlayed, 2, 5, false);
+  }
+
+  // keystone_aegis_riposte primes +20% crit next turn and damages front-row monsters if shield held
+  if (hasKeystone(state, 'keystone_aegis_riposte') && state.heroShield > 0) {
+    state.aegisRipostePrimed = true;
+    const shockDmg = Math.max(1, Math.round(1.35 * state.baseBallAtk * state.atkMultiplier));
+    const frontTargets = state.monsters.filter((m) => m.hp > 0 && m.row + m.gridH >= 5);
+    if (frontTargets.length > 0) {
+      state.events.push({
+        type: 'vfx_explosion',
+        x: state.heroX,
+        y: BOARD.bottom - 45,
+        radius: 140,
+        color: 0x34d399,
+      });
+      for (const m of frontTargets) {
+        shredBossBreakGauge(state, m, 12, 1);
+        damageMonster(state, m, shockDmg, { dirX: 0, dirY: -1, skipSchoolCounter: true });
+      }
+    }
+  }
+}
+
+export function computeIncomingThreat(state: CombatRunState): IncomingThreatPreview {
+  const chapter = getEffectiveChapterConfig(state);
+  const isEndless = state.mode === 'endless_tower';
+  const armedRangedIds: string[] = [];
+  const imminentBreachIds: string[] = [];
+  const rangedProjectiles: Array<{ damage: number; durationMs: number; order: number }> = [];
+  const breachHits: number[] = [];
+
+  for (const m of state.monsters) {
+    if (m.hp <= 0 || m.frozenTurns > 0 || (m.bossStunnedTurns ?? 0) > 0) continue;
+
+    let postBurnHp = m.hp;
+    let simBerserk = Boolean(m.berserkTriggered);
+    let simPhase2 = Boolean(m.phase2Triggered);
+    let simAtk = m.atk;
+    let simActionCd = m.actionCd;
+
+    if (m.burnTurns > 0 && m.burnTickDmg > 0 && !m.divineShield) {
+      const bossMult =
+        (m.isBoss || m.isMiniBoss || m.isElite) && state.bossDamageBonus > 0
+          ? 1 + state.bossDamageBonus
+          : 1;
+      const superconductMult =
+        (m.superconductTurns ?? 0) > 0
+          ? hasRunRelic(state, 'relic_storm_coil')
+            ? 1.4
+            : 1.25
+          : 1;
+      const arcaneVulnMult = (m.arcaneVulnTurns ?? 0) > 0 ? 1.3 : 1;
+      const treantFireVulnMult = m.kind === 'thorn_treant' ? 1.6 : 1;
+      const effectiveBurnDmg = Math.max(
+        1,
+        Math.round(
+          m.burnTickDmg * bossMult * superconductMult * arcaneVulnMult * treantFireVulnMult,
+        ),
+      );
+      postBurnHp = m.hp - effectiveBurnDmg;
+      if (postBurnHp <= 0) {
+        continue;
+      }
+      if (m.isBoss && !simPhase2 && postBurnHp <= m.maxHp * 0.5) {
+        simPhase2 = true;
+      }
+      if (!simBerserk && m.affixes?.includes('berserk') && postBurnHp <= m.maxHp * 0.5) {
+        simBerserk = true;
+        simAtk = Math.round(simAtk * 1.35);
+        if (m.actionPeriod > 0 && simActionCd > 1) {
+          simActionCd = Math.max(1, simActionCd - 1);
+        }
+      }
+      if (!simBerserk && m.kind === 'magma_beetle' && postBurnHp <= m.maxHp * 0.5) {
+        simBerserk = true;
+      }
+    }
+
+    const simMonster: MonsterEntity =
+      simBerserk !== Boolean(m.berserkTriggered) ||
+      simPhase2 !== Boolean(m.phase2Triggered) ||
+      simAtk !== m.atk ||
+      simActionCd !== m.actionCd
+        ? {
+            ...m,
+            atk: simAtk,
+            actionCd: simActionCd,
+            berserkTriggered: simBerserk,
+            phase2Triggered: simPhase2,
+          }
+        : m;
+
+    if (m.actionPeriod > 0 && simActionCd <= 1) {
+      if (
+        m.kind === 'archer' ||
+        m.kind === 'necromancer' ||
+        m.kind === 'frost_witch' ||
+        m.kind === 'blood_cultist'
+      ) {
+        const durationMs =
+          m.kind === 'archer' ? 420 : m.kind === 'necromancer' ? 440 : 430;
+        armedRangedIds.push(m.id);
+        rangedProjectiles.push({
+          damage: simAtk,
+          durationMs,
+          order: rangedProjectiles.length,
+        });
+      } else if (m.isBoss || m.isMiniBoss) {
+        const heroCol = Math.max(
+          0,
+          Math.min(BOARD.cols - 1, Math.floor((state.heroX - BOARD.left) / BOARD.tileSize)),
+        );
+        const hitsHeroCol =
+          !m.bossSlamCols || m.bossSlamCols.length === 0 || m.bossSlamCols.includes(heroCol);
+        if (hitsHeroCol) {
+          armedRangedIds.push(m.id);
+          rangedProjectiles.push({
+            damage: computeBossBoulderDamage(
+              simMonster,
+              chapter,
+              m.bossTurnCounter + 1,
+              isEndless,
+            ),
+            durationMs: 460,
+            order: rangedProjectiles.length,
+          });
+        }
+      }
+    }
+
+    if (m.kind !== 'mimic_chest' && m.row + m.gridH >= 7) {
+      imminentBreachIds.push(m.id);
+      breachHits.push(computeBreachDamage(simMonster, chapter, isEndless));
+    }
+  }
+
+  rangedProjectiles.sort((a, b) => a.durationMs - b.durationMs || a.order - b.order);
+
+  let simEvade = Math.max(0, state.evadeCharges ?? 0);
+  const postEvadeRanged: number[] = [];
+  for (const p of rangedProjectiles) {
+    if (p.damage > 0 && simEvade > 0) {
+      simEvade -= 1;
+      postEvadeRanged.push(0);
+    } else {
+      postEvadeRanged.push(p.damage);
+    }
+  }
+  const postEvadeBreach: number[] = [];
+  for (const d of breachHits) {
+    if (d > 0 && simEvade > 0) {
+      simEvade -= 1;
+      postEvadeBreach.push(0);
+    } else {
+      postEvadeBreach.push(d);
+    }
+  }
+
+  const totalIncomingDamage =
+    postEvadeRanged.reduce((sum, d) => sum + d, 0) +
+    postEvadeBreach.reduce((sum, d) => sum + d, 0);
+  const afterShieldHpLoss = Math.max(0, totalIncomingDamage - state.heroShield);
+
+  const sim = {
+    hp: state.heroHp,
+    shield: state.heroShield,
+    clutchGate: state.clutchGateAvailable,
+  };
+  const hasAstralRobe = hasRelicGear(state, 'relic_robe_astral');
+  let astralRobeFrozeMarchers = false;
+  for (const dmg of postEvadeRanged) {
+    const res = simulateSingleHeroHit(sim, state.heroMaxHp, dmg);
+    if (res.clutchGateSaved && hasAstralRobe) {
+      const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
+      sim.shield = Math.min(state.heroMaxHp * 2, sim.shield + nirvanaShield);
+      astralRobeFrozeMarchers = true;
+    }
+  }
+  if (!astralRobeFrozeMarchers) {
+    for (const dmg of postEvadeBreach) {
+      const res = simulateSingleHeroHit(sim, state.heroMaxHp, dmg);
+      if (res.clutchGateSaved && hasAstralRobe) {
+        const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
+        sim.shield = Math.min(state.heroMaxHp * 2, sim.shield + nirvanaShield);
+        break;
+      }
+    }
+  }
+
+  return {
+    totalIncomingDamage,
+    afterShieldHpLoss,
+    isLethal: sim.hp <= 0 && totalIncomingDamage > 0,
+    armedRangedIds,
+    imminentBreachIds,
+  };
+}

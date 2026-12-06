@@ -54,6 +54,16 @@ export const MONSTER_SPRITE_PATHS: Record<MonsterKind, string> = {
   mimic_chest: '/assets/sprites/sprite_mimic_chest.png',
   gargoyle: '/assets/sprites/sprite_gargoyle.png',
   void_assassin: '/assets/sprites/sprite_void_assassin.png',
+  jailer_warden: '/assets/sprites/sprite_jailer_warden.png',
+  frost_revenant: '/assets/sprites/sprite_frost_revenant.png',
+  magma_beetle: '/assets/sprites/sprite_magma_beetle.png',
+  thorn_treant: '/assets/sprites/sprite_thorn_treant.png',
+  blood_cultist: '/assets/sprites/sprite_blood_cultist.png',
+  astral_sentinel: '/assets/sprites/sprite_astral_sentinel.png',
+  tide_siren: '/assets/sprites/sprite_tide_siren.png',
+  sand_scarab: '/assets/sprites/sprite_sand_scarab.png',
+  clockwork_automaton: '/assets/sprites/sprite_clockwork_automaton.png',
+  void_reaver: '/assets/sprites/sprite_void_reaver.png',
   boss_minotaur: '/assets/sprites/sprite_boss_minotaur.png',
   boss_dragon: '/assets/sprites/sprite_boss_dragon.png',
   boss_lich: '/assets/sprites/sprite_boss_lich.png',
@@ -72,6 +82,16 @@ export const MONSTER_THEME_COLORS: Record<MonsterKind, number> = {
   mimic_chest: 0xfacc15,
   gargoyle: 0x94a3b8,
   void_assassin: 0xa855f7,
+  jailer_warden: 0x94a3b8,
+  frost_revenant: 0x7dd3fc,
+  magma_beetle: 0xf97316,
+  thorn_treant: 0x34d399,
+  blood_cultist: 0xfb7185,
+  astral_sentinel: 0x60a5fa,
+  tide_siren: 0x2dd4bf,
+  sand_scarab: 0xfacc15,
+  clockwork_automaton: 0x38bdf8,
+  void_reaver: 0xc084fc,
   boss_minotaur: 0xff5722,
   boss_dragon: 0x38bdf8,
   boss_lich: 0xa855f7,
@@ -110,6 +130,8 @@ export interface MonsterHudStatus {
   actionCd: number;
   inDangerRow: boolean;
   stoneSkinActive?: boolean;
+  frostArmorActive?: boolean;
+  voidEvadeReady?: boolean;
   escapeTurnsLeft?: number;
   isElite?: boolean;
   divineShield?: boolean;
@@ -139,6 +161,7 @@ export class GroundedPuppet {
 
   private readonly shieldArcGraphic = new Graphics();
   private readonly stoneSkinGraphic = new Graphics();
+  private readonly traitAuraGraphic = new Graphics();
   private readonly eliteUnderAuraGraphic = new Graphics();
   private readonly divineShieldGraphic = new Graphics();
   private readonly debuffSparkGraphic = new Graphics();
@@ -211,6 +234,8 @@ export class GroundedPuppet {
   private burnTurns = 0;
   private hasFrontShield = false;
   private stoneSkinActive = false;
+  private frostArmorActive = false;
+  private voidEvadeReady = false;
   private escapeTurnsLeft = 0;
   private isElite = false;
   private divineShield = false;
@@ -296,6 +321,7 @@ export class GroundedPuppet {
     this.squashPivot.addChild(this.bodySprite);
     this.squashPivot.addChild(this.whiteFlashSprite);
     this.squashPivot.addChild(this.stoneSkinGraphic);
+    this.squashPivot.addChild(this.traitAuraGraphic);
     this.squashPivot.addChild(this.iceBlockGraphic);
     this.squashPivot.addChild(this.burnEmbersGraphic);
     this.squashPivot.addChild(this.debuffSparkGraphic);
@@ -304,6 +330,7 @@ export class GroundedPuppet {
     this.squashPivot.addChild(this.shieldArcGraphic);
 
     this.eliteUnderAuraGraphic.visible = false;
+    this.traitAuraGraphic.visible = false;
     this.divineShieldGraphic.visible = false;
     this.debuffSparkGraphic.visible = false;
     this.treasureUnderAuraGraphic.visible = false;
@@ -488,6 +515,8 @@ export class GroundedPuppet {
     this.burnTurns = status.burnTurns;
     this.hasFrontShield = status.hasFrontShield;
     this.stoneSkinActive = Boolean(status.stoneSkinActive);
+    this.frostArmorActive = Boolean(status.frostArmorActive);
+    this.voidEvadeReady = Boolean(status.voidEvadeReady);
     this.escapeTurnsLeft = status.escapeTurnsLeft ?? 0;
     this.isElite = Boolean(status.isElite);
     this.divineShield = Boolean(status.divineShield);
@@ -513,6 +542,7 @@ export class GroundedPuppet {
     this.treasureUnderAuraGraphic.visible = showTreasureAura;
     this.treasureSparkleGraphic.visible = showTreasureAura;
     this.stoneSkinGraphic.visible = this.stoneSkinActive;
+    this.traitAuraGraphic.visible = this.frostArmorActive || this.voidEvadeReady;
     this.iceBlockGraphic.visible = this.frozenTurns > 0;
     this.burnEmbersGraphic.visible = this.burnTurns > 0;
     this.shieldArcGraphic.visible = this.hasFrontShield;
@@ -729,6 +759,9 @@ export class GroundedPuppet {
     if (this.stoneSkinActive) {
       this.stoneSkinGraphic.alpha = 0.88 + 0.12 * Math.sin(this.idleTimeSec * 5.5);
     }
+    if (this.traitAuraGraphic.visible) {
+      this.updateTraitAuras();
+    }
     if (this.isElite || this.phase2Triggered) {
       this.updateEliteUnderAura();
     }
@@ -788,6 +821,7 @@ export class GroundedPuppet {
       this.whiteFlashSprite,
       this.shieldArcGraphic,
       this.stoneSkinGraphic,
+      this.traitAuraGraphic,
       this.eliteUnderAuraGraphic,
       this.divineShieldGraphic,
       this.debuffSparkGraphic,
@@ -897,6 +931,61 @@ export class GroundedPuppet {
       .fill({ color: 0x64748b })
       .stroke({ color: 0x0f172a, width: 2.2 });
     g.poly([0, 4, -7, -1, -6, -9, 6, -9, 7, -1]).fill({ color: 0xe2e8f0 });
+  }
+
+  private updateTraitAuras(): void {
+    const g = this.traitAuraGraphic;
+    g.clear();
+    const midY = -this.displaySize * 0.45;
+    const rx = this.displaySize * 0.46;
+    const ry = this.displaySize * 0.48;
+
+    // 寒骨亡魂：极寒霜甲冰蓝微光护环与环绕冰晶棱片
+    if (this.frostArmorActive) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.idleTimeSec * 4.8 + this.breathPhaseOffset);
+      const spin = this.idleTimeSec * 1.9;
+      g.ellipse(0, midY, rx * (1 + 0.03 * pulse), ry * (1 + 0.03 * pulse))
+        .fill({ color: 0x38bdf8, alpha: 0.12 + 0.08 * pulse })
+        .stroke({ color: 0x7dd3fc, width: 2.4, alpha: 0.86 });
+      g.arc(0, midY, rx * 0.84, -Math.PI * 0.8, -Math.PI * 0.25).stroke({
+        color: 0xe0f2fe,
+        width: 2.2,
+        alpha: 0.72,
+        cap: 'round',
+      });
+      for (let i = 0; i < 4; i++) {
+        const ang = spin + (i * Math.PI) / 2;
+        const sx = Math.cos(ang) * rx * 0.98;
+        const sy = midY + Math.sin(ang) * ry * 0.72;
+        g.poly([sx, sy - 5.5, sx + 3.6, sy, sx, sy + 5.5, sx - 3.6, sy])
+          .fill({ color: i % 2 === 0 ? 0xe0f2fe : 0x7dd3fc, alpha: 0.92 })
+          .stroke({ color: 0x0c4a6e, width: 1.2 });
+      }
+    }
+
+    // 虚空掠食者：低血虚空折跃紫电相位流光环
+    if (this.voidEvadeReady) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.idleTimeSec * 6.4 + this.breathPhaseOffset);
+      const spin = -this.idleTimeSec * 2.8;
+      g.ellipse(0, midY, rx * 0.96, ry * 0.94).fill({
+        color: 0x7e22ce,
+        alpha: 0.12 + 0.08 * pulse,
+      });
+      for (let k = 0; k < 3; k++) {
+        const a0 = spin + (k * Math.PI * 2) / 3;
+        g.arc(0, midY, rx * 0.98, a0, a0 + 1.18).stroke({
+          color: k % 2 === 0 ? 0xc084fc : 0xf5d0fe,
+          width: 2.6,
+          alpha: 0.82 + 0.14 * pulse,
+          cap: 'round',
+        });
+      }
+      g.ellipse(0, -4, rx * 0.88, rx * 0.3).stroke({
+        color: 0xa855f7,
+        width: 2,
+        alpha: 0.72,
+      });
+    }
   }
 
   private updateTreasurePinataAura(): void {

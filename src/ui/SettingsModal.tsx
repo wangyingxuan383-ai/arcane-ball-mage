@@ -1,6 +1,17 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
-import { getCodexNotificationCount, useGameStore } from '../store/useGameStore';
+import type { PersistentSave } from '../core/contracts';
+import {
+  type SaveCodePreviewResult,
+  exportSaveCode,
+  persistSaveDualLayer,
+  previewSaveCode,
+} from '../store/savePersistence';
+import {
+  getCodexNotificationCount,
+  persistAutoSavedRun,
+  useGameStore,
+} from '../store/useGameStore';
 import {
   CodexBookIcon,
   CoinIcon,
@@ -89,9 +100,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   const replayTutorial = useGameStore((s) => s.replayTutorial);
   const skipPrologueToChapter2 = useGameStore((s) => s.skipPrologueToChapter2);
 
+  const [exportedCode, setExportedCode] = useState('');
+  const [exportFeedback, setExportFeedback] = useState('');
+  const [importInput, setImportInput] = useState('');
+  const [importError, setImportError] = useState('');
+  const [importPreview, setImportPreview] = useState<
+    Extract<SaveCodePreviewResult, { ok: true }> | null
+  >(null);
+
+  const resetBackupUiState = useCallback(() => {
+    setExportedCode('');
+    setExportFeedback('');
+    setImportInput('');
+    setImportError('');
+    setImportPreview(null);
+  }, []);
+
   const handleClose = () => {
     soundDirector.unlock();
     soundDirector.playButtonUp();
+    resetBackupUiState();
     closeSettings();
     onClose?.();
   };
@@ -102,6 +130,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
     const onBack = (ev: Event) => {
       if (useGameStore.getState().quickInspectEntryId) return;
       ev.preventDefault();
+      resetBackupUiState();
       closeSettings();
       onClose?.();
     };
@@ -109,6 +138,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
       if (ev.key !== 'Escape') return;
       if (useGameStore.getState().quickInspectEntryId) return;
       ev.preventDefault();
+      resetBackupUiState();
       closeSettings();
       onClose?.();
     };
@@ -118,7 +148,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
       window.removeEventListener('arcane-back-press', onBack);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [settingsOpen, closeSettings, onClose]);
+  }, [settingsOpen, closeSettings, onClose, resetBackupUiState]);
 
   if (!settingsOpen) {
     return null;
@@ -130,6 +160,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   const reducedShakeOn = Boolean(save.reducedScreenShake);
   const codexBadgeCount = getCodexNotificationCount(save);
   const canSkipPrologue = save.unlockedChapter < 2;
+
+  const handleExportSaveCode = () => {
+    const code = exportSaveCode(save);
+    setExportedCode(code);
+    setExportFeedback('存档码已生成并复制');
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(code).catch(() => {
+        // Read-only selectable fallback input remains visible below for restricted WebViews
+      });
+    }
+  };
+
+  const handlePreviewImportSave = () => {
+    const preview = previewSaveCode(importInput);
+    if (!preview.ok) {
+      setImportPreview(null);
+      setImportError(preview.error);
+      return;
+    }
+    setImportError('');
+    setImportPreview(preview);
+  };
+
+  const handleConfirmImportSave = () => {
+    if (!importPreview) return;
+    const st: {
+      save: PersistentSave;
+      importSaveSnapshot?: (nextSave: PersistentSave) => unknown;
+    } = useGameStore.getState();
+    if (typeof st.importSaveSnapshot === 'function') {
+      st.importSaveSnapshot(importPreview.save);
+    } else {
+      persistSaveDualLayer(importPreview.save);
+      persistAutoSavedRun(null);
+      soundDirector.setConfig({
+        muted: importPreview.save.soundMuted,
+        haptics: importPreview.save.hapticsEnabled,
+      });
+      useGameStore.setState({
+        save: importPreview.save,
+        autoSavedRun: null,
+        activeRun: null,
+        screen: 'home',
+        activeTab: 'adventure',
+      });
+    }
+    soundDirector.unlock();
+    soundDirector.playVictoryFanfare();
+    resetBackupUiState();
+    closeSettings();
+    onClose?.();
+  };
 
   return (
     <div
@@ -145,7 +227,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 whitespace-nowrap">
             <SettingsGearIcon size={22} />
-            <h2 className="sc-title-stroke text-xl text-amber-200">偏好设置与指引</h2>
+            <h2 className="sc-title-stroke text-xl text-amber-200">游戏设置</h2>
           </div>
 
           <JuicyButton
@@ -165,7 +247,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           <SettingSwitchRow
             testId="setting-toggle-sound"
             emoji={soundOn ? '🔊' : '🔇'}
-            title="游戏音乐音效"
+            title="音效"
             enabled={soundOn}
             onToggle={() => {
               soundDirector.unlock();
@@ -179,7 +261,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           <SettingSwitchRow
             testId="setting-toggle-haptics"
             emoji="📳"
-            title="打击触感震动"
+            title="触感震动"
             enabled={hapticsOn}
             onToggle={() => {
               soundDirector.unlock();
@@ -191,7 +273,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           <SettingSwitchRow
             testId="setting-toggle-damage-numbers"
             emoji="🔢"
-            title="战斗伤害跳字"
+            title="伤害跳字"
             enabled={damageNumbersOn}
             onToggle={() => {
               soundDirector.unlock();
@@ -203,7 +285,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           <SettingSwitchRow
             testId="setting-toggle-reduced-shake"
             emoji="🎬"
-            title="画面震屏减弱"
+            title="减弱震屏"
             enabled={reducedShakeOn}
             onToggle={() => {
               soundDirector.unlock();
@@ -216,14 +298,113 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
         {/* Divider */}
         <div className="h-[2px] w-full rounded-full bg-[#131a30]" />
 
+        {/* Save Backup & Restore Card */}
+        <div className="flex flex-col gap-2.5 rounded-2xl border-2 border-[#18223d] bg-gradient-to-b from-[#17223d] to-[#0f162a] p-3 shadow-[0_3px_0_#0b0e1c]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="sc-pill-stroke text-sm text-amber-200">存档备份与恢复</span>
+            <span className="rounded-full border border-[#120c22] bg-[#0b1021] px-2 py-0.5 text-[10px] font-bold text-sky-200">
+              v5 校验码
+            </span>
+          </div>
+
+          <JuicyButton
+            data-testid="btn-export-save-code"
+            variant="gold"
+            size="sm"
+            onClick={handleExportSaveCode}
+            className="w-full"
+            faceClassName="px-3 whitespace-nowrap"
+            labelClassName="text-xs whitespace-nowrap"
+          >
+            <span>导出并复制存档码</span>
+          </JuicyButton>
+
+          {exportFeedback && (
+            <div className="flex flex-col gap-1.5">
+              <span className="sc-pill-stroke text-xs text-emerald-300">{exportFeedback}</span>
+              {exportedCode && (
+                <input
+                  type="text"
+                  readOnly
+                  aria-label="已生成的存档码"
+                  value={exportedCode}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => e.currentTarget.select()}
+                  className="w-full rounded-xl border-2 border-[#120c22] bg-[#090e1d] px-2.5 py-1.5 font-mono text-[11px] text-sky-200 outline-none select-all"
+                />
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              data-testid="input-import-save-code"
+              value={importInput}
+              onChange={(e) => {
+                setImportInput(e.target.value);
+                setImportError('');
+                setImportPreview(null);
+              }}
+              placeholder="粘贴 ABM5- 存档码"
+              aria-label="输入存档码"
+              className="min-h-[42px] min-w-0 flex-1 rounded-xl border-2 border-[#120c22] bg-[#090e1d] px-2.5 py-1.5 font-mono text-xs text-white placeholder:text-slate-400 focus:border-sky-400 focus:outline-none"
+            />
+            <JuicyButton
+              data-testid="btn-preview-import-save"
+              variant="blue"
+              size="sm"
+              onClick={handlePreviewImportSave}
+              className="shrink-0"
+              faceClassName="px-3 whitespace-nowrap"
+              labelClassName="text-xs whitespace-nowrap"
+            >
+              <span>校验存档</span>
+            </JuicyButton>
+          </div>
+
+          {importError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-500/75 bg-rose-950/85 px-2.5 py-1.5 text-xs font-bold text-rose-200"
+            >
+              {importError}
+            </div>
+          )}
+
+          {importPreview && (
+            <div className="flex flex-col gap-2 rounded-xl border border-amber-400/70 bg-amber-950/60 p-2.5">
+              <p className="sc-pill-stroke text-xs text-amber-100">
+                即将恢复：第 {importPreview.summary.unlockedChapter} 章 · 累计{' '}
+                {importPreview.summary.totalStars}★ · 宝石 {importPreview.summary.gems}
+              </p>
+              <JuicyButton
+                data-testid="btn-confirm-import-save"
+                variant="green"
+                size="sm"
+                onClick={handleConfirmImportSave}
+                className="w-full"
+                faceClassName="px-3 whitespace-nowrap"
+                labelClassName="text-xs whitespace-nowrap"
+              >
+                <span>确认恢复存档</span>
+              </JuicyButton>
+            </div>
+          )}
+        </div>
+
+        {/* Divider */}
+        <div className="h-[2px] w-full rounded-full bg-[#131a30]" />
+
         {/* Quick Actions Area */}
         <div className="flex flex-col gap-2">
           <JuicyButton
             data-testid="btn-settings-open-codex"
             variant="purple"
             size="md"
-            badgeCount={codexBadgeCount}
+            badgeDot={codexBadgeCount > 0 && save.unlockedChapter >= 2}
             onClick={() => {
+              resetBackupUiState();
               closeSettings();
               onClose?.();
               openCodex('rules');
@@ -233,7 +414,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
             labelClassName="text-sm whitespace-nowrap"
           >
             <CodexBookIcon size={18} />
-            <span>打开万象秘术百科</span>
+            <span>秘术图鉴</span>
           </JuicyButton>
 
           <JuicyButton
@@ -241,6 +422,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
             variant="blue"
             size="md"
             onClick={() => {
+              resetBackupUiState();
               replayTutorial();
               onClose?.();
             }}
@@ -249,11 +431,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
             labelClassName="text-sm whitespace-nowrap"
           >
             <span className="sc-emoji">🎓</span>
-            <span>
-              {screen === 'battle'
-                ? '重温第1章新手引导（重开首章）'
-                : '重温第1章新手引导'}
-            </span>
+            <span>{screen === 'battle' ? '重温引导（重开首章）' : '重温引导'}</span>
           </JuicyButton>
 
           {canSkipPrologue && (
@@ -263,6 +441,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
               size="md"
               onClick={() => {
                 soundDirector.playVictoryFanfare();
+                resetBackupUiState();
                 skipPrologueToChapter2();
                 closeSettings();
                 onClose?.();
@@ -273,7 +452,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
             >
               <span className="inline-flex items-center gap-1.5 text-sm">
                 <NextIcon size={16} />
-                <span>跳过序章直入第2章</span>
+                <span>跳过序章进入第2章</span>
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-0.5 text-[11px]">
                 <span className="inline-flex items-center gap-0.5">

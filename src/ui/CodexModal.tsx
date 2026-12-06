@@ -183,6 +183,18 @@ function getConciseCardSubtitle(entry: CodexEntryDef): string {
   if (entry.id.startsWith('keystone:')) {
     return entry.subtitle.replace(/^.*系(?=终极)/, '') || entry.subtitle;
   }
+  if (entry.id.startsWith('prop:')) {
+    return entry.subtitle.replace(/^第\d+界·/, '');
+  }
+  if (entry.id.startsWith('monster:')) {
+    if (entry.subtitle.startsWith('2×2')) {
+      return entry.subtitle.split(/\s*·\s*/)[0] || entry.subtitle;
+    }
+    return entry.subtitle;
+  }
+  if (entry.id.startsWith('skill:')) {
+    return entry.subtitle;
+  }
   if (entry.id.startsWith('event:') && entry.statChips[0]?.label) {
     return `可选：${entry.statChips[0].label}`;
   }
@@ -514,7 +526,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
           data-testid="codex-search-input"
           value={codexSearchQuery}
           onChange={(e) => setCodexSearchQuery(e.target.value)}
-          placeholder="搜索魔球 / 反应 / 首领韧性 / 法师 / 神装 / 遗物..."
+          placeholder="搜索魔球 / 反应 / 十界魔物 / 专属机关 / 技能 / 奇遇..."
           className="min-h-[36px] min-w-0 flex-1 bg-transparent text-xs font-bold text-slate-100 placeholder-slate-400/80 outline-none"
         />
         {codexSearchQuery.length > 0 && (
@@ -616,7 +628,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
                     {selectedDedupedTags.map((tag, idx) => (
                       <span
                         key={idx}
-                        className="sc-pill-stroke max-w-[180px] truncate whitespace-nowrap rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] text-sky-200"
+                        className="sc-pill-stroke rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] leading-tight break-keep text-sky-200"
                       >
                         {renderEmojiSafeText(tag)}
                       </span>
@@ -706,10 +718,10 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
                         spanFull ? 'col-span-2' : ''
                       }`}
                     >
-                      <span className={`truncate text-[10px] font-extrabold ${tone.label}`}>
+                      <span className={`text-[10px] leading-tight font-extrabold break-keep ${tone.label}`}>
                         {renderEmojiSafeText(chip.label)}
                       </span>
-                      <span className={`sc-pill-stroke mt-0.5 text-xs leading-snug ${tone.value}`}>
+                      <span className={`sc-pill-stroke mt-0.5 text-xs leading-snug break-keep ${tone.value}`}>
                         {renderEmojiSafeText(chip.value)}
                       </span>
                     </div>

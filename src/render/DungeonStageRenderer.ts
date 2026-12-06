@@ -11,8 +11,6 @@
 import {
   Application,
   Assets,
-  BitmapFont,
-  BitmapText,
   CanvasSource,
   Container,
   Graphics,
@@ -28,8 +26,6 @@ import {
   type AimLinePreview,
   type BallKind,
   BOARD,
-  type BoardPropEntity,
-  type BoardPropKind,
   type CombatRunState,
   gridCellCenter,
   gridCellFeetPos,
@@ -41,6 +37,16 @@ import {
   type Vec2,
   type WorldLootDrop,
 } from '../core/contracts';
+import {
+  type BoardPropVisual,
+  createBoardPropVisual,
+  destroyBoardPropVisual,
+  getBoardPropTargetZ,
+  paintBoardPropVisual,
+  PROP_TRIGGER_COLORS,
+  resolvePropTriggerSoundKind,
+} from './BoardPropPainter';
+import { CombatTextPool, ensureCombatBitmapFonts } from './CombatTextPool';
 import {
   CHEST_SPRITE_PATH,
   GroundedPuppet,
@@ -96,10 +102,16 @@ const PET_THEME_COLORS: Record<PetId, number> = {
   gold_slime: 0xfde047,
 };
 
+// 紧凑舞台镜头视口裁剪（逻辑棋盘保持 660×980 零变更，预留充足顶底边距使棋盘屏占比 >= 80% 且首排头顶徽章零裁切）
+export const VIEW_CROP_X = 26;
+export const VIEW_CROP_Y = 22;
+export const VIEW_WIDTH = BOARD.width - VIEW_CROP_X * 2; // 608 (x = 26..634，左右各留 34px 火把石墙)
+export const VIEW_HEIGHT = 912; // y = 22..934 (顶部留 64px 石拱容纳首排首领/宝箱怪徽章，底部留足松手取消胶囊余量)
+
 const TRAIL_POINTS_COUNT = 10;
-const HUD_XP_TARGET: Vec2 = { x: 165, y: 8 };
-const HUD_GOLD_TARGET: Vec2 = { x: 415, y: 8 };
-const HUD_CRYSTAL_TARGET: Vec2 = { x: 475, y: 8 };
+const HUD_XP_TARGET: Vec2 = { x: 165, y: VIEW_CROP_Y + 10 };
+const HUD_GOLD_TARGET: Vec2 = { x: 415, y: VIEW_CROP_Y + 10 };
+const HUD_CRYSTAL_TARGET: Vec2 = { x: 475, y: VIEW_CROP_Y + 10 };
 
 interface BallVisualSlot {
   container: Container;
@@ -110,6 +122,8 @@ interface BallVisualSlot {
   lastKind: BallKind | null;
   lastMini: boolean;
   lastDragon: boolean;
+  lastFrostEnchant: boolean;
+  lastFireEnchant: boolean;
 }
 
 interface DyingPuppetEntry {
@@ -199,18 +213,6 @@ interface SoulWispVfx {
   lifeMs: number;
 }
 
-interface PooledCombatText {
-  node: BitmapText;
-  active: boolean;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  baseScale: number;
-  ageMs: number;
-  lifeMs: number;
-}
-
 interface VacuumLootPiece {
   kind: WorldLootDrop['kind'];
   root: Container;
@@ -230,16 +232,6 @@ interface VacuumLootPiece {
   z: number;
   spinSpeed: number;
   shadowDetached: boolean;
-}
-
-interface BoardPropVisual {
-  id: string;
-  kind: BoardPropKind;
-  root: Container;
-  shadow: Graphics;
-  graphic: Graphics;
-  badgeText: BitmapText | null;
-  hitPulseMs: number;
 }
 
 interface PetSkillBoltVfx {
@@ -277,61 +269,6 @@ interface MageUltimateShowcaseVfx {
   heroX: number;
   ageMs: number;
   lifeMs: number;
-}
-
-let bitmapFontsInstalled = false;
-
-function ensureCombatBitmapFonts(): void {
-  if (bitmapFontsInstalled || typeof document === 'undefined') return;
-  bitmapFontsInstalled = true;
-
-  const fontFamilyStack =
-    '"Arial Black", "Segoe UI Black", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
-  // 注意：绝不包含 \uFE0F 变体选择符，防止 PixiJS BitmapFont 按码点拆分产生空字符宽度偏移
-  const charSet =
-    '0123456789+-xX×%!.ABCDEFGHIJKLMNOPQRSTUVWXYZ逃融化超导碎甲烈焰扩散圣盾抵消狂暴分裂汲取克制石化过载免伤破防瘫痪狂怒二阶虫洞圣泉超载双龙折返遗物圣裁奥义秘术折跃入口出口💥⚡🔥🌪🛡✨💚🌌 ';
-
-  const variants: ReadonlyArray<{
-    name: string;
-    fill: string;
-    fontSize: number;
-    strokeWidth: number;
-  }> = [
-    { name: 'CombatDamageFont', fill: '#ffffff', fontSize: 34, strokeWidth: 6 },
-    { name: 'CombatCritFont', fill: '#ffe047', fontSize: 42, strokeWidth: 7 },
-    { name: 'CombatHealFont', fill: '#4ade80', fontSize: 34, strokeWidth: 6 },
-    { name: 'CombatHurtFont', fill: '#ff453a', fontSize: 38, strokeWidth: 6 },
-    { name: 'CombatBlockedFont', fill: '#cbd5e1', fontSize: 28, strokeWidth: 5 },
-    { name: 'CombatReactionFont', fill: '#fb923c', fontSize: 36, strokeWidth: 6 },
-    { name: 'CombatArcaneFont', fill: '#7dd3fc', fontSize: 36, strokeWidth: 6 },
-  ];
-
-  for (const v of variants) {
-    BitmapFont.install({
-      name: v.name,
-      chars: charSet,
-      resolution: 2,
-      padding: 8,
-      style: {
-        fontFamily: fontFamilyStack,
-        fontSize: v.fontSize,
-        fontWeight: '900',
-        fill: v.fill,
-        stroke: {
-          color: '#120d1d',
-          width: v.strokeWidth,
-          join: 'round',
-        },
-        dropShadow: {
-          color: '#07040e',
-          alpha: 0.94,
-          angle: Math.PI * 0.5,
-          blur: 0,
-          distance: 4,
-        },
-      },
-    });
-  }
 }
 
 export class DungeonStageRenderer {
@@ -406,7 +343,10 @@ export class DungeonStageRenderer {
   private readonly scorchDecals: ScorchDecal[] = [];
 
   // 第 8 层：预烘焙位图伤害跳字对象池
-  private readonly combatTextPool: PooledCombatText[] = [];
+  private readonly combatTextPool = new CombatTextPool(
+    this.floatingCombatTextLayer,
+    VIEW_CROP_Y + 22,
+  );
 
   // 第 9 层：四段式战利品双翼贝塞尔磁吸与抵达星芒
   private readonly activeLootPieces: VacuumLootPiece[] = [];
@@ -551,6 +491,7 @@ export class DungeonStageRenderer {
 
     this.clearTransientBattleVisuals();
     this.clearFloorPermanence();
+    this.combatTextPool.destroy();
 
     // 彻底释放已回收到对象池的 MeshRope 与离屏彗星纹理，杜绝多次进出关卡的 WebGL 显存泄漏
     for (const slot of this.freeBallVisualPool) {
@@ -624,8 +565,8 @@ export class DungeonStageRenderer {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
 
     await app.init({
-      width: BOARD.width,
-      height: BOARD.height,
+      width: VIEW_WIDTH,
+      height: VIEW_HEIGHT,
       backgroundAlpha: 1,
       backgroundColor: 0x0d0a1a,
       antialias: true,
@@ -664,9 +605,13 @@ export class DungeonStageRenderer {
       this.resizeObserver.observe(this.hostEl);
     }
 
-    // 组装以 (330, 490) 为旋转枢轴的创伤震屏根节点与 9 层严格顺序
+    // 组装以逻辑中心 (330, 490) 为旋转枢轴、偏移 (-VIEW_CROP_X, -VIEW_CROP_Y) 的震屏根节点与 9 层严格顺序
     this.cameraShakeRoot.pivot.set(BOARD.width * 0.5, BOARD.height * 0.5);
-    this.cameraShakeRoot.position.set(BOARD.width * 0.5, BOARD.height * 0.5);
+    this.cameraShakeRoot.position.set(
+      BOARD.width * 0.5 - VIEW_CROP_X,
+      BOARD.height * 0.5 - VIEW_CROP_Y,
+    );
+    this.screenVacuumLootLayer.position.set(-VIEW_CROP_X, -VIEW_CROP_Y);
 
     this.ySortedWorldLayer.sortableChildren = true;
     this.impactVfxAdditiveLayer.blendMode = 'add';
@@ -689,7 +634,7 @@ export class DungeonStageRenderer {
     this.setupLayer1Background();
     this.setupLayer3Telegraphs();
     this.setupLayer6And7Containers();
-    this.prewarmCombatTextPool(64);
+    this.combatTextPool.prewarm(64);
     this.screenVacuumLootLayer.addChild(this.lootStarburstGraphics);
 
     // 预加载全部角色/怪物/宝箱高清贴图并创建法师木偶
@@ -710,11 +655,11 @@ export class DungeonStageRenderer {
   private fitCanvasToHost(): void {
     if (!this.app) return;
     const rect = this.hostEl.getBoundingClientRect();
-    const hostW = Math.max(1, rect.width || BOARD.width);
-    const hostH = Math.max(1, rect.height || BOARD.height);
-    const scale = Math.min(hostW / BOARD.width, hostH / BOARD.height);
-    const cssW = Math.round(BOARD.width * scale);
-    const cssH = Math.round(BOARD.height * scale);
+    const hostW = Math.max(1, rect.width || VIEW_WIDTH);
+    const hostH = Math.max(1, rect.height || VIEW_HEIGHT);
+    const scale = Math.min(hostW / VIEW_WIDTH, hostH / VIEW_HEIGHT);
+    const cssW = Math.round(VIEW_WIDTH * scale);
+    const cssH = Math.round(VIEW_HEIGHT * scale);
     this.app.canvas.style.width = `${cssW}px`;
     this.app.canvas.style.height = `${cssH}px`;
   }
@@ -782,7 +727,7 @@ export class DungeonStageRenderer {
 
   private setupLayer3Telegraphs(): void {
     this.cancelZoneBg
-      .roundRect(-132, -22, 264, 44, 22)
+      .roundRect(-128, -20, 256, 40, 20)
       .fill({ color: 0x450a14, alpha: 0.92 })
       .stroke({ color: 0xff2d55, width: 2.5 });
 
@@ -790,7 +735,7 @@ export class DungeonStageRenderer {
       text: '✕ 松手取消发射',
       style: {
         fontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
-        fontSize: 20,
+        fontSize: 19,
         fontWeight: '900',
         fill: '#ffd7de',
         stroke: { color: '#1b0409', width: 4 },
@@ -799,7 +744,7 @@ export class DungeonStageRenderer {
     this.cancelZoneLabel.anchor.set(0.5, 0.5);
 
     this.cancelZoneContainer.addChild(this.cancelZoneBg, this.cancelZoneLabel);
-    this.cancelZoneContainer.position.set(BOARD.width * 0.5, BOARD.heroY + 74);
+    this.cancelZoneContainer.position.set(BOARD.width * 0.5, BOARD.heroY + 38);
     this.cancelZoneContainer.visible = false;
 
     this.groundTelegraphLayer.addChild(
@@ -1223,8 +1168,8 @@ export class DungeonStageRenderer {
     if (rect.width <= 0 || rect.height <= 0) return null;
 
     return {
-      x: ((clientX - rect.left) / rect.width) * BOARD.width,
-      y: ((clientY - rect.top) / rect.height) * BOARD.height,
+      x: VIEW_CROP_X + ((clientX - rect.left) / rect.width) * VIEW_WIDTH,
+      y: VIEW_CROP_Y + ((clientY - rect.top) / rect.height) * VIEW_HEIGHT,
     };
   }
 
@@ -1383,7 +1328,7 @@ export class DungeonStageRenderer {
     this.updateBallsAndMeshRopes(simDtSec);
     this.updateEnemyProjectiles();
     this.updateAdditiveAndDeathVfx(simDtSec > 0 ? simDtSec : rawDtSec * 0.25, rawDtSec);
-    this.updateFloatingCombatTexts(rawDtSec);
+    this.combatTextPool.update(rawDtSec);
     this.updateScreenVacuumLoot(rawDtSec);
     this.updateCameraTraumaShake(rawDtSec);
   }
@@ -1425,36 +1370,29 @@ export class DungeonStageRenderer {
         }
 
         case 'prop_triggered': {
-          soundDirector.playPropTrigger(
-            ev.kind === 'portal_in' || ev.kind === 'portal_out'
-              ? 'clone_gate'
-              : ev.kind === 'heal_crystal'
-                ? 'prism_bumper'
-                : ev.kind,
-          );
+          const soundKind = resolvePropTriggerSoundKind(ev.kind);
+          soundDirector.playPropTrigger(soundKind);
+          if (ev.kind === 'ice_wall') {
+            soundDirector.playFreeze();
+          } else if (ev.kind === 'star_mirror' || ev.kind === 'tesla_coil') {
+            soundDirector.playLaser();
+          }
+
           const propVis = this.boardPropVisuals.get(ev.propId);
           if (propVis) {
             propVis.hitPulseMs = 180;
           }
 
-          const propColor =
-            ev.kind === 'powder_keg'
-              ? 0xf97316
-              : ev.kind === 'stone_pillar'
-                ? 0x94a3b8
-                : ev.kind === 'heal_crystal'
-                  ? 0x34d399
-                  : ev.kind === 'portal_in' || ev.kind === 'portal_out'
-                    ? 0xa855f7
-                    : 0x38bdf8;
+          const propColor = PROP_TRIGGER_COLORS[ev.kind] ?? 0x38bdf8;
           const isKeg = ev.kind === 'powder_keg';
+          const isSolidRock = ev.kind === 'stone_pillar' || ev.kind === 'spike_grate';
           this.spawnShockwaveRing(
             ev.x,
             ev.y,
-            isKeg ? 96 : 56,
+            isKeg ? 96 : ev.kind === 'sand_vortex' || ev.kind === 'tide_geyser' ? 76 : 58,
             propColor,
-            isKeg ? 260 : 210,
-            ev.kind !== 'stone_pillar',
+            isKeg ? 260 : 215,
+            !isSolidRock,
           );
           this.spawnDirectionalSparks(
             ev.x,
@@ -2539,7 +2477,7 @@ export class DungeonStageRenderer {
   }
 
   // ==========================================================================
-  // Layer 5A: 四种棋盘战术互动机关渲染 (倍增门 / 折射棱镜 / 炸药桶 / 裂纹石柱)
+  // Layer 5A: 全 17 种棋盘战术互动机关渲染（委托 BoardPropPainter 程序化矢量绘制）
   // ==========================================================================
 
   private updateBoardProps(rawDtSec: number): void {
@@ -2555,61 +2493,19 @@ export class DungeonStageRenderer {
 
         let vis = this.boardPropVisuals.get(prop.id);
         const center = gridCellCenter(prop.col, prop.row, 1, 1);
+        const targetZ = getBoardPropTargetZ(prop.kind, center.y);
 
         if (!vis) {
-          const root = new Container();
-          const shadow = new Graphics();
-          const graphic = new Graphics();
-          let badgeText: BitmapText | null = null;
-
-          root.addChild(shadow, graphic);
-          this.groundShadowLayer.attach(shadow);
-
-          if (
-            prop.kind === 'clone_gate' ||
-            prop.kind === 'portal_in' ||
-            prop.kind === 'portal_out'
-          ) {
-            try {
-              const badgeLabel =
-                prop.kind === 'clone_gate'
-                  ? '×2'
-                  : prop.kind === 'portal_in'
-                    ? '入口'
-                    : '出口';
-              badgeText = new BitmapText({
-                text: badgeLabel,
-                style: {
-                  fontFamily:
-                    prop.kind === 'portal_in' ? 'CombatArcaneFont' : 'CombatCritFont',
-                  fontSize: prop.kind === 'clone_gate' ? 22 : 17,
-                },
-              });
-              badgeText.anchor.set(0.5, 0.5);
-              badgeText.position.set(0, prop.kind === 'clone_gate' ? -25 : -33);
-              root.addChild(badgeText);
-            } catch {
-              badgeText = null;
-            }
-          }
-
-          root.position.set(center.x, center.y);
-          root.zIndex = center.y + 18;
-          this.ySortedWorldLayer.addChild(root);
-
-          vis = {
-            id: prop.id,
-            kind: prop.kind,
-            root,
-            shadow,
-            graphic,
-            badgeText,
-            hitPulseMs: 0,
-          };
+          vis = createBoardPropVisual(
+            prop,
+            center,
+            this.groundShadowLayer,
+            this.ySortedWorldLayer,
+          );
           this.boardPropVisuals.set(prop.id, vis);
         } else {
           vis.root.position.set(center.x, center.y);
-          vis.root.zIndex = center.y + 18;
+          vis.root.zIndex = targetZ;
         }
 
         if (vis.hitPulseMs > 0) {
@@ -2621,460 +2517,14 @@ export class DungeonStageRenderer {
           vis.graphic.scale.set(1, 1);
         }
 
-        this.drawBoardPropVisual(vis, prop);
+        paintBoardPropVisual(vis, prop, this.visualClockSec);
       }
     }
 
     for (const [id, vis] of this.boardPropVisuals) {
       if (!alivePropIds.has(id)) {
-        try {
-          this.groundShadowLayer.detach(vis.shadow);
-        } catch {
-          // 忽略已解绑状态
-        }
-        vis.root.destroy({ children: true });
+        destroyBoardPropVisual(vis, this.groundShadowLayer);
         this.boardPropVisuals.delete(id);
-      }
-    }
-  }
-
-  private drawBoardPropVisual(vis: BoardPropVisual, prop: BoardPropEntity): void {
-    const g = vis.graphic;
-    const sh = vis.shadow;
-    g.clear();
-    sh.clear();
-
-    const t = this.visualClockSec;
-
-    switch (prop.kind) {
-      case 'clone_gate': {
-        // 左右双底座接地阴影
-        sh.ellipse(-35, 18, 12, 5.5)
-          .fill({ color: 0x0a0d1c, alpha: 0.5 })
-          .ellipse(35, 18, 12, 5.5)
-          .fill({ color: 0x0a0d1c, alpha: 0.5 })
-          .ellipse(0, 16, 28, 5)
-          .fill({ color: 0x0ea5e9, alpha: 0.18 });
-
-        const pulse = 0.5 + 0.5 * Math.sin(t * 6.5 + prop.col);
-
-        // 1. 中央横向流光霓虹能量膜 (-34..+34)
-        g.roundRect(-34, -12, 68, 22, 8).fill({
-          color: 0x38bdf8,
-          alpha: 0.18 + 0.12 * pulse,
-        });
-
-        for (let wIdx = 0; wIdx < 3; wIdx++) {
-          const baseY = (wIdx - 1) * 5;
-          const waveColor = wIdx === 1 ? 0xffffff : wIdx === 0 ? 0x7dd3fc : 0x22d3ee;
-          const waveWidth = wIdx === 1 ? 2.8 : 1.8;
-          g.moveTo(-33, baseY);
-          for (let s = 1; s <= 8; s++) {
-            const sx = -33 + (s / 8) * 66;
-            const sy =
-              baseY + Math.sin(t * 9.5 + s * 0.95 + wIdx * 1.4) * (wIdx === 1 ? 2.6 : 3.4);
-            g.lineTo(sx, sy);
-          }
-          g.stroke({ color: waveColor, width: waveWidth, alpha: wIdx === 1 ? 0.95 : 0.72 });
-        }
-
-        // 2. 左右边缘双子青金符文方尖塔 (-35 & +35)
-        for (const side of [-1, 1] as const) {
-          const px = side * 35;
-          // 黑曜金边基座
-          g.roundRect(px - 8, 8, 16, 11, 3)
-            .fill({ color: 0x1e293b })
-            .stroke({ color: 0x090d1b, width: 2.2 });
-          g.moveTo(px - 6, 10)
-            .lineTo(px + 6, 10)
-            .stroke({ color: 0xfbbf24, width: 2 });
-
-          // 符文柱身
-          g.roundRect(px - 6, -24, 12, 34, 3)
-            .fill({ color: 0x0f172a })
-            .stroke({ color: 0x38bdf8, width: 1.8 });
-          g.rect(px - 5, -10, 10, 4).fill({ color: 0xfacc15 });
-          g.rect(px - 5, 0, 10, 3).fill({ color: 0xfacc15, alpha: 0.85 });
-
-          // 塔顶悬浮青金棱晶核心
-          const bob = Math.sin(t * 5.2 + side) * 2;
-          const cy = -30 + bob;
-          g.circle(px, cy, 8.5).fill({ color: 0x38bdf8, alpha: 0.34 });
-          g.poly([px, cy - 7, px + 5.5, cy, px, cy + 7, px - 5.5, cy])
-            .fill({ color: 0x7dd3fc })
-            .stroke({ color: 0xfef08a, width: 1.8 });
-        }
-
-        // 3. 顶部 ×2 倍增胶囊衬底
-        g.roundRect(-21, -36, 42, 22, 11)
-          .fill({ color: 0x090d1b, alpha: 0.9 })
-          .stroke({ color: 0xfacc15, width: 2.2 });
-
-        if (vis.badgeText) {
-          vis.badgeText.scale.set(0.54 + 0.04 * pulse);
-        }
-        break;
-      }
-
-      case 'prism_bumper': {
-        const hoverY = Math.sin(t * 3.8 + prop.col * 1.1) * 3.5;
-        const shadowScale = clamp(1 - hoverY / 45, 0.72, 1.05);
-        sh.ellipse(0, 30, 23 * shadowScale, 8.5 * shadowScale).fill({
-          color: 0x0a0d1c,
-          alpha: 0.48,
-        });
-
-        // 外层青紫双色反向旋转折射光环 (r = 31)
-        const ringSpin = t * 1.8;
-        g.circle(0, hoverY, 30).fill({ color: 0x38bdf8, alpha: 0.14 });
-        for (let k = 0; k < 4; k++) {
-          const a0 = ringSpin + (k * Math.PI) / 2;
-          const arcColor = k % 2 === 0 ? 0x38bdf8 : 0xf472b6;
-          g.arc(0, hoverY, 31, a0, a0 + 0.92).stroke({
-            color: arcColor,
-            width: 2.8,
-            alpha: 0.88,
-            cap: 'round',
-          });
-        }
-
-        // 旋转八切面青品红折射水晶 (r = 26)
-        const spin = t * 1.15 + prop.row * 0.5;
-        const r = 26;
-        const verts: number[] = [];
-        for (let k = 0; k < 8; k++) {
-          const ang = spin + (k * Math.PI) / 4;
-          const rad = k % 2 === 0 ? r : r * 0.82;
-          verts.push(Math.cos(ang) * rad, hoverY + Math.sin(ang) * rad);
-        }
-        g.poly(verts)
-          .fill({ color: 0x06b6d4 })
-          .stroke({ color: 0x0f172a, width: 3.2, join: 'round' });
-
-        // 交替青色与品红晶体切面
-        for (let k = 0; k < 8; k++) {
-          const a1 = spin + (k * Math.PI) / 4;
-          const a2 = spin + ((k + 1) * Math.PI) / 4;
-          const r1 = k % 2 === 0 ? r - 1.5 : r * 0.82 - 1.5;
-          const r2 = (k + 1) % 2 === 0 ? r - 1.5 : r * 0.82 - 1.5;
-          g.poly([
-            0,
-            hoverY,
-            Math.cos(a1) * r1,
-            hoverY + Math.sin(a1) * r1,
-            Math.cos(a2) * r2,
-            hoverY + Math.sin(a2) * r2,
-          ]).fill({
-            color: k % 2 === 0 ? 0x67e8f9 : 0xf472b6,
-            alpha: k % 4 === 0 ? 0.88 : 0.72,
-          });
-        }
-
-        // 中央纯白高光晶台
-        const innerR = 11;
-        g.poly([
-          Math.cos(spin) * innerR,
-          hoverY + Math.sin(spin) * innerR,
-          Math.cos(spin + Math.PI * 0.5) * innerR,
-          hoverY + Math.sin(spin + Math.PI * 0.5) * innerR,
-          Math.cos(spin + Math.PI) * innerR,
-          hoverY + Math.sin(spin + Math.PI) * innerR,
-          Math.cos(spin + Math.PI * 1.5) * innerR,
-          hoverY + Math.sin(spin + Math.PI * 1.5) * innerR,
-        ])
-          .fill({ color: 0xffffff, alpha: 0.94 })
-          .stroke({ color: 0xe0f2fe, width: 1.6 });
-        break;
-      }
-
-      case 'powder_keg': {
-        sh.ellipse(0, 26, 26, 10).fill({ color: 0x0a0d1c, alpha: 0.56 });
-
-        // 饱满鼓腹绯红炼金火药桶身
-        g.moveTo(-20, -20)
-          .quadraticCurveTo(-27, 2, -20, 24)
-          .quadraticCurveTo(0, 29, 20, 24)
-          .quadraticCurveTo(27, 2, 20, -20)
-          .quadraticCurveTo(0, -25, -20, -20)
-          .closePath()
-          .fill({ color: 0xb91c1c })
-          .stroke({ color: 0x14080c, width: 3.2, join: 'round' });
-
-        // 左侧高光木条与木桶竖向拼缝
-        g.moveTo(-14, -19)
-          .quadraticCurveTo(-20, 2, -14, 22)
-          .stroke({ color: 0xef4444, width: 4, alpha: 0.55, cap: 'round' });
-        g.moveTo(-7, -21)
-          .quadraticCurveTo(-9, 2, -7, 24)
-          .moveTo(7, -21)
-          .quadraticCurveTo(9, 2, 7, 24)
-          .stroke({ color: 0x450a0a, width: 1.8, alpha: 0.75 });
-
-        // 上下双道厚重黑铁金铆箍环
-        for (const hy of [-11, 12] as const) {
-          g.roundRect(-24, hy - 3.5, 48, 7, 3)
-            .fill({ color: 0x334155 })
-            .stroke({ color: 0x0f172a, width: 2 });
-          g.circle(-14, hy, 2).fill({ color: 0xfbbf24 });
-          g.circle(0, hy, 2.2).fill({ color: 0xfbbf24 });
-          g.circle(14, hy, 2).fill({ color: 0xfbbf24 });
-        }
-
-        // 桶腹中央爆裂火纹菱章
-        g.poly([0, -7, 9, 1, 0, 9, -9, 1])
-          .fill({ color: 0xf97316 })
-          .stroke({ color: 0x450a0a, width: 2 });
-        g.circle(0, 1, 3.4).fill({ color: 0xfef08a });
-
-        // 桶顶凹陷封盖与弯曲引信
-        g.ellipse(0, -20, 19, 5.5)
-          .fill({ color: 0x7f1d1d })
-          .stroke({ color: 0x14080c, width: 2.2 });
-
-        g.moveTo(0, -20)
-          .quadraticCurveTo(4, -31, 12, -34)
-          .stroke({ color: 0xd6d3d1, width: 2.8, cap: 'round' });
-
-        // 顶部噼啪闪烁的橙黄火药引信花火
-        const sparkFlicker = 0.75 + 0.45 * Math.abs(Math.sin(t * 24 + prop.col * 2));
-        const sx = 12;
-        const sy = -34;
-        g.circle(sx, sy, 10 * sparkFlicker).fill({ color: 0xf97316, alpha: 0.45 });
-        for (let k = 0; k < 6; k++) {
-          const ang = t * 11 + (k * Math.PI) / 3;
-          const ray = (5.5 + (k % 2) * 3.5) * sparkFlicker;
-          g.moveTo(sx, sy)
-            .lineTo(sx + Math.cos(ang) * ray, sy + Math.sin(ang) * ray)
-            .stroke({ color: 0xfacc15, width: 2.2, cap: 'round' });
-        }
-        g.circle(sx, sy, 3.6).fill({ color: 0xffffff });
-        break;
-      }
-
-      case 'portal_in': {
-        // 🌌 空间虫洞入口：青紫双色向内坍缩漩涡星门
-        sh.ellipse(0, 26, 28, 10).fill({ color: 0x0a0d1c, alpha: 0.48 });
-        const spin = -t * 3.4;
-        const pulse = 0.5 + 0.5 * Math.sin(t * 6 + prop.col);
-
-        g.circle(0, 0, 34 + pulse * 2).fill({ color: 0x38bdf8, alpha: 0.16 });
-        g.circle(0, 0, 29)
-          .fill({ color: 0x1e1b4b, alpha: 0.92 })
-          .stroke({ color: 0x38bdf8, width: 3.2, alpha: 0.95 });
-        g.circle(0, 0, 22).stroke({ color: 0xa855f7, width: 2.4, alpha: 0.88 });
-
-        for (let k = 0; k < 4; k++) {
-          const a0 = spin + (k * Math.PI) / 2;
-          g.arc(0, 0, 18, a0, a0 + 1.05).stroke({
-            color: k % 2 === 0 ? 0x7dd3fc : 0xd8b4fe,
-            width: 3,
-            alpha: 0.92,
-            cap: 'round',
-          });
-          const orbAng = -spin * 0.8 + (k * Math.PI) / 2;
-          g.circle(Math.cos(orbAng) * 29, Math.sin(orbAng) * 29, 3.2).fill({
-            color: 0xffffff,
-            alpha: 0.95,
-          });
-        }
-        g.circle(0, 0, 9.5)
-          .fill({ color: 0x070412 })
-          .stroke({ color: 0x67e8f9, width: 2 });
-
-        g.roundRect(-22, -42, 44, 18, 9)
-          .fill({ color: 0x090d1b, alpha: 0.88 })
-          .stroke({ color: 0x38bdf8, width: 1.8 });
-        if (vis.badgeText) {
-          vis.badgeText.scale.set(0.46 + 0.03 * pulse);
-        }
-        break;
-      }
-
-      case 'portal_out': {
-        // 🌌 空间虫洞出口：金紫双色向外喷涌裂隙 + 斜向背刺导流星标
-        sh.ellipse(0, 26, 28, 10).fill({ color: 0x0a0d1c, alpha: 0.48 });
-        const spin = t * 3.8;
-        const pulse = 0.5 + 0.5 * Math.sin(t * 6.5 + prop.col);
-
-        g.circle(0, 0, 34 + pulse * 2).fill({ color: 0xfacc15, alpha: 0.16 });
-        g.circle(0, 0, 28)
-          .fill({ color: 0x2e1065, alpha: 0.92 })
-          .stroke({ color: 0xfacc15, width: 3.2, alpha: 0.96 });
-        g.circle(0, 0, 21).stroke({ color: 0xc084fc, width: 2.4, alpha: 0.88 });
-
-        for (let k = 0; k < 4; k++) {
-          const a0 = spin + (k * Math.PI) / 2;
-          g.arc(0, 0, 17, a0, a0 + 1.05).stroke({
-            color: k % 2 === 0 ? 0xfef08a : 0xe9d5ff,
-            width: 3,
-            alpha: 0.94,
-            cap: 'round',
-          });
-        }
-        g.circle(0, 0, 9).fill({ color: 0xfef08a, alpha: 0.95 });
-        g.circle(0, 0, 5).fill({ color: 0xffffff });
-
-        // 指示斜下方喷射方向的脉冲箭头
-        const dirSign = prop.col >= 3 ? -1 : 1;
-        const arrowX = dirSign * (16 + pulse * 4);
-        const arrowY = 16 + pulse * 4;
-        g.poly([
-          arrowX + dirSign * 6,
-          arrowY + 6,
-          arrowX - dirSign * 6,
-          arrowY + 2,
-          arrowX + dirSign * 2,
-          arrowY - 6,
-        ]).fill({ color: 0xfef08a, alpha: 0.95 });
-
-        g.roundRect(-22, -42, 44, 18, 9)
-          .fill({ color: 0x090d1b, alpha: 0.88 })
-          .stroke({ color: 0xfacc15, width: 1.8 });
-        if (vis.badgeText) {
-          vis.badgeText.scale.set(0.46 + 0.03 * pulse);
-        }
-        break;
-      }
-
-      case 'heal_crystal': {
-        // 💚 圣泉水晶：悬浮翡翠多切面治疗晶簇 + 石坛底座 + 环绕生命十字星光
-        const hoverY = Math.sin(t * 3.6 + prop.col) * 3.5;
-        sh.ellipse(0, 28, 25, 9.5).fill({ color: 0x0a0d1c, alpha: 0.52 });
-
-        g.roundRect(-22, 15, 44, 12, 4)
-          .fill({ color: 0x334155 })
-          .stroke({ color: 0x0f172a, width: 2.5 });
-        g.ellipse(0, 15, 18, 5).fill({ color: 0x10b981, alpha: 0.42 });
-
-        const glowPulse = 0.5 + 0.5 * Math.sin(t * 5.2);
-        g.circle(0, hoverY - 4, 29 + glowPulse * 3).fill({
-          color: 0x34d399,
-          alpha: 0.2 + 0.1 * glowPulse,
-        });
-
-        // 左右副晶簇
-        for (const side of [-1, 1] as const) {
-          g.poly([
-            side * 8, hoverY + 12,
-            side * 20, hoverY - 4,
-            side * 15, hoverY - 16,
-            side * 5, hoverY - 2,
-          ])
-            .fill({ color: 0x059669 })
-            .stroke({ color: 0x064e3b, width: 2 });
-        }
-
-        // 中央主翡翠棱晶
-        const mainPts = [
-          0, hoverY - 31,
-          14, hoverY - 12,
-          10, hoverY + 14,
-          0, hoverY + 18,
-          -10, hoverY + 14,
-          -14, hoverY - 12,
-        ];
-        g.poly(mainPts)
-          .fill({ color: 0x10b981 })
-          .stroke({ color: 0x022c22, width: 2.8, join: 'round' });
-        g.poly([0, hoverY - 31, 0, hoverY + 18, -10, hoverY + 14, -14, hoverY - 12]).fill({
-          color: 0x6ee7b7,
-          alpha: 0.65,
-        });
-        g.poly([0, hoverY - 22, 6, hoverY - 8, 0, hoverY + 6, -6, hoverY - 8]).fill({
-          color: 0xecfdf5,
-          alpha: 0.9,
-        });
-
-        // 受损阶段与环绕治疗十字微光
-        for (let k = 0; k < prop.hp; k++) {
-          const ang = t * 2.4 + (k * Math.PI * 2) / Math.max(1, prop.hp);
-          const cx = Math.cos(ang) * 24;
-          const cy = hoverY - 6 + Math.sin(ang) * 12;
-          g.roundRect(cx - 4.5, cy - 1.5, 9, 3, 1).fill({ color: 0xd1fae5 });
-          g.roundRect(cx - 1.5, cy - 4.5, 3, 9, 1).fill({ color: 0xd1fae5 });
-        }
-        break;
-      }
-
-      case 'stone_pillar':
-      default: {
-        sh.ellipse(0, 28, 29, 10.5).fill({ color: 0x0a0d1c, alpha: 0.56 });
-
-        const maxHp = Math.max(1, prop.maxHp);
-        const dmgStage = maxHp - prop.hp; // 0 = 完好, 1 = 轻裂, >=2 = 濒碎发光
-
-        // 阶梯花岗岩底座
-        g.roundRect(-27, 14, 54, 14, 4)
-          .fill({ color: 0x475569 })
-          .stroke({ color: 0x0f172a, width: 2.8 });
-        g.moveTo(-24, 16)
-          .lineTo(24, 16)
-          .stroke({ color: 0x94a3b8, width: 2 });
-
-        // 雕刻方尖石柱主体（左侧受光面 + 右侧背光面立体切分）
-        const shaftPts = [-21, 15, -17, -25, 0, -37, 17, -25, 21, 15];
-        g.poly(shaftPts).fill({ color: 0x64748b });
-        g.poly([-21, 15, -17, -25, 0, -37, 0, 15]).fill({
-          color: 0x94a3b8,
-          alpha: 0.55,
-        });
-        g.poly([0, -37, 17, -25, 21, 15, 0, 15]).fill({
-          color: 0x334155,
-          alpha: 0.48,
-        });
-        g.poly(shaftPts).stroke({ color: 0x0f172a, width: 3.2, join: 'round' });
-
-        // 远古符文石刻
-        const runeGlowColor = dmgStage >= 2 ? 0xfbbf24 : 0x38bdf8;
-        const runePulse = 0.55 + 0.35 * Math.sin(t * (dmgStage >= 2 ? 10 : 4));
-        g.poly([0, -21, 8, -11, 0, -1, -8, -11]).stroke({
-          color: runeGlowColor,
-          width: 2.2,
-          alpha: runePulse,
-        });
-        g.moveTo(0, -27)
-          .lineTo(0, 7)
-          .stroke({ color: runeGlowColor, width: 1.8, alpha: runePulse * 0.8 });
-
-        // 受损发光裂纹反馈 (hp < maxHp 时逐级显露炽亮能量裂隙！)
-        if (prop.hp < maxHp) {
-          const crackColor = prop.hp <= 1 ? 0xfef08a : 0xf59e0b;
-          const crackGlow = prop.hp <= 1 ? 0xf97316 : 0x38bdf8;
-
-          // 第一道主裂纹（左上斜贯至柱心）
-          g.moveTo(-17, -18)
-            .lineTo(-7, -12)
-            .lineTo(-10, -4)
-            .lineTo(3, 1)
-            .stroke({ color: 0x0f172a, width: 4.2, cap: 'round', join: 'round' });
-          g.moveTo(-17, -18)
-            .lineTo(-7, -12)
-            .lineTo(-10, -4)
-            .lineTo(3, 1)
-            .stroke({ color: crackColor, width: 2, alpha: 0.95, cap: 'round', join: 'round' });
-
-          if (prop.hp <= 1 && maxHp > 1) {
-            // 濒临击碎：贯穿右翼与底座的第二道熔金发光裂谷
-            g.moveTo(17, -14)
-              .lineTo(6, -6)
-              .lineTo(10, 4)
-              .lineTo(-6, 12)
-              .stroke({ color: 0x0f172a, width: 4.4, cap: 'round', join: 'round' });
-            g.moveTo(17, -14)
-              .lineTo(6, -6)
-              .lineTo(10, 4)
-              .lineTo(-6, 12)
-              .stroke({
-                color: crackColor,
-                width: 2.4,
-                alpha: 0.98,
-                cap: 'round',
-                join: 'round',
-              });
-            g.circle(0, -5, 9).fill({ color: crackGlow, alpha: 0.28 + 0.2 * runePulse });
-          }
-        }
-        break;
       }
     }
   }
@@ -3241,6 +2691,8 @@ export class DungeonStageRenderer {
           actionCd: m.actionCd,
           inDangerRow,
           stoneSkinActive: m.stoneSkinActive,
+          frostArmorActive: m.frostArmorActive,
+          voidEvadeReady: m.voidEvadeReady,
           escapeTurnsLeft: m.escapeTurnsLeft,
           isElite: m.isElite,
           divineShield: m.divineShield,
@@ -3356,6 +2808,8 @@ export class DungeonStageRenderer {
         lastKind: null,
         lastMini: false,
         lastDragon: false,
+        lastFrostEnchant: false,
+        lastFireEnchant: false,
       };
     } else {
       for (const pt of slot.points) {
@@ -3372,16 +2826,33 @@ export class DungeonStageRenderer {
     const r = ball.isMiniClone ? ball.radius * 0.84 : ball.radius;
     const theme = BALL_THEME_COLORS[ball.kind];
     const isDragon = Boolean(ball.isRelicDragonShot);
-    this.drawBallHead(slot.head, ball.kind, r, isDragon);
+    const hasFrost = Boolean(ball.tempFrostEnchant);
+    const hasFire = Boolean(ball.tempFireEnchant);
+    this.drawBallHead(slot.head, ball.kind, r, isDragon, hasFrost, hasFire);
 
-    slot.rope.tint = isDragon ? 0xfbbf24 : theme.glow;
+    slot.rope.tint = isDragon
+      ? 0xfbbf24
+      : hasFire
+        ? 0xf97316
+        : hasFrost
+          ? 0x7dd3fc
+          : theme.glow;
     slot.rope.alpha = ball.returning ? 0.45 : isDragon ? 0.98 : 0.9;
     slot.lastKind = ball.kind;
     slot.lastMini = ball.isMiniClone;
     slot.lastDragon = isDragon;
+    slot.lastFrostEnchant = hasFrost;
+    slot.lastFireEnchant = hasFire;
   }
 
-  private drawBallHead(g: Graphics, kind: BallKind, r: number, isDragon = false): void {
+  private drawBallHead(
+    g: Graphics,
+    kind: BallKind,
+    r: number,
+    isDragon = false,
+    hasFrostEnchant = false,
+    hasFireEnchant = false,
+  ): void {
     g.clear();
     const theme = BALL_THEME_COLORS[kind];
 
@@ -3389,6 +2860,12 @@ export class DungeonStageRenderer {
     if (isDragon) {
       g.circle(0, 0, r * 1.98).fill({ color: 0xfbbf24, alpha: 0.28 });
       g.circle(0, 0, r * 1.72).stroke({ color: 0x38bdf8, width: 2.2, alpha: 0.9 });
+    }
+    if (hasFrostEnchant) {
+      g.circle(0, 0, r * 1.65).stroke({ color: 0x7dd3fc, width: 2.2, alpha: 0.9 });
+    }
+    if (hasFireEnchant) {
+      g.circle(0, 0, r * 1.78).stroke({ color: 0xf97316, width: 2.2, alpha: 0.9 });
     }
 
     // 外层发光晕环
@@ -3601,10 +3078,14 @@ export class DungeonStageRenderer {
         }
 
         const isDragon = Boolean(b.isRelicDragonShot);
+        const hasFrost = Boolean(b.tempFrostEnchant);
+        const hasFire = Boolean(b.tempFireEnchant);
         if (
           slot.lastKind !== b.kind ||
           slot.lastMini !== b.isMiniClone ||
-          slot.lastDragon !== isDragon
+          slot.lastDragon !== isDragon ||
+          slot.lastFrostEnchant !== hasFrost ||
+          slot.lastFireEnchant !== hasFire
         ) {
           this.decorateBallHead(slot, b);
         }
@@ -4444,33 +3925,8 @@ export class DungeonStageRenderer {
   }
 
   // ==========================================================================
-  // Layer 8: 预烘焙高 DPI 描边位图跳字对象池 (0.35 -> 1.35 -> 1.0 弹出回弹)
+  // Layer 8: 预烘焙高 DPI 描边位图跳字对象池（委托 CombatTextPool 管理）
   // ==========================================================================
-
-  private prewarmCombatTextPool(size: number): void {
-    for (let i = 0; i < size; i++) {
-      const node = new BitmapText({
-        text: '0',
-        style: {
-          fontFamily: 'CombatDamageFont',
-        },
-      });
-      node.anchor.set(0.5, 0.5);
-      node.visible = false;
-      this.floatingCombatTextLayer.addChild(node);
-      this.combatTextPool.push({
-        node,
-        active: false,
-        x: 0,
-        y: 0,
-        vx: 0,
-        vy: 0,
-        baseScale: 1,
-        ageMs: 0,
-        lifeMs: 660,
-      });
-    }
-  }
 
   private spawnCombatText(
     x: number,
@@ -4480,98 +3936,15 @@ export class DungeonStageRenderer {
     baseScale: number,
     isMechanismCallout = false,
   ): void {
-    if (!this.visualPrefs.showDamageNumbers && !isMechanismCallout) {
-      return;
-    }
-
-    const cleanText = text.replace(/\uFE0F/g, '');
-    if (!cleanText) return;
-
-    let slot: PooledCombatText | undefined;
-    for (let i = 0; i < this.combatTextPool.length; i++) {
-      const candidate = this.combatTextPool[i];
-      if (candidate && !candidate.active) {
-        slot = candidate;
-        break;
-      }
-    }
-    if (!slot) {
-      slot = this.combatTextPool[0];
-    }
-    if (!slot) return;
-
-    slot.active = true;
-    slot.ageMs = 0;
-    slot.lifeMs = isMechanismCallout ? 760 : 660;
-    slot.x = x + (Math.random() * 2 - 1) * (isMechanismCallout ? 8 : 14);
-    slot.y = y + (Math.random() * 2 - 1) * 6;
-    for (let pass = 0; pass < 4; pass++) {
-      let adjusted = false;
-      for (let i = 0; i < this.combatTextPool.length; i++) {
-        const other = this.combatTextPool[i];
-        if (
-          other &&
-          other !== slot &&
-          other.active &&
-          other.ageMs < 360 &&
-          Math.abs(other.x - slot.x) < 120 &&
-          Math.abs(other.y - slot.y) < 38
-        ) {
-          const nextY = Math.max(68, other.y - 40);
-          if (nextY !== slot.y) {
-            slot.y = nextY;
-            adjusted = true;
-          }
-        }
-      }
-      if (!adjusted) break;
-    }
-    slot.vx = (Math.random() * 2 - 1) * (isMechanismCallout ? 28 : 44);
-    slot.vy = (isMechanismCallout ? -148 : -135) - Math.random() * 30;
-    slot.baseScale = baseScale;
-
-    slot.node.style.fontFamily = fontFamily;
-    slot.node.text = cleanText;
-    slot.node.position.set(slot.x, slot.y);
-    slot.node.scale.set(0.35 * baseScale);
-    slot.node.alpha = 1;
-    slot.node.visible = true;
-  }
-
-  private updateFloatingCombatTexts(rawDtSec: number): void {
-    const rawMs = rawDtSec * 1000;
-    for (let i = 0; i < this.combatTextPool.length; i++) {
-      const item = this.combatTextPool[i];
-      if (!item || !item.active) continue;
-
-      item.ageMs += rawMs;
-      if (item.ageMs >= item.lifeMs) {
-        item.active = false;
-        item.node.visible = false;
-        continue;
-      }
-
-      // 抛物线弹道
-      item.vy += 320 * rawDtSec;
-      item.x += item.vx * rawDtSec;
-      item.y += item.vy * rawDtSec;
-      item.node.position.set(item.x, item.y);
-
-      // 0.35 -> 1.35 -> 1.0 果冻超调弹出缩放
-      let scaleMult = 1;
-      if (item.ageMs <= 85) {
-        scaleMult = lerp(0.35, 1.35, Easing.quadOut(item.ageMs / 85));
-      } else if (item.ageMs <= 175) {
-        scaleMult = lerp(1.35, 1.0, Easing.quadOut((item.ageMs - 85) / 90));
-      }
-      item.node.scale.set(scaleMult * item.baseScale);
-
-      if (item.ageMs > 460) {
-        item.node.alpha = clamp01(1 - (item.ageMs - 460) / (item.lifeMs - 460));
-      } else {
-        item.node.alpha = 1;
-      }
-    }
+    this.combatTextPool.spawn(
+      x,
+      y,
+      text,
+      fontFamily,
+      baseScale,
+      this.visualPrefs.showDamageNumbers,
+      isMechanismCallout,
+    );
   }
 
   // ==========================================================================
@@ -4655,8 +4028,8 @@ export class DungeonStageRenderer {
     const wingSpread = 92 + (drop.staggerIndex % 3) * 32;
     const ctrlX = clamp(
       lerp(landX, hudTarget.x, 0.36) + wingSign * wingSpread,
-      24,
-      BOARD.width - 24,
+      VIEW_CROP_X + 20,
+      VIEW_CROP_X + VIEW_WIDTH - 20,
     );
     const ctrlY = lerp(landY, hudTarget.y, 0.48) + 45;
 
@@ -4817,12 +4190,15 @@ export class DungeonStageRenderer {
       const rot = 0.016 * shake * Math.sin(t * 89.5);
 
       this.cameraShakeRoot.position.set(
-        BOARD.width * 0.5 + ox,
-        BOARD.height * 0.5 + oy,
+        BOARD.width * 0.5 - VIEW_CROP_X + ox,
+        BOARD.height * 0.5 - VIEW_CROP_Y + oy,
       );
       this.cameraShakeRoot.rotation = rot;
     } else {
-      this.cameraShakeRoot.position.set(BOARD.width * 0.5, BOARD.height * 0.5);
+      this.cameraShakeRoot.position.set(
+        BOARD.width * 0.5 - VIEW_CROP_X,
+        BOARD.height * 0.5 - VIEW_CROP_Y,
+      );
       this.cameraShakeRoot.rotation = 0;
     }
   }
@@ -4835,12 +4211,7 @@ export class DungeonStageRenderer {
     this.cameraTrauma = 0;
 
     for (const vis of this.boardPropVisuals.values()) {
-      try {
-        this.groundShadowLayer.detach(vis.shadow);
-      } catch {
-        // 忽略
-      }
-      vis.root.destroy({ children: true });
+      destroyBoardPropVisual(vis, this.groundShadowLayer);
     }
     this.boardPropVisuals.clear();
 
@@ -4896,9 +4267,6 @@ export class DungeonStageRenderer {
     this.smokePoofs.length = 0;
     this.soulWisps.length = 0;
 
-    for (const item of this.combatTextPool) {
-      item.active = false;
-      item.node.visible = false;
-    }
+    this.combatTextPool.clear();
   }
 }
