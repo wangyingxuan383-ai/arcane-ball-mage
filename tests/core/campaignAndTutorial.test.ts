@@ -81,7 +81,7 @@ function stepToNextInteractivePhase(state: CombatRunState, maxSteps = 3000): voi
   }
 }
 
-describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endless Salvage, Checkpoint & 172-Entry Codex', () => {
+describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endless Salvage, Checkpoint & 178-Entry Codex', () => {
   let mockStorage: MemoryStorage;
   const activeTimers = new Set<ReturnType<typeof setInterval>>();
 
@@ -123,7 +123,7 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     vi.unstubAllGlobals();
   });
 
-  it('defines 100 chapters across 10 realms with 100% Boss species-to-title fidelity, Stage 5/10 wave pacing, and 300-star milestones', () => {
+  it('defines 100 chapters across 10 realms with 100% Boss species-to-title fidelity, 6/10/12/15 wave pacing, and 300-star milestones', () => {
     expect(TOTAL_CAMPAIGN_CHAPTERS).toBe(100);
     expect(CHAPTER_CONFIGS).toHaveLength(100);
     expect(REALM_CONFIGS).toHaveLength(10);
@@ -133,14 +133,23 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     expect(Object.keys(TIER_META)).toHaveLength(5);
     expect(Object.keys(PET_META)).toHaveLength(4);
     expect(TALENT_META).toHaveLength(9);
-    expect(SKILL_UPGRADES).toHaveLength(42);
+    expect(SKILL_UPGRADES).toHaveLength(45);
 
+    // v6.0 Chapter Wave Pacing: Ch.1 tutorial (10w), Blitz (6w), Standard (10w), Mid-Boss/Fierce (12w), Finale Boss (15w)
     expect(getChapterById(1).maxWaves).toBe(10);
-    expect(getChapterById(2).maxWaves).toBe(15);
-    expect(getChapterById(5).maxWaves).toBe(20);
-    expect(getChapterById(10).maxWaves).toBe(25);
-    expect(getChapterById(20).maxWaves).toBe(25);
+    expect(getChapterById(2).maxWaves).toBe(10);
+    expect(getChapterById(3).maxWaves).toBe(6);
+    expect(getChapterById(5).maxWaves).toBe(12);
+    expect(getChapterById(6).maxWaves).toBe(12);
+    expect(getChapterById(7).maxWaves).toBe(6);
+    expect(getChapterById(10).maxWaves).toBe(15);
+    expect(getChapterById(20).maxWaves).toBe(15);
     expect(getChapterById(0).maxWaves).toBe(999);
+    for (const ch of CHAPTER_CONFIGS) {
+      expect([6, 10, 12, 15]).toContain(ch.maxWaves);
+      if (ch.stageIndexInRealm === 5) expect(ch.maxWaves).toBe(12);
+      if (ch.stageIndexInRealm === 10) expect(ch.maxWaves).toBe(15);
+    }
 
     const speciesKeywords: Record<string, RegExp> = {
       boss_minotaur: /(牛|督军)/,
@@ -414,7 +423,7 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     expect(useGameStore.getState().save.gold).toBe(goldAfterSettle);
   });
 
-  it('round-trips mid-run checkpoints losslessly and verifies 172-entry Codex math & discovery gem parity', () => {
+  it('round-trips mid-run checkpoints losslessly and verifies 178-entry Codex math & discovery gem parity', () => {
     // 1. Mid-run checkpoint round-trip parity (including SimBall.piercedIds Set & v5 state fields)
     useGameStore.getState().startBattle(1);
     const liveRun = useGameStore.getState().activeRun!;
@@ -472,9 +481,9 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     persistAutoSavedRun({ ...liveRun, heroHp: 0 });
     expect(loadAutoSavedRun()).toBeNull();
 
-    // 2. 172-Entry Codex math parity, native lore purity, and +10 gem discovery claims
+    // 2. 178-Entry Codex math parity, native lore purity, and +10 gem discovery claims
     expect(CODEX_CATEGORIES).toHaveLength(7);
-    expect(CODEX_ENTRIES).toHaveLength(172);
+    expect(CODEX_ENTRIES).toHaveLength(178);
     for (const cat of CODEX_CATEGORIES) {
       expect(CODEX_ENTRIES.some((e) => e.category === cat.id)).toBe(true);
     }

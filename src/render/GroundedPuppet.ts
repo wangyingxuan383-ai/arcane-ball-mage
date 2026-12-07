@@ -138,6 +138,8 @@ export interface MonsterHudStatus {
   berserkTriggered?: boolean;
   superconductTurns?: number;
   arcaneVulnTurns?: number;
+  paralyzedTurns?: number;
+  bossFreezeResistTurns?: number;
   breakGauge?: number;
   breakMax?: number;
   bossStunnedTurns?: number;
@@ -230,6 +232,8 @@ export class GroundedPuppet {
   private readonly deathSwellDurationMs = 110;
 
   // 状态叠加标记
+  private currentHp = -1;
+  private currentMaxHp = -1;
   private frozenTurns = 0;
   private burnTurns = 0;
   private hasFrontShield = false;
@@ -242,6 +246,8 @@ export class GroundedPuppet {
   private berserkTriggered = false;
   private superconductTurns = 0;
   private arcaneVulnTurns = 0;
+  private paralyzedTurns = 0;
+  private bossFreezeResistTurns = 0;
   private breakGauge = 0;
   private breakMax = 0;
   private bossStunnedTurns = 0;
@@ -250,6 +256,15 @@ export class GroundedPuppet {
   private hpRatio = 1;
   private hpLagRatio = 1;
   private actionCd = 2;
+
+  // 血条与韧性条 60FPS 脏检查缓存（数值未变时跳过 clear() 与矢量重剖分）
+  private lastDrawnHp = -1;
+  private lastDrawnMaxHp = -1;
+  private lastDrawnBreak = -1;
+  private lastDrawnStun = -1;
+  private lastDrawnDivineShield: boolean | null = null;
+  private lastDrawnLagStep = -1;
+  private lastDrawnStyleFlags = -1;
 
   // 法师专属法杖朝向与奥义满格/200%超载光环
   private heroAimAngle = -Math.PI * 0.5;
@@ -510,7 +525,9 @@ export class GroundedPuppet {
   }
 
   public syncMonsterHud(status: MonsterHudStatus): void {
-    this.hpRatio = clamp01(status.hp / Math.max(1, status.maxHp));
+    this.currentHp = status.hp;
+    this.currentMaxHp = Math.max(1, status.maxHp);
+    this.hpRatio = clamp01(status.hp / this.currentMaxHp);
     this.frozenTurns = status.frozenTurns;
     this.burnTurns = status.burnTurns;
     this.hasFrontShield = status.hasFrontShield;
@@ -523,6 +540,8 @@ export class GroundedPuppet {
     this.berserkTriggered = Boolean(status.berserkTriggered);
     this.superconductTurns = status.superconductTurns ?? 0;
     this.arcaneVulnTurns = status.arcaneVulnTurns ?? 0;
+    this.paralyzedTurns = status.paralyzedTurns ?? 0;
+    this.bossFreezeResistTurns = status.bossFreezeResistTurns ?? 0;
     this.breakGauge = status.breakGauge ?? 0;
     this.breakMax = status.breakMax ?? 0;
     this.bossStunnedTurns = status.bossStunnedTurns ?? 0;
@@ -538,6 +557,8 @@ export class GroundedPuppet {
       this.phase2Triggered ||
       this.superconductTurns > 0 ||
       this.arcaneVulnTurns > 0 ||
+      this.paralyzedTurns > 0 ||
+      (this.bossFreezeResistTurns > 0 && this.frozenTurns <= 0) ||
       this.bossStunnedTurns > 0;
     this.treasureUnderAuraGraphic.visible = showTreasureAura;
     this.treasureSparkleGraphic.visible = showTreasureAura;
@@ -753,6 +774,9 @@ export class GroundedPuppet {
     }
 
     // 7. 动态光环与头顶血条/韧性条刷新
+    if (this.frozenTurns > 0) {
+      this.iceBlockGraphic.alpha = 0.86 + 0.14 * Math.sin(this.idleTimeSec * 4.5);
+    }
     if (this.burnTurns > 0) {
       this.updateBurnEmbers();
     }
@@ -1064,26 +1088,73 @@ export class GroundedPuppet {
   private drawStaticIceBlock(): void {
     const g = this.iceBlockGraphic;
     g.clear();
-    const halfW = this.displaySize * 0.42;
+    const halfW = this.displaySize * 0.44;
     const h = this.displaySize * 0.88;
 
+    // 1. 极薄透光寒雾底膜（中心完全留透，绝不遮挡首领/怪物立绘五官细节！）
     g.poly([
-      -halfW, -6,
-      -halfW * 0.86, -h * 0.82,
-      -halfW * 0.2, -h,
-      halfW * 0.45, -h * 0.94,
-      halfW, -h * 0.68,
-      halfW * 0.92, -4,
+      -halfW * 0.96, -4,
+      -halfW, -h * 0.62,
+      -halfW * 0.56, -h * 0.94,
+      halfW * 0.56, -h * 0.94,
+      halfW, -h * 0.62,
+      halfW * 0.96, -4,
     ])
-      .fill({ color: 0x38bdf8, alpha: 0.42 })
-      .stroke({ color: 0xe0f2fe, width: 2.5, alpha: 0.92 });
+      .fill({ color: 0x38bdf8, alpha: 0.09 })
+      .stroke({ color: 0x7dd3fc, width: 2.2, alpha: 0.78, join: 'round' });
 
-    g.moveTo(-halfW * 0.62, -h * 0.72)
-      .lineTo(halfW * 0.25, -h * 0.22)
-      .stroke({ color: 0xffffff, width: 3, alpha: 0.55 });
-    g.moveTo(-halfW * 0.2, -h * 0.88)
-      .lineTo(halfW * 0.55, -h * 0.45)
-      .stroke({ color: 0xbae6fd, width: 2, alpha: 0.6 });
+    // 2. 左右两侧半透明多切面冰晶护缘棱柱（避开中央躯干 [-0.58w..+0.58w]）
+    for (const dir of [-1, 1] as const) {
+      // 下侧冰棱簇
+      g.poly([
+        dir * halfW * 0.62, -2,
+        dir * halfW * 1.06, -h * 0.16,
+        dir * halfW * 0.98, -h * 0.48,
+        dir * halfW * 0.68, -h * 0.34,
+      ])
+        .fill({ color: 0x38bdf8, alpha: 0.38 })
+        .stroke({ color: 0xe0f2fe, width: 1.8, alpha: 0.88, join: 'round' });
+
+      g.poly([
+        dir * halfW * 1.06, -h * 0.16,
+        dir * halfW * 0.98, -h * 0.48,
+        dir * halfW * 0.84, -h * 0.28,
+      ]).fill({ color: 0xbae6fd, alpha: 0.48 });
+
+      // 上肩冰晶冠刺
+      g.poly([
+        dir * halfW * 0.66, -h * 0.48,
+        dir * halfW * 1.02, -h * 0.68,
+        dir * halfW * 0.74, -h * 0.92,
+        dir * halfW * 0.54, -h * 0.74,
+      ])
+        .fill({ color: 0x0ea5e9, alpha: 0.34 })
+        .stroke({ color: 0xe0f2fe, width: 1.6, alpha: 0.85, join: 'round' });
+
+      g.moveTo(dir * halfW * 0.98, -h * 0.66)
+        .lineTo(dir * halfW * 0.74, -h * 0.9)
+        .stroke({ color: 0xffffff, width: 2, alpha: 0.86, cap: 'round' });
+    }
+
+    // 3. 脚底封冻冰晶王冠基座（紧锁地面而不遮面）
+    for (const ratio of [-0.72, -0.36, 0, 0.36, 0.72] as const) {
+      const cx = halfW * ratio;
+      const tipH = ratio === 0 ? 18 : Math.abs(ratio) < 0.5 ? 15 : 13;
+      const spread = 8.5;
+      g.poly([cx - spread, 3, cx, -tipH, cx + spread, 3])
+        .fill({ color: 0x38bdf8, alpha: 0.5 })
+        .stroke({ color: 0xe0f2fe, width: 1.5, alpha: 0.9, join: 'round' });
+      g.poly([cx - spread, 3, cx, -tipH, cx, 3]).fill({
+        color: 0xe0f2fe,
+        alpha: 0.45,
+      });
+    }
+
+    // 4. 顶冠细锐冰星折光
+    g.moveTo(-halfW * 0.52, -h * 0.92)
+      .lineTo(0, -h * 0.98)
+      .lineTo(halfW * 0.52, -h * 0.92)
+      .stroke({ color: 0xffffff, width: 2.2, alpha: 0.82, cap: 'round', join: 'round' });
   }
 
   private updateBurnEmbers(): void {
@@ -1253,6 +1324,34 @@ export class GroundedPuppet {
         ).fill({ color: 0xfef08a, alpha: 0.92 });
       }
     }
+
+    // 雷电麻痹减攻态 (paralyzedTurns > 0)：跃动金黄电弧纹
+    if (this.paralyzedTurns > 0) {
+      for (let i = 0; i < 3; i++) {
+        const ang = -this.idleTimeSec * 9.2 + (i * Math.PI * 2) / 3;
+        const sx = Math.cos(ang) * spreadX * 0.84;
+        const sy = midY + Math.sin(ang * 1.4) * (this.displaySize * 0.24);
+        g.moveTo(sx - 5, sy - 4)
+          .lineTo(sx + 2, sy - 1)
+          .lineTo(sx - 2, sy + 2)
+          .lineTo(sx + 5, sy + 5)
+          .stroke({ color: 0xfacc15, width: 2.3, alpha: 0.94, cap: 'round' });
+      }
+    }
+
+    // 首领连续冰冻抗性冷却环 (bossFreezeResistTurns > 0)
+    if (this.bossFreezeResistTurns > 0 && this.frozenTurns <= 0) {
+      const wardSpin = this.idleTimeSec * 1.8;
+      for (let k = 0; k < 4; k++) {
+        const a0 = wardSpin + (k * Math.PI) / 2;
+        g.arc(0, -4, spreadX * 0.94, a0, a0 + 0.72).stroke({
+          color: 0xbae6fd,
+          width: 1.8,
+          alpha: 0.5,
+          cap: 'round',
+        });
+      }
+    }
   }
 
   private updateHeroStaffAura(): void {
@@ -1342,6 +1441,39 @@ export class GroundedPuppet {
   }
 
   private redrawMonsterHpBar(): void {
+    const quantizedBreak = Math.round(this.breakGauge * 10);
+    const quantizedLag = Math.round(this.hpLagRatio * 200);
+    const stunPhase =
+      this.bossStunnedTurns > 0
+        ? this.bossStunnedTurns * 4 + (Math.sin(this.idleTimeSec * 18) > 0 ? 1 : 0)
+        : 0;
+    const styleFlags =
+      (this.inDangerRow ? 1 : 0) |
+      (this.isElite ? 2 : 0) |
+      (this.berserkTriggered ? 4 : 0) |
+      (this.phase2Triggered ? 8 : 0) |
+      (this.breakMax > 0 ? 16 : 0);
+
+    if (
+      this.lastDrawnHp === this.currentHp &&
+      this.lastDrawnMaxHp === this.currentMaxHp &&
+      this.lastDrawnBreak === quantizedBreak &&
+      this.lastDrawnStun === stunPhase &&
+      this.lastDrawnDivineShield === this.divineShield &&
+      this.lastDrawnLagStep === quantizedLag &&
+      this.lastDrawnStyleFlags === styleFlags
+    ) {
+      return;
+    }
+
+    this.lastDrawnHp = this.currentHp;
+    this.lastDrawnMaxHp = this.currentMaxHp;
+    this.lastDrawnBreak = quantizedBreak;
+    this.lastDrawnStun = stunPhase;
+    this.lastDrawnDivineShield = this.divineShield;
+    this.lastDrawnLagStep = quantizedLag;
+    this.lastDrawnStyleFlags = styleFlags;
+
     const g = this.hpBarGraphic;
     g.clear();
     const w = this.isBoss ? 108 : this.isElite ? 62 : 54;

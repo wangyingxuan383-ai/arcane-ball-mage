@@ -46,6 +46,7 @@ export const TutorialOverlay: React.FC = () => {
   const [skipSlotTopY, setSkipSlotTopY] = useState<number | null>(null);
   const [hpBarBox, setHpBarBox] = useState<OverlayRect | null>(null);
   const [isActivelyAiming, setIsActivelyAiming] = useState(false);
+  const [isBattleModalOpen, setIsBattleModalOpen] = useState(false);
 
   const step = save.tutorialStep;
   const mergeCount = useMemo(() => countMergeableTriplets(save), [save]);
@@ -61,20 +62,29 @@ export const TutorialOverlay: React.FC = () => {
     [save],
   );
 
-  // Listen to active pointer aiming on the PixiJS stage so tutorial graphics fade out cleanly
+  // Listen to active pointer aiming and Pause/Drawer modal visibility so tutorial graphics never collide
   useEffect(() => {
     const onAimChange = (ev: Event) => {
       const custom = ev as CustomEvent<boolean>;
       setIsActivelyAiming(Boolean(custom.detail));
     };
+    const onBattleModalChange = (ev: Event) => {
+      const custom = ev as CustomEvent<boolean>;
+      setIsBattleModalOpen(Boolean(custom.detail));
+    };
     window.addEventListener('arcane-aim-change', onAimChange);
+    window.addEventListener('arcane-battle-modal-change', onBattleModalChange);
     return () => {
       window.removeEventListener('arcane-aim-change', onAimChange);
+      window.removeEventListener('arcane-battle-modal-change', onBattleModalChange);
     };
   }, []);
 
-  // Reset aiming flag if screen/phase changes
+  // Reset aiming & battle-modal flags if screen/phase changes
   useEffect(() => {
+    if (screen !== 'battle') {
+      setIsBattleModalOpen(false);
+    }
     if (screen !== 'battle' || activeRun?.phase !== 'aiming') {
       setIsActivelyAiming(false);
     }
@@ -90,10 +100,17 @@ export const TutorialOverlay: React.FC = () => {
     | 'gear_merge'
     | null = null;
 
-  if (step !== 'completed' && !settingsOpen && !codexOpen && !quickInspectEntryId) {
+  if (
+    step !== 'completed' &&
+    !settingsOpen &&
+    !codexOpen &&
+    !quickInspectEntryId &&
+    !isBattleModalOpen
+  ) {
     if (
       screen === 'battle' &&
       activeRun &&
+      !activeRun.pendingArcaneEvent &&
       activeRun.mode === 'campaign' &&
       activeRun.chapterId === 1
     ) {
@@ -294,9 +311,21 @@ export const TutorialOverlay: React.FC = () => {
   // Unoccupied bottom stone threshold below the Mage's boots inside cropped viewport (y=22..934)
   const safeBannerY = boardToOverlayPx(BOARD.width * 0.5, 902).y;
 
-  // Step 1 exact BOARD coordinates for trajectory SVG
+  // Step 1 exact BOARD coordinates for 2-Bounce Trajectory Preview SVG
   const heroOriginX = activeRun?.heroX ?? BOARD.width * 0.5;
   const heroOriginY = BOARD.heroY - 28;
+  const bounce1X = BOARD.right - BOARD.ballRadius;
+  const bounce1Y = 448;
+  const seg1Dx = Math.max(80, bounce1X - heroOriginX);
+  const bounceSlope = Math.abs(bounce1Y - heroOriginY) / seg1Dx;
+  const bounce2Y = BOARD.top + BOARD.ballRadius;
+  const bounce2X = Math.max(
+    BOARD.left + BOARD.ballRadius + 36,
+    Math.round(bounce1X - (bounce1Y - bounce2Y) / bounceSlope),
+  );
+  const seg3StepX = Math.min(112, (bounce2X - (BOARD.left + BOARD.ballRadius)) * 0.58);
+  const previewEndX = Math.round(bounce2X - seg3StepX);
+  const previewEndY = Math.round(bounce2Y + seg3StepX * bounceSlope);
   const dragHandAnchor = boardToOverlayPx(heroOriginX - 8, heroOriginY - 36);
 
   const isBattleTutorialStep =
@@ -360,7 +389,7 @@ export const TutorialOverlay: React.FC = () => {
           hideWhileAiming ? 'opacity-0' : 'opacity-100'
         }`}
       >
-        {/* STEP 1: Wave 1 Exact BOARD-Aligned Wall-Bounce Trajectory Demo */}
+        {/* STEP 1: Wave 1 Exact BOARD-Aligned >=14px Drag & 2-Bounce Trajectory Preview Demo */}
         {mode === 'drag_aim' && (
           <>
             {canvasBox && (
@@ -377,8 +406,8 @@ export const TutorialOverlay: React.FC = () => {
                 <defs>
                   <linearGradient id="tutBounceGrad" x1="0" y1="1" x2="1" y2="0">
                     <stop offset="0%" stopColor="#fde047" />
-                    <stop offset="60%" stopColor="#38bdf8" />
-                    <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.3" />
+                    <stop offset="55%" stopColor="#38bdf8" />
+                    <stop offset="100%" stopColor="#a5f3fc" stopOpacity="0.45" />
                   </linearGradient>
                 </defs>
                 <circle
@@ -391,7 +420,7 @@ export const TutorialOverlay: React.FC = () => {
                   strokeDasharray="10 8"
                 />
                 <polyline
-                  points={`${heroOriginX},${heroOriginY} ${BOARD.right - 13},515 320,255`}
+                  points={`${heroOriginX},${heroOriginY} ${bounce1X},${bounce1Y} ${bounce2X},${bounce2Y} ${previewEndX},${previewEndY}`}
                   fill="none"
                   stroke="url(#tutBounceGrad)"
                   strokeWidth="8"
@@ -399,7 +428,8 @@ export const TutorialOverlay: React.FC = () => {
                   strokeLinejoin="round"
                   strokeDasharray="16 16"
                 />
-                <circle cx={BOARD.right - 13} cy="515" r="11" fill="#fde047" />
+                <circle cx={bounce1X} cy={bounce1Y} r="11" fill="#fde047" />
+                <circle cx={bounce2X} cy={bounce2Y} r="10" fill="#38bdf8" stroke="#fde047" strokeWidth="3" />
               </svg>
             )}
 
@@ -415,35 +445,32 @@ export const TutorialOverlay: React.FC = () => {
 
             <div
               style={{ top: `${safeBannerY}px` }}
-              className="absolute left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border-[2.5px] border-[#120c22] bg-gradient-to-b from-[#ffcf33] to-[#ea8c00] px-4 py-1.5 text-sm shadow-[0_4px_0_#7c4200,0_8px_20px_rgba(0,0,0,0.65)]"
+              className="absolute left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border-[2.5px] border-[#120c22] bg-gradient-to-b from-[#ffcf33] to-[#ea8c00] px-3.5 py-1.5 text-xs shadow-[0_4px_0_#7c4200,0_8px_20px_rgba(0,0,0,0.65)]"
             >
               <span className="sc-pill-stroke text-white">
-                按住拖动虚线，松手发射！
+                按住拖拽拉出反弹瞄准线，下滑取消
               </span>
             </div>
           </>
         )}
 
-        {/* STEP 2: Wave 2 Fire Bat Bomb Barrel Pixel-Centered Target Reticle */}
+        {/* STEP 2: Wave 2 Fire Bat Bomb Barrel Pixel-Centered Target Reticle (Drag-to-Aim, never Tap!) */}
         {mode === 'bomb_bat' && (
           <>
             <div
               style={{ left: `${fireBatPx.x}px`, top: `${fireBatPx.y}px` }}
               className="absolute -translate-x-1/2 -translate-y-1/2"
             >
-              <div className="animate-reticle h-20 w-20 rounded-full border-[3.5px] border-dashed border-amber-300 bg-orange-500/18 shadow-[0_0_24px_rgba(251,146,60,0.88)]" />
-              <div className="animate-ghost-tap absolute -right-4 -bottom-5">
-                <span className="sc-emoji text-4xl">👆</span>
-              </div>
+              <div className="animate-reticle flex h-20 w-20 items-center justify-center rounded-full border-[3.5px] border-dashed border-amber-300 bg-orange-500/18 shadow-[0_0_24px_rgba(251,146,60,0.88)]" />
             </div>
 
             <div
               style={{ top: `${safeBannerY}px` }}
-              className="absolute left-1/2 inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border-[2.5px] border-[#120c22] bg-gradient-to-b from-[#ff7847] to-[#d93814] px-4 py-1.5 text-sm shadow-[0_4px_0_#6e1705,0_8px_20px_rgba(0,0,0,0.68)]"
+              className="absolute left-1/2 inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border-[2.5px] border-[#120c22] bg-gradient-to-b from-[#ff7847] to-[#d93814] px-3.5 py-1.5 text-xs shadow-[0_4px_0_#6e1705,0_8px_20px_rgba(0,0,0,0.68)]"
             >
-              <span className="sc-emoji text-base">💥</span>
+              <span className="sc-emoji text-sm">💥</span>
               <span className="sc-pill-stroke text-white">
-                打爆火蝠，炸翻周围怪群！
+                拖拽拉线瞄准火蝠，殉爆炸翻周围怪群！
               </span>
             </div>
           </>
@@ -456,19 +483,16 @@ export const TutorialOverlay: React.FC = () => {
               style={{ left: `${sniperPx.x}px`, top: `${sniperPx.y}px` }}
               className="absolute -translate-x-1/2 -translate-y-1/2"
             >
-              <div className="animate-reticle h-20 w-20 rounded-full border-[3.5px] border-rose-400 bg-rose-500/22 shadow-[0_0_26px_rgba(244,63,94,0.92)]" />
-              <div className="animate-ghost-tap absolute -right-4 -bottom-5">
-                <span className="sc-emoji text-4xl">👆</span>
-              </div>
+              <div className="animate-reticle flex h-20 w-20 items-center justify-center rounded-full border-[3.5px] border-rose-400 bg-rose-500/22 shadow-[0_0_26px_rgba(244,63,94,0.92)]" />
             </div>
 
             <div
               style={{ top: `${safeBannerY}px` }}
-              className="absolute left-1/2 inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border-[2.5px] border-[#120c22] bg-gradient-to-b from-[#ff5969] to-[#c8192e] px-4 py-1.5 text-sm shadow-[0_4px_0_#6b0714,0_8px_20px_rgba(0,0,0,0.72)]"
+              className="absolute left-1/2 inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border-[2.5px] border-[#120c22] bg-gradient-to-b from-[#ff5969] to-[#c8192e] px-3.5 py-1.5 text-xs shadow-[0_4px_0_#6b0714,0_8px_20px_rgba(0,0,0,0.72)]"
             >
-              <span className="sc-emoji text-base">🎯</span>
+              <span className="sc-emoji text-sm">🎯</span>
               <span className="sc-pill-stroke text-white">
-                红线射手即将射箭！优先消灭
+                拖拽拉线瞄准红线射手！优先消灭防冷箭
               </span>
             </div>
 

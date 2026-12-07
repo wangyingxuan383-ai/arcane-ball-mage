@@ -126,7 +126,7 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
                 key={id}
                 type="button"
                 onClick={() => onInspectEntry(`skill:${id}`)}
-                className="relative inline-flex min-h-[40px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-black/70 bg-[#232f52] px-2 py-0.5 text-xs after:absolute after:-inset-1 after:content-[''] active:scale-95"
+                className="relative inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-black/70 bg-[#232f52] px-2 py-0.5 text-xs active:scale-95"
               >
                 <span className="sc-emoji text-xs">{def.icon}</span>
                 <span className="sc-pill-stroke text-[11px] text-amber-200">
@@ -278,13 +278,13 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
                 {skill.title}
               </span>
 
-              <span className="sc-pill-stroke mt-1.5 whitespace-nowrap rounded-full border border-emerald-950 bg-gradient-to-b from-[#34d399] to-[#059669] px-2 py-0.5 text-[11px] text-white shadow">
+              <span className="sc-pill-stroke mt-1.5 max-w-[94%] truncate whitespace-nowrap rounded-full border border-emerald-950 bg-gradient-to-b from-[#34d399] to-[#059669] px-1.5 py-0.5 text-[10.5px] text-white shadow">
                 {renderEmojiSafeText(skill.deltaChip)}
               </span>
 
               {skill.subChip && (
                 <span
-                  className={`mt-1 inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] font-bold ${
+                  className={`mt-1 inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 px-1 text-center text-[9.5px] leading-tight font-bold break-keep ${
                     isAwakening ? 'text-amber-200' : 'text-slate-300'
                   }`}
                 >

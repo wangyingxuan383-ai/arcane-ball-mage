@@ -23,6 +23,7 @@ import {
   ALL_GEAR_SET_IDS,
   ALL_RELIC_GEAR_IDS,
   computeEquippedSetCounts,
+  getLocalDayKey,
 } from '../../src/core/mageArsenalCatalog';
 import {
   ALL_GEAR_SLOTS,
@@ -35,6 +36,7 @@ import {
   countAffordableUpgrades,
   createStarterSave,
   getGearNotificationCount,
+  isDailyFreeChestAvailable,
   useGameStore,
 } from '../../src/store/useGameStore';
 
@@ -89,7 +91,28 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
     });
   });
 
-  it('enforces 40-slot capacity guard, auto-smelt toggle on full vault, lock/S-Relic protection, and inventory sorting', () => {
+  it('enforces 80-slot capacity guard, daily 0-gem free chest + 25-gem chest cost, auto-smelt toggle on full vault, lock/S-Relic protection, and inventory sorting', () => {
+    expect(MAX_INVENTORY_CAPACITY).toBe(80);
+    expect(CHEST_GEM_COST).toBe(25);
+
+    // 0. Daily 0-gem free chest on first open of the day, followed by 25-gem chest on second open
+    useGameStore.setState((s) => ({
+      freeChestAvailable: true,
+      save: {
+        ...s.save,
+        gems: 500,
+        dailyChestDayKey: '',
+      },
+    }));
+    expect(isDailyFreeChestAvailable(useGameStore.getState().save)).toBe(true);
+    const freeOpenRes = useGameStore.getState().openTreasureChest();
+    expect(freeOpenRes.ok).toBe(true);
+    expect(freeOpenRes.costGems).toBe(0);
+    expect(useGameStore.getState().save.gems).toBe(500);
+    expect(useGameStore.getState().save.dailyChestDayKey).toBe(getLocalDayKey());
+    expect(useGameStore.getState().freeChestAvailable).toBe(false);
+    expect(isDailyFreeChestAvailable(useGameStore.getState().save)).toBe(false);
+
     useGameStore.setState((s) => ({
       save: {
         ...s.save,
@@ -117,18 +140,19 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
       },
     }));
 
-    // 1. Full 40-slot bag blocks chest opening when autoSmeltTier1WhenFull is false
+    // 1. Full 80-slot bag blocks chest opening when autoSmeltTier1WhenFull is false
     const blockedRes = useGameStore.getState().openTreasureChest();
     expect(blockedRes.ok).toBe(false);
     expect(blockedRes.blockedByFullBag).toBe(true);
     expect(useGameStore.getState().save.gems).toBe(500);
 
-    // 2. Enabling autoSmeltTier1WhenFull sacrifices 1 unlocked Tier-1 piece and opens chest cleanly
+    // 2. Enabling autoSmeltTier1WhenFull sacrifices 1 unlocked Tier-1 piece and opens chest at 25 gems
     useGameStore.getState().setAutoSmeltTier1(true);
     const autoSmeltRes = useGameStore.getState().openTreasureChest();
     expect(autoSmeltRes.ok).toBe(true);
     expect(autoSmeltRes.autoSmelted).toBe(true);
     expect(autoSmeltRes.costGems).toBe(CHEST_GEM_COST);
+    expect(autoSmeltRes.costGems).toBe(25);
     expect(useGameStore.getState().save.gems).toBe(500 - CHEST_GEM_COST);
     expect(useGameStore.getState().save.inventory).toHaveLength(MAX_INVENTORY_CAPACITY);
 
@@ -145,20 +169,20 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
 
     // 5. Batch smelt Tier 1 never touches locked items, Tier 2+ items, or S-Relics
     const batchRes = useGameStore.getState().batchSmeltInventory(1, false);
-    expect(batchRes.count).toBeGreaterThan(30);
+    expect(batchRes.count).toBeGreaterThan(70);
     const remainingIds = useGameStore.getState().save.inventory.map((it) => it.uid);
     expect(remainingIds).toContain('bag_s_relic_boots');
     expect(remainingIds).toContain('bag_item_1');
     expect(remainingIds).toContain('bag_item_2');
   });
 
-  it('enforces GEAR_TIER_MAX_LEVEL (10/20/30/40/50) across all 5 tiers, badges, slot swaps, and legacy over-cap gear', () => {
+  it('enforces GEAR_TIER_MAX_LEVEL (10/20/30/45/80) across all 5 tiers, badges, slot swaps, and legacy over-cap gear', () => {
     expect(GEAR_TIER_MAX_LEVEL).toEqual({
       1: 10,
       2: 20,
       3: 30,
-      4: 40,
-      5: 50,
+      4: 45,
+      5: 80,
     });
 
     const tiers = [1, 2, 3, 4, 5] as const;
@@ -175,7 +199,7 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
         },
       }));
 
-      for (let round = 0; round < 6; round += 1) {
+      for (let round = 0; round < 8; round += 1) {
         useGameStore.getState().upgradeEquippedSlot('staff', 10);
       }
       expect(useGameStore.getState().save.equipped.staff.level).toBe(GEAR_TIER_MAX_LEVEL[tier]);
@@ -187,7 +211,7 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
 
     // Cap all 6 equipped slots -> zero false upgrade notifications
     for (const slot of ALL_GEAR_SLOTS) {
-      for (let round = 0; round < 6; round += 1) {
+      for (let round = 0; round < 8; round += 1) {
         useGameStore.getState().upgradeEquippedSlot(slot, 10);
       }
     }

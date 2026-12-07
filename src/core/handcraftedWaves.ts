@@ -41,11 +41,11 @@ interface RealmTacticalTheme {
   signatureProp: BoardPropKind;
   vanguardSupport: MonsterKind;
   backlineSupport: MonsterKind;
-  introHintW1: string;
-  introHintW5: string;
+  introHintW1?: string;
+  introHintW5?: string;
   finaleHint: string;
-  buildDebutWave1: () => HandcraftedWaveBlueprint;
-  buildDebutWave5: () => HandcraftedWaveBlueprint;
+  buildDebutWave1?: () => HandcraftedWaveBlueprint;
+  buildDebutWave5?: () => HandcraftedWaveBlueprint;
   buildMidBossProps: () => HandcraftedPropSpec[];
   buildGrandBossProps: (pairKey: string) => HandcraftedPropSpec[];
 }
@@ -244,41 +244,7 @@ const REALM_TACTICAL_THEMES: Record<number, RealmTacticalTheme> = {
     signatureProp: 'spike_grate',
     vanguardSupport: 'orc_shield',
     backlineSupport: 'archer',
-    introHintW1: '地刺铁栅可穿刺行军魔物，借左右墙壁反弹重创黑铁狱卒',
-    introHintW5: '利用石柱折射走位，引导黑铁狱卒踏入地刺铁栅削甲',
     finaleHint: '借虫洞与石墙反弹夹击深牢首领，配合地刺铁栅速破韧性',
-    buildDebutWave1: () => ({
-      monsters: [
-        { kind: 'jailer_warden', col: 1, row: 2 },
-        { kind: 'jailer_warden', col: 4, row: 2 },
-        { kind: 'slime', col: 2, row: 2 },
-        { kind: 'slime', col: 3, row: 2 },
-        { kind: 'archer', col: 3, row: 0, actionCd: 2 },
-      ],
-      props: [
-        { kind: 'spike_grate', col: 1, row: 3, turnsLeft: 6 },
-        { kind: 'spike_grate', col: 4, row: 3, turnsLeft: 6 },
-      ],
-      clearExistingProps: true,
-      hintText: '地刺铁栅可穿刺行军魔物，借左右墙壁反弹重创黑铁狱卒',
-    }),
-    buildDebutWave5: () => ({
-      monsters: [
-        { kind: 'jailer_warden', col: 1, row: 2, isElite: true, affixes: ['berserk'] },
-        { kind: 'jailer_warden', col: 4, row: 2 },
-        { kind: 'orc_shield', col: 2, row: 2 },
-        { kind: 'orc_shield', col: 3, row: 2 },
-        { kind: 'shaman', col: 2, row: 0, actionCd: 2 },
-        { kind: 'archer', col: 5, row: 1, actionCd: 1 },
-      ],
-      props: [
-        { kind: 'spike_grate', col: 2, row: 3, turnsLeft: 6 },
-        { kind: 'spike_grate', col: 3, row: 3, turnsLeft: 6 },
-        { kind: 'prism_bumper', col: 0, row: 4, turnsLeft: 5 },
-      ],
-      clearExistingProps: true,
-      hintText: '利用棱镜与石墙折射绕后，引导重甲防线踏入地刺铁栅',
-    }),
     buildMidBossProps: () => [
       { kind: 'spike_grate', col: 2, row: 3, turnsLeft: 6 },
       { kind: 'spike_grate', col: 3, row: 3, turnsLeft: 6 },
@@ -781,7 +747,28 @@ function getRealmTheme(realmId: number): RealmTacticalTheme {
   return REALM_TACTICAL_THEMES[clamped] ?? REALM_TACTICAL_THEMES[1]!;
 }
 
-function buildStage5MidBossWave10(
+function buildStage5OpeningWave1(realmId: number): HandcraftedWaveBlueprint {
+  const theme = getRealmTheme(realmId);
+  const realmName = REALM_CONFIGS[realmId - 1]?.name ?? '秘境';
+  const sigIsBackline =
+    theme.signatureMonster === 'blood_cultist' || theme.signatureMonster === 'tide_siren';
+  const sigRow = sigIsBackline ? 0 : 2;
+  const sigCd = sigIsBackline ? 2 : undefined;
+  return {
+    monsters: [
+      { kind: theme.signatureMonster, col: 1, row: sigRow, actionCd: sigCd },
+      { kind: theme.signatureMonster, col: 4, row: sigRow, actionCd: sigCd },
+      { kind: theme.vanguardSupport, col: 2, row: 2 },
+      { kind: 'slime', col: 3, row: 1 },
+      { kind: theme.backlineSupport, col: 3, row: 0, actionCd: 2 },
+    ],
+    props: theme.buildMidBossProps(),
+    clearExistingProps: true,
+    hintText: `${realmName}守关试炼开启，善用秘境机关破解敌军先锋阵线`,
+  };
+}
+
+function buildStage5MidBossWave6(
   realmId: number,
   bossKind: MonsterKind,
   bossName: string,
@@ -800,7 +787,13 @@ function buildStage5MidBossWave10(
         customName: `${bossName}·先锋`,
         actionCd: 2,
       },
-      { kind: theme.signatureMonster, col: 1, row: 2, isElite: realmId >= 3, affixes: realmId >= 3 ? ['aegis_shield'] : undefined },
+      {
+        kind: theme.signatureMonster,
+        col: 1,
+        row: 2,
+        isElite: realmId >= 3,
+        affixes: realmId >= 3 ? ['aegis_shield'] : undefined,
+      },
       { kind: theme.signatureMonster, col: 4, row: 2 },
       { kind: theme.backlineSupport, col: 5, row: 0, actionCd: 1 },
     ],
@@ -810,7 +803,7 @@ function buildStage5MidBossWave10(
   };
 }
 
-function buildStage5BossWave20(
+function buildStage5BossWave12(
   realmId: number,
   bossKind: MonsterKind,
   bossName: string,
@@ -839,7 +832,35 @@ function buildStage5BossWave20(
   };
 }
 
-function buildStage10EliteMiniBossWave12(
+function buildStage10OpeningWave1(realmId: number): HandcraftedWaveBlueprint {
+  const theme = getRealmTheme(realmId);
+  const realmName = REALM_CONFIGS[realmId - 1]?.name ?? '秘境';
+  const sigIsBackline =
+    theme.signatureMonster === 'blood_cultist' || theme.signatureMonster === 'tide_siren';
+  const sigRow = sigIsBackline ? 0 : 2;
+  const sigCd = sigIsBackline ? 2 : undefined;
+  return {
+    monsters: [
+      {
+        kind: theme.signatureMonster,
+        col: 1,
+        row: sigRow,
+        isElite: true,
+        affixes: ['berserk'],
+        actionCd: sigCd,
+      },
+      { kind: theme.signatureMonster, col: 4, row: sigRow, actionCd: sigCd },
+      { kind: theme.vanguardSupport, col: 2, row: 2 },
+      { kind: 'fire_bat', col: 3, row: 1 },
+      { kind: theme.backlineSupport, col: 5, row: 0, actionCd: 2 },
+    ],
+    props: theme.buildMidBossProps(),
+    clearExistingProps: true,
+    hintText: `${realmName}终章决战揭幕，击杀精英禁卫获取秘术遗物迎战秘境主宰`,
+  };
+}
+
+function buildStage10EliteMiniBossWave8(
   realmId: number,
   bossKind: MonsterKind,
   bossName: string,
@@ -874,7 +895,7 @@ function buildStage10EliteMiniBossWave12(
   };
 }
 
-function buildStage10GrandBossWave25(
+function buildStage10GrandBossWave15(
   chapterId: number,
   realmId: number,
   bossKind: MonsterKind,
@@ -935,36 +956,42 @@ export function getHandcraftedWaveBlueprint(
     return buildChapter1TutorialWave(wave, bossKind, bossName);
   }
 
-  // 每界第 1 关（新界首探）：第 1 波与第 5 波展示该界专属魔物 + 专属地形机关
+  // 每界第 1 关（10波新界首探）：第 1 波与第 5 波展示该界专属魔物 + 专属地形机关
   if (stageIndexInRealm === 1) {
     const theme = getRealmTheme(realmId);
-    if (wave === 1) {
+    if (wave === 1 && theme.buildDebutWave1) {
       return theme.buildDebutWave1();
     }
-    if (wave === 5) {
+    if (wave === 5 && theme.buildDebutWave5) {
       return theme.buildDebutWave5();
     }
     return null;
   }
 
-  // 每界第 5 关（20波守关试炼）：第 10 波先锋战与第 20 波守关首领战
+  // 每界第 5 关（12波守关试炼）：第 1 波秘境先锋、第 6 波守关统领与第 12 波守关首领战
   if (stageIndexInRealm === 5) {
-    if (wave === 10) {
-      return buildStage5MidBossWave10(realmId, bossKind, bossName);
+    if (wave === 1) {
+      return buildStage5OpeningWave1(realmId);
     }
-    if (wave === 20 || wave === maxWaves) {
-      return buildStage5BossWave20(realmId, bossKind, bossName);
+    if (wave === 6) {
+      return buildStage5MidBossWave6(realmId, bossKind, bossName);
+    }
+    if (wave === 12 || wave === maxWaves) {
+      return buildStage5BossWave12(realmId, bossKind, bossName);
     }
     return null;
   }
 
-  // 每界第 10 关（25波秘境终章）：第 12 波精英统领战与第 25 波秘境主宰决战
+  // 每界第 10 关（15波秘境终章）：第 1 波精英揭幕、第 8 波禁卫统领与第 15 波秘境主宰决战
   if (stageIndexInRealm === 10) {
-    if (wave === 12) {
-      return buildStage10EliteMiniBossWave12(realmId, bossKind, bossName);
+    if (wave === 1) {
+      return buildStage10OpeningWave1(realmId);
     }
-    if (wave === 25 || wave === maxWaves) {
-      return buildStage10GrandBossWave25(chapterId, realmId, bossKind, bossName);
+    if (wave === 8) {
+      return buildStage10EliteMiniBossWave8(realmId, bossKind, bossName);
+    }
+    if (wave === 15 || wave === maxWaves) {
+      return buildStage10GrandBossWave15(chapterId, realmId, bossKind, bossName);
     }
     return null;
   }

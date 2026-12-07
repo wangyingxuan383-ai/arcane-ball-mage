@@ -35,6 +35,12 @@ export default defineConfig({
           ) {
             return 'pixi-foundation';
           }
+          if (norm.includes('/src/audio/')) {
+            return 'audio-director';
+          }
+          if (norm.includes('/src/core/')) {
+            return 'core-engine';
+          }
           return undefined;
         },
       },

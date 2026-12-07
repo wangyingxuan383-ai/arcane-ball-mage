@@ -491,11 +491,14 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
 
       {/* One-Tap Claim All Amber Shimmer Banner */}
       {unclaimedCount > 0 && (
-        <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border-2 border-amber-400/80 bg-gradient-to-r from-[#3a2610]/95 via-[#2a1d3d]/95 to-[#1b2542]/95 px-2.5 py-1.5 shadow-[0_4px_0_#0b0e1c]">
+        <div className="flex shrink-0 items-center justify-between gap-1.5 rounded-2xl border-2 border-amber-400/80 bg-gradient-to-r from-[#3a2610]/95 via-[#2a1d3d]/95 to-[#1b2542]/95 px-2.5 py-1.5 shadow-[0_4px_0_#0b0e1c]">
           <div className="flex min-w-0 items-center gap-1.5">
-            <GemIcon size={18} />
-            <span className="sc-pill-stroke truncate text-xs text-amber-200">
-              待领图鉴宝石 · {unclaimedCount} 项就绪
+            <GemIcon size={17} />
+            <span
+              data-testid="codex-unclaimed-label"
+              className="sc-pill-stroke whitespace-nowrap text-[11.5px] text-amber-200"
+            >
+              待领宝石 · {unclaimedCount} 项
             </span>
           </div>
           <JuicyButton
@@ -504,8 +507,8 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
             size="sm"
             onClick={handleClaimAll}
             className="shrink-0 whitespace-nowrap"
-            faceClassName="skill-card-sheen overflow-hidden px-3 py-1 whitespace-nowrap"
-            labelClassName="text-xs whitespace-nowrap"
+            faceClassName="skill-card-sheen overflow-hidden px-2.5 py-1 whitespace-nowrap"
+            labelClassName="gap-1 text-xs whitespace-nowrap"
           >
             <span className="sc-emoji text-sm">🎁</span>
             <span>

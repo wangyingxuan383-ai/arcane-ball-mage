@@ -5,12 +5,17 @@ import {
   simulateBotRun,
 } from '../src/core/balanceBots';
 import { computeHeroTotalStats, getChapterById } from '../src/core/catalog';
-import { TOTAL_CAMPAIGN_CHAPTERS } from '../src/core/contracts';
+import { type MageHeroId, TOTAL_CAMPAIGN_CHAPTERS } from '../src/core/contracts';
+import { ALL_MAGE_IDS, MAGE_HERO_META } from '../src/core/mageArsenalCatalog';
+
+const DEFAULT_CHAPTERS: readonly number[] = [1, 2, 5, 10, 25, 50, 75, 100];
 
 interface CliOptions {
   chapters: number[];
   seeds: number;
   policies: BotPolicy[];
+  mages: Array<MageHeroId | undefined>;
+  assertGate: boolean;
 }
 
 function consumeListTokens(argv: string[], startIdx: number): { joined: string; nextIdx: number } {
@@ -23,14 +28,48 @@ function consumeListTokens(argv: string[], startIdx: number): { joined: string; 
   return { joined: parts.join(','), nextIdx: idx - 1 };
 }
 
+function parseChaptersList(raw: string): number[] {
+  const parsed = raw
+    .split(/[\s,]+/)
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n >= 1 && n <= TOTAL_CAMPAIGN_CHAPTERS)
+    .map((n) => Math.floor(n));
+  return parsed.length > 0 ? parsed : [...DEFAULT_CHAPTERS];
+}
+
+function parsePoliciesList(raw: string): BotPolicy[] {
+  const valid: readonly BotPolicy[] = ['random', 'medium', 'lookahead'];
+  const parsed = raw
+    .split(/[\s,]+/)
+    .map((s) => s.trim() as BotPolicy)
+    .filter((p) => valid.includes(p));
+  return parsed.length > 0 ? parsed : ['random', 'medium', 'lookahead'];
+}
+
+function parseMagesList(raw: string): Array<MageHeroId | undefined> {
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'all') {
+    return [...ALL_MAGE_IDS];
+  }
+  const parsed = raw
+    .split(/[\s,]+/)
+    .map((s) => s.trim() as MageHeroId)
+    .filter((m) => ALL_MAGE_IDS.includes(m));
+  return parsed.length > 0 ? parsed : [undefined];
+}
+
 function parseCliOptions(argv: string[]): CliOptions {
-  let chapters = [1, 2, 3, 5, 10, 20, 50];
+  let chapters = [...DEFAULT_CHAPTERS];
   let seeds = 6;
   let policies: BotPolicy[] = ['random', 'medium', 'lookahead'];
+  let mages: Array<MageHeroId | undefined> = [undefined];
+  let assertGate = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
-    if (arg === '--chapters' && i + 1 < argv.length) {
+    if (arg === '--assert') {
+      assertGate = true;
+    } else if (arg === '--chapters' && i + 1 < argv.length) {
       const { joined, nextIdx } = consumeListTokens(argv, i + 1);
       chapters = parseChaptersList(joined);
       i = nextIdx;
@@ -49,28 +88,23 @@ function parseCliOptions(argv: string[]): CliOptions {
       i = nextIdx;
     } else if (arg.startsWith('--policies=')) {
       policies = parsePoliciesList(arg.slice('--policies='.length));
+    } else if ((arg === '--mages' || arg === '--mage') && i + 1 < argv.length) {
+      const { joined, nextIdx } = consumeListTokens(argv, i + 1);
+      mages = parseMagesList(joined);
+      i = nextIdx;
+    } else if (arg.startsWith('--mages=')) {
+      mages = parseMagesList(arg.slice('--mages='.length));
+    } else if (arg.startsWith('--mage=')) {
+      mages = parseMagesList(arg.slice('--mage='.length));
     }
   }
 
-  return { chapters, seeds, policies };
-}
+  if (assertGate) {
+    if (!policies.includes('random')) policies = ['random', ...policies];
+    if (!policies.includes('lookahead')) policies = [...policies, 'lookahead'];
+  }
 
-function parseChaptersList(raw: string): number[] {
-  const parsed = raw
-    .split(/[\s,]+/)
-    .map((s) => Number(s.trim()))
-    .filter((n) => Number.isFinite(n) && n >= 1 && n <= TOTAL_CAMPAIGN_CHAPTERS)
-    .map((n) => Math.floor(n));
-  return parsed.length > 0 ? parsed : [1, 2, 3, 5, 10, 20, 50];
-}
-
-function parsePoliciesList(raw: string): BotPolicy[] {
-  const valid: readonly BotPolicy[] = ['random', 'medium', 'lookahead'];
-  const parsed = raw
-    .split(/[\s,]+/)
-    .map((s) => s.trim() as BotPolicy)
-    .filter((p) => valid.includes(p));
-  return parsed.length > 0 ? parsed : ['random', 'medium', 'lookahead'];
+  return { chapters, seeds, policies, mages, assertGate };
 }
 
 function formatAggregateCell(runs: BotRunSummary[]): string {
@@ -82,24 +116,30 @@ function formatAggregateCell(runs: BotRunSummary[]): string {
   return `${String(winPct).padStart(3, ' ')}% (W${avgWave}/${maxWaves})`;
 }
 
-function main(): void {
-  const startTimeMs = performance.now();
-  const opts = parseCliOptions(process.argv.slice(2));
+function runSuiteForMage(
+  opts: CliOptions,
+  mageOverride: MageHeroId | undefined,
+  assertionFailures: string[],
+): void {
+  const headerLabel = mageOverride
+    ? `${mageOverride} (${MAGE_HERO_META[mageOverride].name})`
+    : 'Default Progression Curve (Allen -> Serin)';
 
   console.log(
-    `\n=== Arcane Ball Mage — Quantitative Balance Harness (${opts.seeds} seeds/policy) ===\n`,
+    `\n=== Arcane Ball Mage v6.0 — Balance Harness [${headerLabel}] (${opts.seeds} seeds/policy) ===\n`,
   );
   console.log(
-    '| Ch | Waves | Enemy (HP× / ATK×) | Expected Hero (ATK / HP) | Random Win% (Wave) | Medium Win% (Wave) | Lookahead Win% (Wave) | Med HP% | Med Turns |',
+    '|  Ch | Waves | Enemy (HP× / ATK×) | Expected Hero (ATK / HP) | Paragon | Random Win% (Wave) | Medium Win% (Wave) | Lookahead Win% (Wave) | Med HP% | Med Turns |',
   );
   console.log(
-    '|---:|------:|-------------------:|-------------------------:|-------------------:|-------------------:|----------------------:|--------:|----------:|',
+    '|----:|------:|-------------------:|-------------------------:|--------:|-------------------:|-------------------:|----------------------:|--------:|----------:|',
   );
 
   for (const ch of opts.chapters) {
     const chCfg = getChapterById(ch);
-    const save = buildExpectedSaveAtChapter(ch);
+    const save = buildExpectedSaveAtChapter(ch, mageOverride);
     const heroStats = computeHeroTotalStats(save);
+    const paragonLv = save.paragonLevel ?? 0;
 
     const byPolicy: Record<BotPolicy, BotRunSummary[]> = {
       random: [],
@@ -115,6 +155,26 @@ function main(): void {
       }
     }
 
+    if (opts.assertGate) {
+      const lookRuns = byPolicy.lookahead;
+      const randRuns = byPolicy.random;
+      const lookWinRate =
+        lookRuns.length > 0 ? lookRuns.filter((r) => r.win).length / lookRuns.length : 0;
+      const randWinRate =
+        randRuns.length > 0 ? randRuns.filter((r) => r.win).length / randRuns.length : 0;
+
+      if (lookWinRate <= 0) {
+        assertionFailures.push(
+          `[${headerLabel}] Ch.${ch}: lookahead.winRate is ${(lookWinRate * 100).toFixed(1)}% (expected > 0%)`,
+        );
+      }
+      if (randWinRate > lookWinRate + 0.01) {
+        assertionFailures.push(
+          `[${headerLabel}] Ch.${ch}: random.winRate (${(randWinRate * 100).toFixed(1)}%) exceeds lookahead.winRate + 1% (${(lookWinRate * 100).toFixed(1)}%)`,
+        );
+      }
+    }
+
     const medRuns = byPolicy.medium;
     const avgMedHpPct =
       medRuns.length > 0
@@ -125,10 +185,11 @@ function main(): void {
         ? (medRuns.reduce((acc, r) => acc + r.turns, 0) / medRuns.length).toFixed(1)
         : '-';
 
-    const chCell = String(ch).padStart(2, ' ');
+    const chCell = String(ch).padStart(3, ' ');
     const wavesCell = String(chCfg.maxWaves).padStart(5, ' ');
     const enemyCell = `${chCfg.hpMult.toFixed(2)}× / ${chCfg.atkMult.toFixed(2)}×`.padStart(18, ' ');
     const heroCell = `${heroStats.atk} / ${heroStats.maxHp}`.padStart(24, ' ');
+    const paragonCell = `P${paragonLv}`.padStart(7, ' ');
     const randCell = formatAggregateCell(byPolicy.random).padStart(18, ' ');
     const medCell = formatAggregateCell(byPolicy.medium).padStart(18, ' ');
     const lookCell = formatAggregateCell(byPolicy.lookahead).padStart(21, ' ');
@@ -136,12 +197,37 @@ function main(): void {
     const turnsCell = String(avgMedTurns).padStart(9, ' ');
 
     console.log(
-      `| ${chCell} | ${wavesCell} | ${enemyCell} | ${heroCell} | ${randCell} | ${medCell} | ${lookCell} | ${hpCell} | ${turnsCell} |`,
+      `| ${chCell} | ${wavesCell} | ${enemyCell} | ${heroCell} | ${paragonCell} | ${randCell} | ${medCell} | ${lookCell} | ${hpCell} | ${turnsCell} |`,
     );
+  }
+}
+
+function main(): void {
+  const startTimeMs = performance.now();
+  const opts = parseCliOptions(process.argv.slice(2));
+  const assertionFailures: string[] = [];
+
+  for (const mage of opts.mages) {
+    runSuiteForMage(opts, mage, assertionFailures);
   }
 
   const elapsedSec = ((performance.now() - startTimeMs) / 1000).toFixed(2);
   console.log(`\nCompleted in ${elapsedSec}s.\n`);
+
+  if (opts.assertGate) {
+    if (assertionFailures.length > 0) {
+      console.error(
+        `[BALANCE ASSERTION FAILED] ${assertionFailures.length} cell(s) violated balance invariants:`,
+      );
+      for (const msg of assertionFailures) {
+        console.error(`  - ${msg}`);
+      }
+      process.exit(1);
+    }
+    console.log(
+      '[BALANCE ASSERTION PASSED] All simulated cells satisfy lookahead.winRate > 0 and random.winRate <= lookahead.winRate + 0.01.',
+    );
+  }
 }
 
 main();

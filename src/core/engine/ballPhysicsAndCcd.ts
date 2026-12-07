@@ -1,5 +1,7 @@
 import {
+  type AimAoeHighlightCell,
   type AimLinePreview,
+  type AimSecondaryRay,
   BOARD,
   type BallKind,
   type BoardPropEntity,
@@ -233,77 +235,130 @@ export function findEarliestCollision(
   piercedIds: Set<string>,
 ): SweptHit | null {
   let earliest: SweptHit | null = null;
-
-  const consider = (candidate: SweptHit): void => {
-    if (!earliest || candidate.t < earliest.t) {
-      earliest = candidate;
-    }
-  };
+  let bestT = 2;
 
   if (dx < -1e-9) {
     const minX = BOARD.left + ballRadius;
     const t = Math.max(0, (minX - px) / dx);
-    if (px + dx <= minX && t <= 1) {
-      consider({ kind: 'wall_left', t, nx: 1, ny: 0 });
+    if (px + dx <= minX && t <= 1 && t < bestT) {
+      bestT = t;
+      earliest = { kind: 'wall_left', t, nx: 1, ny: 0 };
     }
   } else if (dx > 1e-9) {
     const maxX = BOARD.right - ballRadius;
     const t = Math.max(0, (maxX - px) / dx);
-    if (px + dx >= maxX && t <= 1) {
-      consider({ kind: 'wall_right', t, nx: -1, ny: 0 });
+    if (px + dx >= maxX && t <= 1 && t < bestT) {
+      bestT = t;
+      earliest = { kind: 'wall_right', t, nx: -1, ny: 0 };
     }
   }
 
   if (dy < -1e-9) {
     const minY = BOARD.top + ballRadius;
     const t = Math.max(0, (minY - py) / dy);
-    if (py + dy <= minY && t <= 1) {
-      consider({ kind: 'wall_top', t, nx: 0, ny: 1 });
+    if (py + dy <= minY && t <= 1 && t < bestT) {
+      bestT = t;
+      earliest = { kind: 'wall_top', t, nx: 0, ny: 1 };
     }
   } else if (dy > 1e-9) {
     const t = Math.max(0, (BOARD.heroY - py) / dy);
-    if (py + dy >= BOARD.heroY && t <= 1) {
-      consider({ kind: 'floor', t, nx: 0, ny: -1 });
+    if (py + dy >= BOARD.heroY && t <= 1 && t < bestT) {
+      bestT = t;
+      earliest = { kind: 'floor', t, nx: 0, ny: -1 };
     }
   }
 
-  for (const m of monsters) {
-    if (m.hp <= 0 || piercedIds.has(m.id)) continue;
+  const endX = px + dx;
+  const endY = py + dy;
+  const margin = ballRadius + 1;
+  const segMinX = (px < endX ? px : endX) - margin;
+  const segMaxX = (px > endX ? px : endX) + margin;
+  const segMinY = (py < endY ? py : endY) - margin;
+  const segMaxY = (py > endY ? py : endY) + margin;
+  const hasPierced = piercedIds.size > 0;
+
+  for (let i = 0; i < monsters.length; i += 1) {
+    const m = monsters[i]!;
+    if (m.hp <= 0 || (hasPierced && piercedIds.has(m.id))) continue;
+    const mLeft = BOARD.left + m.col * BOARD.tileSize;
+    if (mLeft > segMaxX || mLeft + m.gridW * BOARD.tileSize < segMinX) continue;
+    const mTop = BOARD.top + m.row * BOARD.tileSize;
+    if (mTop > segMaxY || mTop + m.gridH * BOARD.tileSize < segMinY) continue;
+
     const mHit = rayVsExpandedRoundedRect(px, py, dx, dy, ballRadius, m);
-    if (mHit) {
-      consider({
+    if (mHit && mHit.t < bestT) {
+      bestT = mHit.t;
+      earliest = {
         kind: 'monster',
         t: mHit.t,
         nx: mHit.nx,
         ny: mHit.ny,
         monster: m,
         pushOut: mHit.pushOut,
-      });
+      };
     }
   }
 
-  for (const prop of props) {
+  for (let i = 0; i < props.length; i += 1) {
+    const prop = props[i]!;
     if (prop.hp <= 0 || isPassThroughProp(prop.kind)) continue;
+    const pLeft = BOARD.left + prop.col * BOARD.tileSize;
+    if (pLeft > segMaxX || pLeft + BOARD.tileSize < segMinX) continue;
+    const pTop = BOARD.top + prop.row * BOARD.tileSize;
+    if (pTop > segMaxY || pTop + BOARD.tileSize < segMinY) continue;
     if (isCellOccupiedByMonster(monsters, prop.col, prop.row)) continue;
+
     const pHit = rayVsExpandedRoundedRect(px, py, dx, dy, ballRadius, {
       col: prop.col,
       row: prop.row,
       gridW: 1,
       gridH: 1,
     });
-    if (pHit) {
-      consider({
+    if (pHit && pHit.t < bestT) {
+      bestT = pHit.t;
+      earliest = {
         kind: 'prop',
         t: pHit.t,
         nx: pHit.nx,
         ny: pHit.ny,
         prop,
         pushOut: pHit.pushOut,
-      });
+      };
     }
   }
 
   return earliest;
+}
+
+function resolvePortalExitTarget(
+  monsters: MonsterEntity[],
+  outProp: BoardPropEntity,
+  ballRadius: number,
+): { exitCol: number; exitRow: number; outCenter: Vec2 } {
+  let exitCol = outProp.col;
+  let exitRow = outProp.row;
+  if (isCellOccupiedByMonster(monsters, exitCol, exitRow)) {
+    outerExit: for (let r = 0; r <= BOARD.rows - 2; r += 1) {
+      for (let off = 0; off < BOARD.cols; off += 1) {
+        const candidates =
+          off === 0 ? [outProp.col] : [outProp.col - off, outProp.col + off];
+        for (const c of candidates) {
+          if (c < 0 || c >= BOARD.cols) continue;
+          if (!isCellOccupiedByMonster(monsters, c, r)) {
+            exitCol = c;
+            exitRow = r;
+            break outerExit;
+          }
+        }
+      }
+    }
+  }
+
+  const rawOutCenter = gridCellCenter(exitCol, exitRow, 1, 1);
+  const outCenter = isCellOccupiedByMonster(monsters, exitCol, exitRow)
+    ? { x: rawOutCenter.x, y: BOARD.top + ballRadius + 2 }
+    : rawOutCenter;
+  return { exitCol, exitRow, outCenter };
 }
 
 export function checkPortalsAlongSegment(
@@ -357,29 +412,11 @@ export function checkPortalsAlongSegment(
           : null) ?? state.props.find((p) => p.kind === 'portal_out' && p.hp > 0);
       if (!outProp) continue;
 
-      let exitCol = outProp.col;
-      let exitRow = outProp.row;
-      if (isCellOccupiedByMonster(state.monsters, exitCol, exitRow)) {
-        outerExit: for (let r = 0; r <= BOARD.rows - 2; r += 1) {
-          for (let off = 0; off < BOARD.cols; off += 1) {
-            const candidates =
-              off === 0 ? [outProp.col] : [outProp.col - off, outProp.col + off];
-            for (const c of candidates) {
-              if (c < 0 || c >= BOARD.cols) continue;
-              if (!isCellOccupiedByMonster(state.monsters, c, r)) {
-                exitCol = c;
-                exitRow = r;
-                break outerExit;
-              }
-            }
-          }
-        }
-      }
-
-      const rawOutCenter = gridCellCenter(exitCol, exitRow, 1, 1);
-      const outCenter = isCellOccupiedByMonster(state.monsters, exitCol, exitRow)
-        ? { x: rawOutCenter.x, y: BOARD.top + ball.radius + 2 }
-        : rawOutCenter;
+      const { exitCol, outCenter } = resolvePortalExitTarget(
+        state.monsters,
+        outProp,
+        ball.radius,
+      );
       const speed = Math.hypot(ball.vx, ball.vy) || BALL_SPEED;
       const horizSign = exitCol >= 3 ? -1 : 1;
 
@@ -625,7 +662,7 @@ export function checkFieldPropsAlongSegment(
       const snareBox = { col: prop.col, row: prop.row, gridW: 1 as const, gridH: 1 as const };
       for (const m of state.monsters) {
         if (m.hp > 0 && isWithinTileRadius(snareBox, m, 1)) {
-          applyFreezeToMonster(state, m, 1);
+          applyFreezeToMonster(state, m, 1, false, false, false, 'board_prop');
         }
       }
       trySpawnChainBloomMiniBall(state, ball, spawnedClones);
@@ -781,11 +818,12 @@ export function triggerBallSpecialEffects(
     (getSetCount(state, 'inferno_core') >= 2 ? 1.22 : 1.0);
   const splitAngles = hasRunRelic(state, 'relic_split_prism') ? [-28, 0, 28] : [-26, 26];
 
-  // frost_archmage 200% overcharge imbues non-lightning/blizzard balls with chain lightning
+  // frost_archmage 200% overcharge imbues non-lightning/blizzard/railgun_pulse balls with chain lightning
   if (
     state.overchargeTempLightning &&
     ball.kind !== 'lightning' &&
-    ball.kind !== 'blizzard'
+    ball.kind !== 'blizzard' &&
+    ball.kind !== 'railgun_pulse'
   ) {
     const ocOthers = state.monsters
       .filter((m) => m.hp > 0 && m.id !== struck.id)
@@ -805,10 +843,12 @@ export function triggerBallSpecialEffects(
           item.m.divineShield = false;
           targetArcDmg = Math.round(targetArcDmg * 1.5);
         }
+        item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);
         shredBossBreakGauge(state, item.m, 3.5, 1);
         damageMonster(state, item.m, applyFrostCrownIfFrozen(state, item.m, targetArcDmg), {
           hitX: item.c.x,
           hitY: item.c.y,
+          attributionSource: 'mage_ultimate',
         });
         triggerOverloadOnce(item.m);
       }
@@ -824,6 +864,9 @@ export function triggerBallSpecialEffects(
       break;
 
     case 'lightning': {
+      if (struck.hp > 0) {
+        struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
+      }
       const maxChain = (state.modifierId === 'storm_magnet' ? 5 : 3) + coilBonus;
       const aliveOthers = state.monsters
         .filter((m) => m.hp > 0 && m.id !== struck.id)
@@ -844,10 +887,12 @@ export function triggerBallSpecialEffects(
             item.m.divineShield = false;
             targetShock = Math.round(targetShock * 1.5);
           }
+          item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);
           shredBossBreakGauge(state, item.m, 3.5, 1);
           damageMonster(state, item.m, applyFrostCrownIfFrozen(state, item.m, targetShock), {
             hitX: item.c.x,
             hitY: item.c.y,
+            attributionSource: 'lightning',
           });
           triggerOverloadOnce(item.m);
         }
@@ -856,6 +901,7 @@ export function triggerBallSpecialEffects(
         damageMonster(state, struck, applyFrostCrownIfFrozen(state, struck, shockDmg), {
           hitX: struckCenter.x,
           hitY: struckCenter.y,
+          attributionSource: 'lightning',
         });
       }
       state.events.push({ type: 'vfx_lightning', chain });
@@ -866,6 +912,9 @@ export function triggerBallSpecialEffects(
       const firstStrike = !ball.specialUsed;
       ball.specialUsed = true;
       const struckWasFrozen = struck.frozenTurns > 0;
+      if (struck.hp > 0) {
+        struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
+      }
       const maxChain = (state.modifierId === 'storm_magnet' ? 6 : 4) + coilBonus;
       const extraFreeze =
         (state.activePetId === 'ice_dragon' ? 0.12 : 0) +
@@ -877,7 +926,7 @@ export function triggerBallSpecialEffects(
       );
 
       if (struck.hp > 0 && (firstStrike || nextRandom(state) < freezeChance)) {
-        if (applyFreezeToMonster(state, struck, 1, false, true)) {
+        if (applyFreezeToMonster(state, struck, 1, false, true, false, 'blizzard')) {
           triggerOverloadOnce(struck);
         }
       }
@@ -892,7 +941,7 @@ export function triggerBallSpecialEffects(
         .slice(0, maxChain);
 
       const chain: Vec2[] = [{ x: ball.x, y: ball.y }, struckCenter];
-      const shockDmg = Math.max(1, Math.round(effectiveBallDmg * 0.65));
+      const shockDmg = Math.max(1, Math.round(effectiveBallDmg * 0.84));
       if (aliveOthers.length > 0) {
         for (const item of aliveOthers) {
           chain.push(item.c);
@@ -901,25 +950,31 @@ export function triggerBallSpecialEffects(
             item.m.divineShield = false;
             targetShock = Math.round(targetShock * 1.5);
           }
-          shredBossBreakGauge(state, item.m, 3.5, 1);
+          item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);
+          shredBossBreakGauge(state, item.m, 4.0, 1);
           damageMonster(state, item.m, applyFrostCrownIfFrozen(state, item.m, targetShock), {
             hitX: item.c.x,
             hitY: item.c.y,
+            attributionSource: 'blizzard',
           });
           if (item.m.hp > 0 && nextRandom(state) < freezeChance) {
-            if (applyFreezeToMonster(state, item.m, 1, false, true)) {
+            if (applyFreezeToMonster(state, item.m, 1, false, true, false, 'blizzard')) {
               triggerOverloadOnce(item.m);
             }
           }
           triggerOverloadOnce(item.m);
         }
       } else if (struck.hp > 0) {
-        shredBossBreakGauge(state, struck, 3.5, 1);
+        shredBossBreakGauge(state, struck, 4.0, 1);
         const struckShock =
           struckWasFrozen && hasRunRelic(state, 'relic_frost_crown')
             ? Math.max(1, Math.round(shockDmg * 1.3))
             : shockDmg;
-        damageMonster(state, struck, struckShock, { hitX: struckCenter.x, hitY: struckCenter.y });
+        damageMonster(state, struck, struckShock, {
+          hitX: struckCenter.x,
+          hitY: struckCenter.y,
+          attributionSource: 'blizzard',
+        });
       }
       state.events.push({ type: 'vfx_lightning', chain });
       break;
@@ -959,6 +1014,7 @@ export function triggerBallSpecialEffects(
           heavyHit: firstBlast,
           isFireDamage: true,
           isAoE: true,
+          attributionSource: 'fire',
         });
       }
       if (firstBlast) {
@@ -970,15 +1026,15 @@ export function triggerBallSpecialEffects(
     case 'meteor': {
       const firstBlast = !ball.specialUsed;
       ball.specialUsed = true;
-      const splashRatio = (firstBlast ? 0.75 : 0.4) * pyroBurnMult;
+      const splashRatio = (firstBlast ? 0.96 : 0.52) * pyroBurnMult;
       const splashDmg = Math.max(1, Math.round(effectiveBallDmg * splashRatio));
-      const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.5 * pyroBurnMult));
+      const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.64 * pyroBurnMult));
 
       state.events.push({
         type: 'vfx_explosion',
         x: struckCenter.x,
         y: struckCenter.y,
-        radius: Math.round((state.modifierId === 'lava_ember' ? 175 : 145) * pyroRadiusMult),
+        radius: Math.round((state.modifierId === 'lava_ember' ? 185 : 155) * pyroRadiusMult),
         color: 0xf97316,
       });
 
@@ -996,11 +1052,12 @@ export function triggerBallSpecialEffects(
         if (target.frostArmorActive) {
           target.frostArmorActive = false;
         }
-        shredBossBreakGauge(state, target, firstBlast ? 4.0 : 2.0, 1, true);
+        shredBossBreakGauge(state, target, firstBlast ? 5.0 : 2.5, 1, true);
         damageMonster(state, target, applyFrostCrownIfFrozen(state, target, splashDmg), {
           heavyHit: firstBlast,
           isFireDamage: true,
           isAoE: true,
+          attributionSource: 'meteor',
         });
       }
 
@@ -1013,7 +1070,7 @@ export function triggerBallSpecialEffects(
         const counters = getCounters(state);
         const baseAngle = Math.atan2(ball.vy, ball.vx);
         const speed = Math.hypot(ball.vx, ball.vy) || BALL_SPEED;
-        const cloneDmg = Math.max(1, Math.round(ball.damage * 0.6));
+        const cloneDmg = Math.max(1, Math.round(ball.damage * 0.76));
 
         for (const offsetDeg of splitAngles) {
           if (
@@ -1060,7 +1117,7 @@ export function triggerBallSpecialEffects(
         (state.modifierId === 'frost_vein' ? 0.52 : 0.32) + extraFreeze,
       );
       if (struck.hp > 0 && (guaranteedFirst || nextRandom(state) < freezeChance)) {
-        if (applyFreezeToMonster(state, struck, 1, false, true)) {
+        if (applyFreezeToMonster(state, struck, 1, false, true, false, 'ice')) {
           triggerOverloadOnce(struck);
         }
       }
@@ -1069,6 +1126,9 @@ export function triggerBallSpecialEffects(
 
     case 'laser_h': {
       grantStormWarderLaserShield(state);
+      if (state.activeMageId === 'storm_warder' && struck.hp > 0) {
+        struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
+      }
       state.events.push({
         type: 'vfx_laser',
         x1: BOARD.left,
@@ -1088,6 +1148,9 @@ export function triggerBallSpecialEffects(
       );
       const laserDmg = Math.max(1, Math.round(effectiveBallDmg * 0.65));
       for (const target of rowTargets) {
+        if (state.activeMageId === 'storm_warder') {
+          target.paralyzedTurns = Math.max(target.paralyzedTurns ?? 0, 2);
+        }
         const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
         shredBossBreakGauge(state, target, 2.5, 1, true);
         damageMonster(
@@ -1097,6 +1160,7 @@ export function triggerBallSpecialEffects(
           {
             dirX: preVx >= 0 ? 1 : -1,
             dirY: 0,
+            attributionSource: 'laser_h',
           },
         );
       }
@@ -1105,6 +1169,9 @@ export function triggerBallSpecialEffects(
 
     case 'laser_v': {
       grantStormWarderLaserShield(state);
+      if (state.activeMageId === 'storm_warder' && struck.hp > 0) {
+        struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
+      }
       state.events.push({
         type: 'vfx_laser',
         x1: struckCenter.x,
@@ -1124,6 +1191,9 @@ export function triggerBallSpecialEffects(
       );
       const laserDmg = Math.max(1, Math.round(effectiveBallDmg * 0.65));
       for (const target of colTargets) {
+        if (state.activeMageId === 'storm_warder') {
+          target.paralyzedTurns = Math.max(target.paralyzedTurns ?? 0, 2);
+        }
         const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
         shredBossBreakGauge(state, target, 2.5, 1, true);
         damageMonster(
@@ -1133,6 +1203,7 @@ export function triggerBallSpecialEffects(
           {
             dirX: 0,
             dirY: preVy >= 0 ? 1 : -1,
+            attributionSource: 'laser_v',
           },
         );
       }
@@ -1141,6 +1212,9 @@ export function triggerBallSpecialEffects(
 
     case 'cross_laser': {
       grantStormWarderLaserShield(state);
+      if (state.activeMageId === 'storm_warder' && struck.hp > 0) {
+        struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
+      }
       state.events.push({
         type: 'vfx_laser',
         x1: BOARD.left,
@@ -1169,10 +1243,13 @@ export function triggerBallSpecialEffects(
         const inCol = m.col <= beamColRight && m.col + m.gridW - 1 >= beamColLeft;
         return inRow || inCol;
       });
-      const laserDmg = Math.max(1, Math.round(effectiveBallDmg * 0.8));
+      const laserDmg = Math.max(1, Math.round(effectiveBallDmg * 1.02));
       for (const target of crossTargets) {
+        if (state.activeMageId === 'storm_warder') {
+          target.paralyzedTurns = Math.max(target.paralyzedTurns ?? 0, 2);
+        }
         const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
-        shredBossBreakGauge(state, target, 3.0, 1, true);
+        shredBossBreakGauge(state, target, 3.8, 1, true);
         damageMonster(
           state,
           target,
@@ -1181,6 +1258,7 @@ export function triggerBallSpecialEffects(
             dirX: preVx >= 0 ? 1 : -1,
             dirY: preVy >= 0 ? 1 : -1,
             heavyHit: true,
+            attributionSource: 'cross_laser',
           },
         );
       }
@@ -1296,6 +1374,7 @@ export function triggerBallSpecialEffects(
               {
                 heavyHit: true,
                 isAoE: true,
+                attributionSource: 'blackhole',
               },
             );
           }
@@ -1311,16 +1390,16 @@ export function triggerBallSpecialEffects(
           type: 'vfx_explosion',
           x: struckCenter.x,
           y: struckCenter.y,
-          radius: Math.round(185 * pyroRadiusMult),
+          radius: Math.round(195 * pyroRadiusMult),
           color: 0xfbbf24,
         });
 
-        const solarDmg = Math.max(1, Math.round(effectiveBallDmg * 4.2 * pyroBurnMult));
-        const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.65 * pyroBurnMult));
+        const solarDmg = Math.max(1, Math.round(effectiveBallDmg * 5.35 * pyroBurnMult));
+        const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.82 * pyroBurnMult));
         const vortexTargets = state.monsters.filter((m) => {
           if (m.hp <= 0) return false;
           const c = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
-          return Math.hypot(c.x - struckCenter.x, c.y - struckCenter.y) <= 210;
+          return Math.hypot(c.x - struckCenter.x, c.y - struckCenter.y) <= 215;
         });
 
         for (const target of vortexTargets) {
@@ -1364,17 +1443,28 @@ export function triggerBallSpecialEffects(
           if (target.frostArmorActive) {
             target.frostArmorActive = false;
           }
-          shredBossBreakGauge(state, target, 7.0, 1, true);
-          damageMonster(state, target, applyFrostCrownIfFrozen(state, target, solarDmg), {
-            heavyHit: true,
-            isFireDamage: true,
-            isAoE: true,
-          });
+          const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
+          shredBossBreakGauge(state, target, 8.5, 1, true);
+          damageMonster(
+            state,
+            target,
+            applyFrostCrownIfFrozen(
+              state,
+              target,
+              Math.max(1, Math.round(solarDmg * sentinelMult)),
+            ),
+            {
+              heavyHit: true,
+              isFireDamage: true,
+              isAoE: true,
+              attributionSource: 'supernova',
+            },
+          );
         }
         recordInfernoBlastAndMaybeFissure(state);
       } else {
-        const splashDmg = Math.max(1, Math.round(effectiveBallDmg * 0.45 * pyroBurnMult));
-        const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.5 * pyroBurnMult));
+        const splashDmg = Math.max(1, Math.round(effectiveBallDmg * 0.58 * pyroBurnMult));
+        const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.64 * pyroBurnMult));
         if (struck.hp > 0) {
           struck.burnTurns = Math.max(struck.burnTurns, 2);
           struck.burnTickDmg = Math.max(struck.burnTickDmg, burnDot);
@@ -1388,25 +1478,270 @@ export function triggerBallSpecialEffects(
           if (target.frostArmorActive) {
             target.frostArmorActive = false;
           }
-          shredBossBreakGauge(state, target, 2.5, 1, true);
-          damageMonster(state, target, applyFrostCrownIfFrozen(state, target, splashDmg), {
-            isFireDamage: true,
-            isAoE: true,
-          });
+          const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
+          shredBossBreakGauge(state, target, 3.0, 1, true);
+          damageMonster(
+            state,
+            target,
+            applyFrostCrownIfFrozen(
+              state,
+              target,
+              Math.max(1, Math.round(splashDmg * sentinelMult)),
+            ),
+            {
+              isFireDamage: true,
+              isAoE: true,
+              attributionSource: 'supernova',
+            },
+          );
         }
+      }
+      break;
+    }
+
+    case 'frostfire_orb': {
+      const firstBlast = !ball.specialUsed;
+      ball.specialUsed = true;
+      const splashRatio = (firstBlast ? 1.15 : 0.62) * pyroBurnMult;
+      const splashDmg = Math.max(1, Math.round(effectiveBallDmg * splashRatio));
+      const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.58 * pyroBurnMult));
+      const extraFreeze =
+        (state.activePetId === 'ice_dragon' ? 0.12 : 0) +
+        (state.freezeChanceBonus ?? 0) +
+        (hasRunRelic(state, 'relic_frost_crown') ? 0.15 : 0);
+      const chillFreezeChance = Math.min(0.92, (firstBlast ? 0.65 : 0.4) + extraFreeze);
+
+      state.events.push({
+        type: 'vfx_explosion',
+        x: struckCenter.x,
+        y: struckCenter.y,
+        radius: Math.round((state.modifierId === 'lava_ember' ? 175 : 150) * pyroRadiusMult),
+        color: 0x38bdf8,
+      });
+
+      if (struck.hp > 0) {
+        struck.burnTurns = Math.max(struck.burnTurns, 1);
+        struck.burnTickDmg = Math.max(struck.burnTickDmg, burnDot);
+        if (nextRandom(state) < chillFreezeChance) {
+          if (applyFreezeToMonster(state, struck, 1, false, true, false, 'frostfire_orb')) {
+            triggerOverloadOnce(struck);
+          }
+        }
+      }
+
+      const areaTargets = state.monsters.filter(
+        (m) => m.hp > 0 && m.id !== struck.id && isWithinTileRadius(struck, m, 1),
+      );
+      for (const target of areaTargets) {
+        target.burnTurns = Math.max(target.burnTurns, 1);
+        target.burnTickDmg = Math.max(target.burnTickDmg, burnDot);
+        if (target.frostArmorActive) {
+          target.frostArmorActive = false;
+        }
+        shredBossBreakGauge(state, target, firstBlast ? 5.0 : 2.5, 1, true);
+        damageMonster(state, target, applyFrostCrownIfFrozen(state, target, splashDmg), {
+          heavyHit: firstBlast,
+          isFireDamage: true,
+          isAoE: true,
+          attributionSource: 'frostfire_orb',
+        });
+        if (target.hp > 0 && nextRandom(state) < chillFreezeChance) {
+          if (applyFreezeToMonster(state, target, 1, false, true, false, 'frostfire_orb')) {
+            triggerOverloadOnce(target);
+          }
+        }
+      }
+      if (firstBlast) {
+        recordInfernoBlastAndMaybeFissure(state);
+      }
+      break;
+    }
+
+    case 'railgun_pulse': {
+      ball.specialUsed = true;
+      grantStormWarderLaserShield(state);
+      if (struck.hp > 0) {
+        struck.superconductTurns = Math.max(struck.superconductTurns ?? 0, 2);
+        struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
+      }
+      state.events.push({
+        type: 'vfx_laser',
+        x1: BOARD.left,
+        y1: struckCenter.y,
+        x2: BOARD.right,
+        y2: struckCenter.y,
+        isHorizontal: true,
+      });
+
+      const beamRowTop = struck.row;
+      const beamRowBottom = struck.row + struck.gridH - 1;
+      const rowTargets = state.monsters.filter(
+        (m) =>
+          m.hp > 0 &&
+          m.id !== struck.id &&
+          m.row <= beamRowBottom &&
+          m.row + m.gridH - 1 >= beamRowTop,
+      );
+      const beamDmg = Math.max(1, Math.round(effectiveBallDmg * 0.92));
+      for (const target of rowTargets) {
+        target.superconductTurns = Math.max(target.superconductTurns ?? 0, 2);
+        target.paralyzedTurns = Math.max(target.paralyzedTurns ?? 0, 2);
+        const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
+        shredBossBreakGauge(state, target, 3.5, 1, true);
+        damageMonster(
+          state,
+          target,
+          applyFrostCrownIfFrozen(state, target, Math.max(1, Math.round(beamDmg * sentinelMult))),
+          {
+            dirX: preVx >= 0 ? 1 : -1,
+            dirY: 0,
+            heavyHit: true,
+            attributionSource: 'railgun_pulse',
+          },
+        );
+        triggerOverloadOnce(target);
+      }
+
+      const maxChain = (state.modifierId === 'storm_magnet' ? 6 : 4) + coilBonus;
+      const aliveOthers = state.monsters
+        .filter((m) => m.hp > 0 && m.id !== struck.id)
+        .map((m) => {
+          const c = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+          return { m, c, dist: Math.hypot(c.x - struckCenter.x, c.y - struckCenter.y) };
+        })
+        .sort((a, b) => a.dist - b.dist)
+        .slice(0, maxChain);
+
+      const chain: Vec2[] = [{ x: ball.x, y: ball.y }, struckCenter];
+      const shockDmg = Math.max(1, Math.round(effectiveBallDmg * 0.84));
+      if (aliveOthers.length > 0) {
+        for (const item of aliveOthers) {
+          if (item.m.hp <= 0) continue;
+          chain.push(item.c);
+          let targetShock = shockDmg;
+          if (item.m.divineShield) {
+            item.m.divineShield = false;
+            targetShock = Math.round(targetShock * 1.5);
+          }
+          item.m.superconductTurns = Math.max(item.m.superconductTurns ?? 0, 2);
+          item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);
+          const sentinelMult = item.m.kind === 'astral_sentinel' ? 1.6 : 1;
+          shredBossBreakGauge(state, item.m, 4.0, 1);
+          damageMonster(
+            state,
+            item.m,
+            applyFrostCrownIfFrozen(
+              state,
+              item.m,
+              Math.max(1, Math.round(targetShock * sentinelMult)),
+            ),
+            {
+              hitX: item.c.x,
+              hitY: item.c.y,
+              heavyHit: true,
+              attributionSource: 'railgun_pulse',
+            },
+          );
+          triggerOverloadOnce(item.m);
+        }
+      } else if (struck.hp > 0) {
+        const sentinelMult = struck.kind === 'astral_sentinel' ? 1.6 : 1;
+        shredBossBreakGauge(state, struck, 4.0, 1);
+        damageMonster(
+          state,
+          struck,
+          applyFrostCrownIfFrozen(state, struck, Math.max(1, Math.round(shockDmg * sentinelMult))),
+          {
+            hitX: struckCenter.x,
+            hitY: struckCenter.y,
+            attributionSource: 'railgun_pulse',
+          },
+        );
+      }
+      state.events.push({ type: 'vfx_lightning', chain });
+      break;
+    }
+
+    case 'magma_drill': {
+      const firstBlast = !ball.specialUsed;
+      ball.specialUsed = true;
+      const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.72 * pyroBurnMult));
+      const splashDmg = Math.max(
+        1,
+        Math.round(effectiveBallDmg * (firstBlast ? 0.55 : 0.35) * pyroBurnMult),
+      );
+
+      state.events.push({
+        type: 'vfx_explosion',
+        x: struckCenter.x,
+        y: struckCenter.y,
+        radius: Math.round(98 * pyroRadiusMult),
+        color: 0xf97316,
+      });
+
+      if (struck.hp > 0) {
+        struck.burnTurns = Math.max(struck.burnTurns, 3);
+        struck.burnTickDmg = Math.max(struck.burnTickDmg, burnDot);
+      }
+
+      const areaTargets = state.monsters.filter(
+        (m) => m.hp > 0 && m.id !== struck.id && isWithinTileRadius(struck, m, 1),
+      );
+      for (const target of areaTargets) {
+        target.burnTurns = Math.max(target.burnTurns, 2);
+        target.burnTickDmg = Math.max(target.burnTickDmg, burnDot);
+        if (target.frostArmorActive) {
+          target.frostArmorActive = false;
+        }
+        shredBossBreakGauge(state, target, 4.5, 1.8, true);
+        damageMonster(state, target, applyFrostCrownIfFrozen(state, target, splashDmg), {
+          heavyHit: true,
+          isFireDamage: true,
+          isAoE: true,
+          attributionSource: 'magma_drill',
+        });
+      }
+      if (firstBlast) {
+        recordInfernoBlastAndMaybeFissure(state);
       }
       break;
     }
   }
 
+  // ember_pyromancer (Kale) triggers 35% splash ember shock on fire/meteor/frostfire_orb/magma_drill hits
+  if (
+    state.activeMageId === 'ember_pyromancer' &&
+    (ball.kind === 'fire' ||
+      ball.kind === 'meteor' ||
+      ball.kind === 'frostfire_orb' ||
+      ball.kind === 'magma_drill')
+  ) {
+    const emberShockDmg = Math.max(1, Math.round(effectiveBallDmg * 0.35));
+    const emberTargets = state.monsters.filter(
+      (m) => m.hp > 0 && (m.id === struck.id || isWithinTileRadius(struck, m, 1)),
+    );
+    for (const target of emberTargets) {
+      damageMonster(state, target, applyFrostCrownIfFrozen(state, target, emberShockDmg), {
+        isFireDamage: true,
+        isAoE: true,
+        attributionSource: ball.kind,
+      });
+    }
+  }
+
   // tempFrostEnchant from ice_wall adds freeze chance on hit for non-frost balls
-  if (ball.tempFrostEnchant && ball.kind !== 'ice' && ball.kind !== 'blizzard') {
+  if (
+    ball.tempFrostEnchant &&
+    ball.kind !== 'ice' &&
+    ball.kind !== 'blizzard' &&
+    ball.kind !== 'frostfire_orb'
+  ) {
     const extraFreeze =
       (state.activePetId === 'ice_dragon' ? 0.12 : 0) +
       (state.freezeChanceBonus ?? 0) +
       (hasRunRelic(state, 'relic_frost_crown') ? 0.15 : 0);
     if (struck.hp > 0 && nextRandom(state) < Math.min(0.85, 0.45 + extraFreeze)) {
-      if (applyFreezeToMonster(state, struck, 1, false, true)) {
+      if (applyFreezeToMonster(state, struck, 1, false, true, false, 'board_prop')) {
         triggerOverloadOnce(struck);
       }
     }
@@ -1417,7 +1752,9 @@ export function triggerBallSpecialEffects(
     ball.tempFireEnchant &&
     ball.kind !== 'fire' &&
     ball.kind !== 'meteor' &&
-    ball.kind !== 'supernova'
+    ball.kind !== 'supernova' &&
+    ball.kind !== 'frostfire_orb' &&
+    ball.kind !== 'magma_drill'
   ) {
     const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.4 * pyroBurnMult));
     const splashDmg = Math.max(1, Math.round(effectiveBallDmg * 0.35 * pyroBurnMult));
@@ -1438,6 +1775,7 @@ export function triggerBallSpecialEffects(
       damageMonster(state, target, applyFrostCrownIfFrozen(state, target, splashDmg), {
         isFireDamage: true,
         isAoE: true,
+        attributionSource: 'board_prop',
       });
     }
   }
@@ -1650,7 +1988,12 @@ export function stepSingleBallCCD(
             1,
             Math.round(0.85 * state.baseBallAtk * state.atkMultiplier),
           );
-          damageMonster(state, closestMonster, bracerDmg, { hitX: mc.x, hitY: mc.y });
+          closestMonster.paralyzedTurns = Math.max(closestMonster.paralyzedTurns ?? 0, 2);
+          damageMonster(state, closestMonster, bracerDmg, {
+            hitX: mc.x,
+            hitY: mc.y,
+            attributionSource: 'relic_proc',
+          });
         }
       }
 
@@ -1737,6 +2080,7 @@ export function stepSingleBallCCD(
       const isPiercingBall =
         ball.kind === 'drill' ||
         ball.kind === 'god_lance' ||
+        ball.kind === 'magma_drill' ||
         Boolean(state.overchargePierceCrit) ||
         Boolean(ball.topReboundPrimed && preVy > 0);
 
@@ -1747,13 +2091,18 @@ export function stepSingleBallCCD(
       const reactionBonus = Math.max(0, state.reactionDamageBonus ?? 0);
 
       let dynamicBallMult = 1.0;
+      if (state.activeMageId === 'arcane_apprentice' && state.mageStars >= 3) {
+        dynamicBallMult *= 1.18;
+      }
       if (state.activeMageId === 'storm_warder' && state.heroShield > 0) {
         const isBeamOrLightning =
           ball.kind === 'laser_h' ||
           ball.kind === 'laser_v' ||
           ball.kind === 'cross_laser' ||
           ball.kind === 'lightning' ||
-          ball.kind === 'blizzard';
+          ball.kind === 'blizzard' ||
+          ball.kind === 'railgun_pulse' ||
+          ball.kind === 'supernova';
         if (state.mageStars >= 2) {
           dynamicBallMult *= 1.18;
           if (isBeamOrLightning) {
@@ -1773,24 +2122,31 @@ export function stepSingleBallCCD(
         ball.kind === 'fire' ||
         ball.kind === 'meteor' ||
         ball.kind === 'supernova' ||
+        ball.kind === 'frostfire_orb' ||
+        ball.kind === 'magma_drill' ||
         Boolean(ball.tempFireEnchant);
       const isLaserOrVoid =
         ball.kind === 'laser_h' ||
         ball.kind === 'laser_v' ||
         ball.kind === 'cross_laser' ||
-        ball.kind === 'blackhole';
+        ball.kind === 'blackhole' ||
+        ball.kind === 'supernova' ||
+        ball.kind === 'railgun_pulse';
       const hadBounceBeforeHit = ball.bounces >= 1;
 
-      const triggersMelt = wasFrozen && isFireBall;
+      const triggersMelt = (wasFrozen && isFireBall) || ball.kind === 'frostfire_orb';
       const triggersSuperconduct =
-        wasFrozen && (ball.kind === 'lightning' || ball.kind === 'blizzard');
+        (wasFrozen && (ball.kind === 'lightning' || ball.kind === 'blizzard')) ||
+        (ball.kind === 'railgun_pulse' && (wasFrozen || !ball.specialUsed));
       const triggersSwirl =
         wasBurning &&
         (ball.kind === 'blackhole' ||
           ball.kind === 'split' ||
           ball.kind === 'laser_h' ||
           ball.kind === 'laser_v' ||
-          ball.kind === 'cross_laser');
+          ball.kind === 'cross_laser' ||
+          ball.kind === 'supernova' ||
+          ball.kind === 'frostfire_orb');
 
       if (triggersSuperconduct && m.stoneSkinActive) {
         m.stoneSkinActive = false;
@@ -1802,17 +2158,26 @@ export function stepSingleBallCCD(
       const isCh1Prologue = state.mode === 'campaign' && state.chapterId === 1;
       const flankBonus = state.flankDamageBonus ?? 0;
 
-      // Lightning, blizzard, or superconduct strips divineShield first and grants a 1.5x shock bonus
+      // Lightning, blizzard, railgun_pulse, or superconduct strips divineShield first and grants a 1.5x shock bonus
       if (
         m.divineShield &&
-        (ball.kind === 'lightning' || ball.kind === 'blizzard' || triggersSuperconduct)
+        (ball.kind === 'lightning' ||
+          ball.kind === 'blizzard' ||
+          ball.kind === 'railgun_pulse' ||
+          triggersSuperconduct)
       ) {
         m.divineShield = false;
         dmg *= 1.5;
       }
 
       // Direct fire ball multipliers (ember_pyromancer / inferno_core 2pc) and relic_frost_crown bonus vs frozen
-      if (ball.kind === 'fire' || ball.kind === 'meteor' || ball.kind === 'supernova') {
+      if (
+        ball.kind === 'fire' ||
+        ball.kind === 'meteor' ||
+        ball.kind === 'supernova' ||
+        ball.kind === 'frostfire_orb' ||
+        ball.kind === 'magma_drill'
+      ) {
         if (state.activeMageId === 'ember_pyromancer') {
           dmg *= 1.25;
         }
@@ -1820,7 +2185,7 @@ export function stepSingleBallCCD(
           dmg *= 1.22;
         }
       }
-      if (wasFrozen && hasRunRelic(state, 'relic_frost_crown')) {
+      if ((wasFrozen || ball.kind === 'frostfire_orb') && hasRunRelic(state, 'relic_frost_crown')) {
         dmg *= 1.3;
       }
 
@@ -1874,7 +2239,7 @@ export function stepSingleBallCCD(
         }
       }
 
-      // astral_sentinel alternates phase parity: odd hits or laser/blackhole deal 1.6x, even hits deal 0.45x
+      // astral_sentinel alternates phase parity: odd hits or laser/void/supernova/railgun deal 1.6x, even hits deal 0.45x
       if (m.kind === 'astral_sentinel') {
         m.phaseParityHits = (m.phaseParityHits ?? 0) + 1;
         if (m.phaseParityHits % 2 === 1 || isLaserOrVoid) {
@@ -1891,11 +2256,26 @@ export function stepSingleBallCCD(
         ball.x += (preVx / (Math.hypot(preVx, preVy) || 1)) * 0.5;
         ball.y += (preVy / (Math.hypot(preVx, preVy) || 1)) * 0.5;
       } else if (ball.kind === 'god_lance') {
-        dmg *= m.isBoss || m.isMiniBoss ? 2.2 : 1.25;
+        dmg *= m.isBoss || m.isMiniBoss ? 2.8 : 1.6;
+        ball.piercedIds.add(m.id);
+        ball.x += (preVx / (Math.hypot(preVx, preVy) || 1)) * 0.5;
+        ball.y += (preVy / (Math.hypot(preVx, preVy) || 1)) * 0.5;
+      } else if (ball.kind === 'magma_drill') {
+        dmg *= 1.52;
         ball.piercedIds.add(m.id);
         ball.x += (preVx / (Math.hypot(preVx, preVy) || 1)) * 0.5;
         ball.y += (preVy / (Math.hypot(preVx, preVy) || 1)) * 0.5;
       } else {
+        if (
+          ball.kind === 'blizzard' ||
+          ball.kind === 'meteor' ||
+          ball.kind === 'cross_laser' ||
+          ball.kind === 'supernova' ||
+          ball.kind === 'frostfire_orb' ||
+          ball.kind === 'railgun_pulse'
+        ) {
+          dmg *= 1.28;
+        }
         const push = Math.max(0.2, hit.pushOut ?? 0.2);
         ball.x += hit.nx * push;
         ball.y += hit.ny * push;
@@ -1961,21 +2341,28 @@ export function stepSingleBallCCD(
         ball.kind === 'meteor' ||
         ball.kind === 'blackhole' ||
         ball.kind === 'supernova' ||
+        ball.kind === 'frostfire_orb' ||
+        ball.kind === 'railgun_pulse' ||
+        ball.kind === 'magma_drill' ||
         triggersMelt ||
         triggersSuperconduct ||
         triggersSwirl;
       const dragonBreakMult = ball.isRelicDragonShot ? 2.0 : 1.0;
+      const magmaDrillBreakMult = ball.kind === 'magma_drill' ? 1.8 : 1.0;
       shredBossBreakGauge(
         state,
         m,
         2.0,
-        (hasHeavyBreakModifier ? 2.2 : 1.0) * dragonBreakMult,
+        (hasHeavyBreakModifier ? 2.2 : 1.0) * dragonBreakMult * magmaDrillBreakMult,
       );
 
-      // Melt reaction: fire hit on frozen target multiplies hit by 1.8 * (1 + reactionBonus) and clears freeze after hit
+      // Melt reaction: fire hit on frozen target (1.8x) or frostfire_orb (guaranteed 2.0x)
+      let meltReactionShare = 0;
       if (triggersMelt) {
         const preMelt = dmg;
-        dmg *= 1.8 * (1 + reactionBonus);
+        const baseMeltMult = ball.kind === 'frostfire_orb' ? 2.0 : 1.8;
+        dmg *= baseMeltMult * (1 + reactionBonus);
+        meltReactionShare = dmg > 0 ? Math.max(0, (dmg - preMelt) / dmg) : 0;
         state.events.push({
           type: 'elemental_reaction',
           reaction: 'melt',
@@ -1991,7 +2378,9 @@ export function stepSingleBallCCD(
         ball.kind === 'fire' ||
         ball.kind === 'meteor' ||
         ball.kind === 'blackhole' ||
-        ball.kind === 'supernova';
+        ball.kind === 'supernova' ||
+        ball.kind === 'frostfire_orb' ||
+        ball.kind === 'magma_drill';
       damageMonster(state, m, dmg, {
         hitX: ball.x,
         hitY: ball.y,
@@ -2003,11 +2392,16 @@ export function stepSingleBallCCD(
         isStoneReduced,
         isFireDamage: isFireBall,
         isAoE: isDirectAoEBall,
+        attributionSource: ball.kind,
+        meltReactionShare,
         heavyHit:
           triggersMelt ||
           Boolean(ball.isRelicDragonShot) ||
           ball.kind === 'drill' ||
           ball.kind === 'god_lance' ||
+          ball.kind === 'magma_drill' ||
+          ball.kind === 'frostfire_orb' ||
+          ball.kind === 'railgun_pulse' ||
           ball.kind === 'blackhole' ||
           ball.kind === 'supernova',
       });
@@ -2039,6 +2433,7 @@ export function stepSingleBallCCD(
         (m.superconductTurns ?? 0) > 0 ||
         ball.kind === 'lightning' ||
         ball.kind === 'blizzard' ||
+        ball.kind === 'railgun_pulse' ||
         (m.bossStunnedTurns ?? 0) > 0
       ) {
         triggerOverloadOnce(m);
@@ -2061,6 +2456,7 @@ export function stepSingleBallCCD(
           shredBossBreakGauge(state, other, 3.0, 1);
           damageMonster(state, other, applyFrostCrownIfFrozen(state, other, dragonSplash), {
             heavyHit: true,
+            attributionSource: 'relic_proc',
           });
         }
       }
@@ -2079,7 +2475,9 @@ export function stepSingleBallCCD(
           (other) => other.hp > 0 && other.id !== m.id && isWithinTileRadius(m, other, 1),
         );
         for (const other of frostSplashTargets) {
-          damageMonster(state, other, applyFrostCrownIfFrozen(state, other, shardDmg));
+          damageMonster(state, other, applyFrostCrownIfFrozen(state, other, shardDmg), {
+            attributionSource: 'relic_proc',
+          });
         }
       }
 
@@ -2088,6 +2486,7 @@ export function stepSingleBallCCD(
         const scDmg = Math.max(1, Math.round(effectiveBallDmg * 0.35 * (1 + reactionBonus)));
         if (m.hp > 0) {
           m.superconductTurns = Math.max(m.superconductTurns ?? 0, 2);
+          m.paralyzedTurns = Math.max(m.paralyzedTurns ?? 0, 2);
         }
         state.events.push({
           type: 'elemental_reaction',
@@ -2105,6 +2504,7 @@ export function stepSingleBallCCD(
             other.stoneSkinActive = false;
           }
           other.superconductTurns = Math.max(other.superconductTurns ?? 0, 2);
+          other.paralyzedTurns = Math.max(other.paralyzedTurns ?? 0, 2);
           shredBossBreakGauge(state, other, 3.0, 1);
           if (other.id !== m.id) {
             const oc = gridCellCenter(other.col, other.row, other.gridW, other.gridH);
@@ -2112,11 +2512,13 @@ export function stepSingleBallCCD(
               hitX: oc.x,
               hitY: oc.y,
               heavyHit: true,
+              attributionSource: 'reaction_superconduct',
             });
           } else if (other.hp > 0) {
             damageMonster(state, other, applyFrostCrownIfFrozen(state, other, scDmg), {
               hitX: mCenter.x,
               hitY: mCenter.y,
+              attributionSource: 'reaction_superconduct',
             });
           }
           triggerOverloadOnce(other);
@@ -2139,6 +2541,7 @@ export function stepSingleBallCCD(
             hitX: mCenter.x,
             hitY: mCenter.y,
             heavyHit: true,
+            attributionSource: 'reaction_swirl',
           });
         }
 
@@ -2209,10 +2612,11 @@ export function spawnSingleLaunchBall(state: CombatRunState, kind: BallKind): vo
   const isFirstOrLast =
     launchedIdx === 0 || launchedIdx === Math.max(0, counters.totalInVolley - 1);
   const isDragonShot = isFirstOrLast && hasRelicGear(state, 'relic_staff_eternal');
+  const ballRadius = isDragonShot ? 16 : BOARD.ballRadius;
 
   const originX = Math.max(
-    BOARD.left + BOARD.ballRadius + 4,
-    Math.min(BOARD.right - BOARD.ballRadius - 4, state.heroX),
+    BOARD.left + ballRadius + 2,
+    Math.min(BOARD.right - ballRadius - 2, state.heroX),
   );
   const originY = BOARD.heroY - LAUNCH_ORIGIN_OFFSET_Y;
 
@@ -2233,7 +2637,7 @@ export function spawnSingleLaunchBall(state: CombatRunState, kind: BallKind): vo
     y: originY,
     vx: state.launchAimDir.x * BALL_SPEED,
     vy: state.launchAimDir.y * BALL_SPEED,
-    radius: isDragonShot ? 16 : BOARD.ballRadius,
+    radius: ballRadius,
     damage: dmg,
     bounces: 0,
     shallowWallHits: 0,
@@ -2245,11 +2649,11 @@ export function spawnSingleLaunchBall(state: CombatRunState, kind: BallKind): vo
     active: true,
   });
 
-  // arcane_apprentice ★3 spawns a 55% damage mini echo ball on every 5th ball launched in a volley
+  // arcane_apprentice ★3 spawns a 40% damage mini echo ball on every 8th ball launched in a volley
   if (
     state.activeMageId === 'arcane_apprentice' &&
     state.mageStars >= 3 &&
-    (launchedIdx + 1) % 5 === 0
+    (launchedIdx + 1) % 8 === 0
   ) {
     const activeCount = state.balls.reduce((acc, b) => acc + (b.active ? 1 : 0), 0);
     if (activeCount + state.launchQueue.length < MAX_ACTIVE_BALLS_CAP) {
@@ -2264,7 +2668,7 @@ export function spawnSingleLaunchBall(state: CombatRunState, kind: BallKind): vo
         vx: Math.cos(echoAngle) * BALL_SPEED,
         vy: Math.sin(echoAngle) * BALL_SPEED,
         radius: 9,
-        damage: Math.max(1, Math.round(baseDmg * 0.55)),
+        damage: Math.max(1, Math.round(baseDmg * 0.4)),
         bounces: 0,
         shallowWallHits: 0,
         specialUsed: true,
@@ -2286,18 +2690,388 @@ export function spawnSingleLaunchBall(state: CombatRunState, kind: BallKind): vo
   });
 }
 
-export function computeAimPreview(state: CombatRunState, rawAimVec: Vec2): AimLinePreview {
+function pointToSegmentDistancePreview(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq <= 1e-9) {
+    return Math.hypot(px - ax, py - ay);
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+  return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
+}
+
+const EMPTY_PIERCED_SET = new Set<string>();
+
+interface PreviewPassThroughCapture {
+  prop: BoardPropEntity;
+  outProp?: BoardPropEntity;
+  tCapture: number;
+  capturePt: Vec2;
+}
+
+export function computeAimPreview(
+  state: CombatRunState,
+  rawAimVec: Vec2,
+): AimLinePreview & {
+  secondaryRays: AimSecondaryRay[];
+  aoeCells: AimAoeHighlightCell[];
+} {
+  const previewRadius = state.activeRelicGearIds?.includes('relic_staff_eternal')
+    ? 16
+    : BOARD.ballRadius;
   const origin: Vec2 = {
     x: Math.max(
-      BOARD.left + BOARD.ballRadius + 2,
-      Math.min(BOARD.right - BOARD.ballRadius - 2, state.heroX),
+      BOARD.left + previewRadius + 2,
+      Math.min(BOARD.right - previewRadius - 2, state.heroX),
     ),
     y: BOARD.heroY - LAUNCH_ORIGIN_OFFSET_Y,
   };
   const aimDir = normalizeAimVector(rawAimVec);
   const segments: Vec2[] = [origin];
-  const emptyPierced = new Set<string>();
+  const secondaryRays: AimSecondaryRay[] = [];
+  const aoeCells: AimAoeHighlightCell[] = [];
   const props = state.props ?? [];
+
+  let hasCaptureProps = false;
+  let hasCloneOrGravity = false;
+  for (let i = 0; i < props.length; i += 1) {
+    const p = props[i]!;
+    if (p.hp <= 0) continue;
+    if (p.kind === 'portal_in' || p.kind === 'gravity_well') {
+      hasCaptureProps = true;
+    }
+    if (p.kind === 'clone_gate' || p.kind === 'gravity_well') {
+      hasCloneOrGravity = true;
+    }
+  }
+
+  let seenAoeKeys: Set<string> | null = null;
+  let seenRayProps: Set<string> | null = null;
+  let hitSolidProps: Set<BoardPropEntity> | null = null;
+
+  const addAoeCell = (col: number, row: number, kind: AimAoeHighlightCell['kind']): void => {
+    if (col < 0 || col > 5 || row < 0 || row > 7) return;
+    if (!seenAoeKeys) seenAoeKeys = new Set<string>();
+    const key = `${col}_${row}_${kind}`;
+    if (!seenAoeKeys.has(key)) {
+      seenAoeKeys.add(key);
+      aoeCells.push({ col, row, kind });
+    }
+  };
+
+  const addHitSolidProp = (prop: BoardPropEntity): void => {
+    if (prop.kind !== 'powder_keg' && prop.kind !== 'star_mirror') return;
+    if (!hitSolidProps) hitSolidProps = new Set<BoardPropEntity>();
+    hitSolidProps.add(prop);
+  };
+
+  const findEarliestSegmentCapture = (
+    segA: Vec2,
+    segB: Vec2,
+  ): PreviewPassThroughCapture | null => {
+    if (!hasCaptureProps) return null;
+    const abx = segB.x - segA.x;
+    const aby = segB.y - segA.y;
+    const abLenSq = abx * abx + aby * aby;
+    let earliest: PreviewPassThroughCapture | null = null;
+
+    for (let i = 0; i < props.length; i += 1) {
+      const prop = props[i]!;
+      if (prop.hp <= 0) continue;
+      if (prop.kind !== 'portal_in' && prop.kind !== 'gravity_well') continue;
+
+      let outProp: BoardPropEntity | undefined;
+      if (prop.kind === 'portal_in') {
+        outProp =
+          (prop.linkedPropId
+            ? props.find((p) => p.id === prop.linkedPropId && p.hp > 0)
+            : undefined) ?? props.find((p) => p.kind === 'portal_out' && p.hp > 0);
+        if (!outProp) continue;
+      }
+
+      const pCenter = gridCellCenter(prop.col, prop.row, 1, 1);
+      const projT =
+        abLenSq > 1e-9
+          ? Math.max(
+              0,
+              Math.min(
+                1,
+                ((pCenter.x - segA.x) * abx + (pCenter.y - segA.y) * aby) / abLenSq,
+              ),
+            )
+          : 0;
+      const closestX = segA.x + abx * projT;
+      const closestY = segA.y + aby * projT;
+      const dist = Math.hypot(pCenter.x - closestX, pCenter.y - closestY);
+      const captureRadius = isCellOccupiedByMonster(state.monsters, prop.col, prop.row)
+        ? BOARD.tileSize * 0.5 + previewRadius + 4
+        : PASS_THROUGH_PROP_RADIUS;
+
+      if (dist <= captureRadius) {
+        if (!earliest || projT < earliest.tCapture) {
+          earliest = {
+            prop,
+            outProp,
+            tCapture: projT,
+            capturePt: { x: closestX, y: closestY },
+          };
+        }
+      }
+    }
+
+    return earliest;
+  };
+
+  const handleSegmentCapture = (capture: PreviewPassThroughCapture): void => {
+    const { prop, outProp, capturePt } = capture;
+    if (!seenRayProps) seenRayProps = new Set<string>();
+    seenRayProps.add(prop.id);
+
+    if (prop.kind === 'portal_in' && outProp) {
+      const { exitCol, outCenter } = resolvePortalExitTarget(
+        state.monsters,
+        outProp,
+        previewRadius,
+      );
+      const horizSign = exitCol >= 3 ? -1 : 1;
+      const rad = (52 * Math.PI) / 180;
+      const exitLen = 260;
+      const exitDx = horizSign * Math.cos(rad) * exitLen;
+      const exitDy = Math.sin(rad) * exitLen;
+      const exitHit = findEarliestCollision(
+        state.monsters,
+        props,
+        outCenter.x,
+        outCenter.y,
+        exitDx,
+        exitDy,
+        previewRadius,
+        EMPTY_PIERCED_SET,
+      );
+      let exitTo: Vec2;
+      if (exitHit) {
+        if (exitHit.kind === 'prop' && exitHit.prop) {
+          addHitSolidProp(exitHit.prop);
+        }
+        const exitPush =
+          exitHit.kind === 'wall_left' ||
+          exitHit.kind === 'wall_right' ||
+          exitHit.kind === 'wall_top'
+            ? 0.15
+            : Math.max(0.2, exitHit.pushOut ?? 0.2);
+        exitTo = {
+          x: outCenter.x + exitDx * exitHit.t + exitHit.nx * exitPush,
+          y: outCenter.y + exitDy * exitHit.t + exitHit.ny * exitPush,
+        };
+      } else {
+        exitTo = {
+          x: outCenter.x + exitDx,
+          y: outCenter.y + exitDy,
+        };
+      }
+      secondaryRays.push({
+        from: outCenter,
+        to: exitTo,
+        kind: 'portal_exit',
+      });
+    } else if (prop.kind === 'gravity_well') {
+      addAoeCell(prop.col, prop.row, 'gravity_well');
+      let bestTarget: MonsterEntity | null = null;
+      let bestScore = Infinity;
+      for (const m of state.monsters) {
+        if (m.hp <= 0) continue;
+        const mc = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+        const d = Math.hypot(mc.x - capturePt.x, mc.y - capturePt.y);
+        let weight = 1.0;
+        if (m.isBoss || m.isMiniBoss) {
+          weight = 2.0;
+        } else if (m.row >= 5 || (m.isRanged && m.actionCd <= 1) || m.isElite) {
+          weight = 1.6;
+        } else if (m.isHealer) {
+          weight = 1.4;
+        }
+        const score = d / weight;
+        if (score < bestScore) {
+          bestScore = score;
+          bestTarget = m;
+        }
+      }
+      if (bestTarget) {
+        const mc = gridCellCenter(
+          bestTarget.col,
+          bestTarget.row,
+          bestTarget.gridW,
+          bestTarget.gridH,
+        );
+        const dx = mc.x - capturePt.x;
+        const dy = mc.y - capturePt.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 1e-3) {
+          let nvx = dx / d;
+          let nvy = dy / d;
+          const minVy = 0.22;
+          if (Math.abs(nvy) < minVy) {
+            const signY = nvy >= 0 ? 1 : -1;
+            nvy = signY * minVy;
+            const horizMag = Math.sqrt(Math.max(0, 1 - nvy * nvy));
+            nvx = (nvx >= 0 ? 1 : -1) * horizMag;
+          }
+          if (capturePt.y <= BOARD.top + previewRadius + 1 && nvy < 0) {
+            nvy = Math.abs(nvy);
+          }
+          if (capturePt.x <= BOARD.left + previewRadius + 1 && nvx < 0) {
+            nvx = Math.abs(nvx);
+          } else if (capturePt.x >= BOARD.right - previewRadius - 1 && nvx > 0) {
+            nvx = -Math.abs(nvx);
+          }
+          const norm = Math.hypot(nvx, nvy) || 1;
+          const defDx = (nvx / norm) * 220;
+          const defDy = (nvy / norm) * 220;
+          const defHit = findEarliestCollision(
+            state.monsters,
+            props,
+            capturePt.x,
+            capturePt.y,
+            defDx,
+            defDy,
+            previewRadius,
+            EMPTY_PIERCED_SET,
+          );
+          let defTo: Vec2;
+          if (defHit) {
+            if (defHit.kind === 'prop' && defHit.prop) {
+              addHitSolidProp(defHit.prop);
+            }
+            const defPush =
+              defHit.kind === 'wall_left' ||
+              defHit.kind === 'wall_right' ||
+              defHit.kind === 'wall_top'
+                ? 0.15
+                : Math.max(0.2, defHit.pushOut ?? 0.2);
+            defTo = {
+              x: capturePt.x + defDx * defHit.t + defHit.nx * defPush,
+              y: capturePt.y + defDy * defHit.t + defHit.ny * defPush,
+            };
+          } else {
+            defTo = {
+              x: capturePt.x + defDx,
+              y: capturePt.y + defDy,
+            };
+          }
+          secondaryRays.push({
+            from: capturePt,
+            to: defTo,
+            kind: 'clone_split',
+          });
+        }
+      }
+    }
+  };
+
+  const populatePropPreviewOverlays = (): void => {
+    if (props.length === 0) return;
+
+    if (hasCloneOrGravity) {
+      for (let i = 0; i < segments.length - 1; i += 1) {
+        const segA = segments[i]!;
+        const segB = segments[i + 1]!;
+        const segDx = segB.x - segA.x;
+        const segDy = segB.y - segA.y;
+        const segAngle = Math.atan2(segDy, segDx);
+
+        for (let pIdx = 0; pIdx < props.length; pIdx += 1) {
+          const prop = props[pIdx]!;
+          if (prop.hp <= 0) continue;
+          if (prop.kind !== 'clone_gate' && prop.kind !== 'gravity_well') continue;
+          if (seenRayProps?.has(prop.id)) continue;
+
+          const pCenter = gridCellCenter(prop.col, prop.row, 1, 1);
+          const dist = pointToSegmentDistancePreview(
+            pCenter.x,
+            pCenter.y,
+            segA.x,
+            segA.y,
+            segB.x,
+            segB.y,
+          );
+
+          if (prop.kind === 'clone_gate') {
+            if (dist <= PASS_THROUGH_PROP_RADIUS) {
+              if (!seenRayProps) seenRayProps = new Set<string>();
+              seenRayProps.add(prop.id);
+              for (const degOffset of [-10, 10] as const) {
+                const rad = segAngle + (degOffset * Math.PI) / 180;
+                const cloneDx = Math.cos(rad) * 200;
+                const cloneDy = Math.sin(rad) * 200;
+                const cloneHit = findEarliestCollision(
+                  state.monsters,
+                  props,
+                  pCenter.x,
+                  pCenter.y,
+                  cloneDx,
+                  cloneDy,
+                  previewRadius,
+                  EMPTY_PIERCED_SET,
+                );
+                let cloneTo: Vec2;
+                if (cloneHit) {
+                  if (cloneHit.kind === 'prop' && cloneHit.prop) {
+                    addHitSolidProp(cloneHit.prop);
+                  }
+                  cloneTo = {
+                    x: pCenter.x + cloneDx * cloneHit.t,
+                    y: pCenter.y + cloneDy * cloneHit.t,
+                  };
+                } else {
+                  cloneTo = {
+                    x: pCenter.x + cloneDx,
+                    y: pCenter.y + cloneDy,
+                  };
+                }
+                secondaryRays.push({
+                  from: pCenter,
+                  to: cloneTo,
+                  kind: 'clone_split',
+                });
+              }
+            }
+          } else if (prop.kind === 'gravity_well') {
+            const gwRadius = isCellOccupiedByMonster(state.monsters, prop.col, prop.row)
+              ? BOARD.tileSize * 0.5 + previewRadius + 4
+              : PASS_THROUGH_PROP_RADIUS;
+            if (dist <= gwRadius) {
+              addAoeCell(prop.col, prop.row, 'gravity_well');
+            }
+          }
+        }
+      }
+    }
+
+    if (hitSolidProps) {
+      for (const prop of hitSolidProps) {
+        if (prop.hp <= 0) continue;
+        if (prop.kind === 'powder_keg') {
+          for (let r = Math.max(0, prop.row - 1); r <= Math.min(7, prop.row + 1); r += 1) {
+            for (let c = Math.max(0, prop.col - 1); c <= Math.min(5, prop.col + 1); c += 1) {
+              addAoeCell(c, r, 'powder_keg');
+            }
+          }
+        } else if (prop.kind === 'star_mirror') {
+          for (let c = 0; c <= 5; c += 1) {
+            addAoeCell(c, prop.row, 'star_mirror');
+          }
+        }
+      }
+    }
+  };
 
   const maxPrimaryDist = 1400;
   const hit1 = findEarliestCollision(
@@ -2307,40 +3081,99 @@ export function computeAimPreview(state: CombatRunState, rawAimVec: Vec2): AimLi
     origin.y,
     aimDir.x * maxPrimaryDist,
     aimDir.y * maxPrimaryDist,
-    BOARD.ballRadius,
-    emptyPierced,
+    previewRadius,
+    EMPTY_PIERCED_SET,
   );
 
   if (!hit1) {
-    segments.push({
-      x: origin.x + aimDir.x * 420,
-      y: origin.y + aimDir.y * 420,
-    });
-    return { origin, aimDir, segments };
+    const fallbackEnd: Vec2 = {
+      x: origin.x + aimDir.x * 620,
+      y: origin.y + aimDir.y * 620,
+    };
+    const cap0 = hasCaptureProps ? findEarliestSegmentCapture(origin, fallbackEnd) : null;
+    if (cap0) {
+      segments.push(cap0.capturePt);
+      handleSegmentCapture(cap0);
+    } else {
+      segments.push(fallbackEnd);
+    }
+    populatePropPreviewOverlays();
+    return { origin, aimDir, segments, secondaryRays, aoeCells };
   }
 
+  const push1 = hit1.kind === 'wall_left' || hit1.kind === 'wall_right' || hit1.kind === 'wall_top'
+    ? 0.15
+    : Math.max(0.2, hit1.pushOut ?? 0.2);
   let curPt: Vec2 = {
-    x: origin.x + aimDir.x * maxPrimaryDist * hit1.t + hit1.nx * 0.2,
-    y: origin.y + aimDir.y * maxPrimaryDist * hit1.t + hit1.ny * 0.2,
+    x: origin.x + aimDir.x * maxPrimaryDist * hit1.t + hit1.nx * push1,
+    y: origin.y + aimDir.y * maxPrimaryDist * hit1.t + hit1.ny * push1,
   };
+  const cap1 = hasCaptureProps ? findEarliestSegmentCapture(origin, curPt) : null;
+  if (cap1) {
+    segments.push(cap1.capturePt);
+    handleSegmentCapture(cap1);
+    populatePropPreviewOverlays();
+    return { origin, aimDir, segments, secondaryRays, aoeCells };
+  }
+
+  if (hit1.kind === 'prop' && hit1.prop) {
+    addHitSolidProp(hit1.prop);
+  }
   segments.push(curPt);
 
   const extraBounces = MAGE_HERO_META[state.activeMageId]?.aimExtraBounces ?? 0;
-  const totalBounceSegs = 1 + Math.max(0, extraBounces);
-  let curDir: Vec2 = { x: aimDir.x, y: aimDir.y };
+  const totalBounceSegs = 2 + Math.max(0, extraBounces);
+  const previewSimBall: SimBall = {
+    id: getCounters(state).nextBallId,
+    kind: 'normal',
+    isMiniClone: false,
+    x: curPt.x,
+    y: curPt.y,
+    vx: aimDir.x * BALL_SPEED,
+    vy: aimDir.y * BALL_SPEED,
+    radius: previewRadius,
+    damage: 1,
+    bounces: 0,
+    shallowWallHits: 0,
+    specialUsed: false,
+    piercedIds: EMPTY_PIERCED_SET,
+    returning: false,
+    active: true,
+  };
   let lastHit: SweptHit | null = hit1;
 
   for (let b = 0; b < totalBounceSegs; b += 1) {
     if (!lastHit || lastHit.kind === 'floor') break;
 
-    const dot = curDir.x * lastHit.nx + curDir.y * lastHit.ny;
-    const rx = curDir.x - 2 * dot * lastHit.nx;
-    const ry = curDir.y - 2 * dot * lastHit.ny;
-    const norm = Math.hypot(rx, ry) || 1;
-    curDir = { x: rx / norm, y: ry / norm };
+    previewSimBall.x = curPt.x;
+    previewSimBall.y = curPt.y;
+    const dot = previewSimBall.vx * lastHit.nx + previewSimBall.vy * lastHit.ny;
+    if (dot < 0) {
+      previewSimBall.vx -= 2 * dot * lastHit.nx;
+      previewSimBall.vy -= 2 * dot * lastHit.ny;
+    }
+    const preSpeed = Math.hypot(previewSimBall.vx, previewSimBall.vy) || 1;
+    previewSimBall.vx = (previewSimBall.vx / preSpeed) * BALL_SPEED;
+    previewSimBall.vy = (previewSimBall.vy / preSpeed) * BALL_SPEED;
+    previewSimBall.bounces += 1;
+
+    applyShallowBounceGuard(previewSimBall);
+    if (
+      lastHit.kind === 'wall_top' ||
+      lastHit.kind === 'prop' ||
+      (lastHit.kind === 'monster' && lastHit.ny < -0.65)
+    ) {
+      applyVerticalColumnGuard(previewSimBall);
+    }
+
+    const dirNorm = Math.hypot(previewSimBall.vx, previewSimBall.vy) || 1;
+    const curDir: Vec2 = {
+      x: previewSimBall.vx / dirNorm,
+      y: previewSimBall.vy / dirNorm,
+    };
 
     const isFinalBounceSeg = b === totalBounceSegs - 1;
-    const segLen = isFinalBounceSeg ? 240 : 1150;
+    const segLen = isFinalBounceSeg ? 620 : 1150;
 
     const nextHit = findEarliestCollision(
       state.monsters,
@@ -2349,27 +3182,49 @@ export function computeAimPreview(state: CombatRunState, rawAimVec: Vec2): AimLi
       curPt.y,
       curDir.x * segLen,
       curDir.y * segLen,
-      BOARD.ballRadius,
-      emptyPierced,
+      previewRadius,
+      EMPTY_PIERCED_SET,
     );
 
     if (nextHit) {
-      curPt = {
-        x: curPt.x + curDir.x * segLen * nextHit.t + nextHit.nx * 0.2,
-        y: curPt.y + curDir.y * segLen * nextHit.t + nextHit.ny * 0.2,
+      const nextPush =
+        nextHit.kind === 'wall_left' || nextHit.kind === 'wall_right' || nextHit.kind === 'wall_top'
+          ? 0.15
+          : Math.max(0.2, nextHit.pushOut ?? 0.2);
+      const nextPt: Vec2 = {
+        x: curPt.x + curDir.x * segLen * nextHit.t + nextHit.nx * nextPush,
+        y: curPt.y + curDir.y * segLen * nextHit.t + nextHit.ny * nextPush,
       };
+      const capB = hasCaptureProps ? findEarliestSegmentCapture(curPt, nextPt) : null;
+      if (capB) {
+        segments.push(capB.capturePt);
+        handleSegmentCapture(capB);
+        break;
+      }
+      if (nextHit.kind === 'prop' && nextHit.prop) {
+        addHitSolidProp(nextHit.prop);
+      }
+      curPt = nextPt;
       segments.push(curPt);
       lastHit = nextHit;
     } else {
-      segments.push({
+      const fallbackPt: Vec2 = {
         x: curPt.x + curDir.x * segLen,
         y: curPt.y + curDir.y * segLen,
-      });
+      };
+      const capB = hasCaptureProps ? findEarliestSegmentCapture(curPt, fallbackPt) : null;
+      if (capB) {
+        segments.push(capB.capturePt);
+        handleSegmentCapture(capB);
+        break;
+      }
+      segments.push(fallbackPt);
       lastHit = null;
     }
   }
 
-  return { origin, aimDir, segments };
+  populatePropPreviewOverlays();
+  return { origin, aimDir, segments, secondaryRays, aoeCells };
 }
 
 export function fireVolley(state: CombatRunState, rawAimVec: Vec2): boolean {
@@ -2421,7 +3276,10 @@ export function fireVolley(state: CombatRunState, rawAimVec: Vec2): boolean {
   if (state.mageStars >= 5 && volleyDeck.length > 0) {
     switch (state.activeMageId) {
       case 'arcane_apprentice':
-        volleyDeck[volleyDeck.length - 1] = 'god_lance';
+        if (state.turnsPlayed % 2 === 0) {
+          if (volleyDeck.length >= 6) volleyDeck[5] = 'god_lance';
+          else volleyDeck[volleyDeck.length - 1] = 'god_lance';
+        }
         break;
       case 'frost_archmage':
         if (volleyDeck.length >= 6) volleyDeck[5] = 'blizzard';

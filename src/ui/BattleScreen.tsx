@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
-import { MODIFIER_META, getChapterById } from '../core/catalog';
+import { BALL_META, MODIFIER_META, getChapterById } from '../core/catalog';
 import {
   applySkillChoice,
   castActiveMageNova,
@@ -11,12 +11,18 @@ import {
   resolveArcaneEventChoice,
   stepCombatSimulation,
 } from '../core/combatEngine';
-import type { BallKind, MageHeroId, WorldLootDrop } from '../core/contracts';
+import {
+  BOARD,
+  type BallKind,
+  type MageHeroId,
+  type WorldLootDrop,
+} from '../core/contracts';
 import { getHandcraftedWaveBlueprint } from '../core/handcraftedWaves';
 import {
   MAGE_HERO_META,
   RUN_RELIC_META,
   computeMageSchoolVsBossMultiplier,
+  getDailyBountyById,
 } from '../core/mageArsenalCatalog';
 import {
   DungeonStageRenderer,
@@ -35,21 +41,25 @@ import { renderEmojiSafeText } from './emojiText';
 import { CoinIcon, CrystalIcon, PauseIcon } from './GameIcons';
 import { JuicyButton } from './JuicyButton';
 
-const BALL_BADGE_ICONS: Partial<Record<BallKind, string>> = {
-  lightning: '⚡',
-  fire: '🔥',
-  ice: '❄️',
-  laser_h: '💠',
-  laser_v: '🔷',
-  split: '🫧',
-  drill: '🔩',
-  blackhole: '🌀',
-  sniper: '🎯',
-  blizzard: '🌨️',
-  meteor: '☄️',
-  cross_laser: '💫',
-  god_lance: '🏹',
-  supernova: '🌞',
+const BALL_BADGE_ICONS: Record<BallKind, string> = {
+  normal: BALL_META.normal.icon,
+  lightning: BALL_META.lightning.icon,
+  fire: BALL_META.fire.icon,
+  ice: BALL_META.ice.icon,
+  laser_h: BALL_META.laser_h.icon,
+  laser_v: BALL_META.laser_v.icon,
+  split: BALL_META.split.icon,
+  drill: BALL_META.drill.icon,
+  blackhole: BALL_META.blackhole.icon,
+  sniper: BALL_META.sniper.icon,
+  blizzard: BALL_META.blizzard.icon,
+  meteor: BALL_META.meteor.icon,
+  cross_laser: BALL_META.cross_laser.icon,
+  god_lance: BALL_META.god_lance.icon,
+  supernova: BALL_META.supernova.icon,
+  frostfire_orb: BALL_META.frostfire_orb.icon,
+  railgun_pulse: BALL_META.railgun_pulse.icon,
+  magma_drill: BALL_META.magma_drill.icon,
 };
 
 interface WaveWarningBanner {
@@ -76,10 +86,12 @@ export const BattleScreen: React.FC = () => {
   const activeRun = useGameStore((s) => s.activeRun);
   const runInstanceId = useGameStore((s) => s.runInstanceId);
   const save = useGameStore((s) => s.save);
+  const lowVfxMode = useGameStore((s) => Boolean(s.save.lowVfxMode));
   const retryCurrentBattle = useGameStore((s) => s.retryCurrentBattle);
   const returnToHome = useGameStore((s) => s.returnToHome);
   const startBattle = useGameStore((s) => s.startBattle);
   const saveMidRunCheckpoint = useGameStore((s) => s.saveMidRunCheckpoint);
+  const triggerTacticalStep = useGameStore((s) => s.triggerTacticalStep);
   const settleBattleRun = useGameStore((s) => s.settleBattleRun);
   const advanceTutorial = useGameStore((s) => s.advanceTutorial);
   const toggleMute = useGameStore((s) => s.toggleMute);
@@ -230,6 +242,7 @@ export const BattleScreen: React.FC = () => {
         }
         const fired = fireVolley(run, dir);
         if (!fired) return;
+        useGameStore.getState().persistVolleyLaunchCheckpoint(run);
 
         // Auto-advance contextual onboarding steps on Shot 1, Shot 2, Shot 3!
         const curSave = useGameStore.getState().save;
@@ -355,9 +368,12 @@ export const BattleScreen: React.FC = () => {
       useGameStore.getState().activeRun,
     );
     const curSave = useGameStore.getState().save;
+    const initLowVfx = Boolean(curSave.lowVfxMode);
+    renderer.setLowVfxMode(initLowVfx);
     renderer.setVisualPreferences({
       showDamageNumbers: curSave.showDamageNumbers ?? true,
       reducedScreenShake: Boolean(curSave.reducedScreenShake),
+      lowVfxMode: initLowVfx,
     });
     rendererRef.current = renderer;
 
@@ -378,11 +394,13 @@ export const BattleScreen: React.FC = () => {
   }, [activeRun, runInstanceId]);
 
   useEffect(() => {
+    rendererRef.current?.setLowVfxMode(lowVfxMode);
     rendererRef.current?.setVisualPreferences({
       showDamageNumbers: save.showDamageNumbers ?? true,
       reducedScreenShake: Boolean(save.reducedScreenShake),
+      lowVfxMode,
     });
-  }, [save.showDamageNumbers, save.reducedScreenShake]);
+  }, [save.showDamageNumbers, save.reducedScreenShake, lowVfxMode]);
 
   if (!activeRun) {
     return null;
@@ -391,6 +409,7 @@ export const BattleScreen: React.FC = () => {
   const phase = activeRun.phase;
   const pendingLevelUps = activeRun.pendingLevelUps ?? 0;
   const isEndlessMode = activeRun.mode === 'endless_tower';
+  const isDailyBountyMode = activeRun.mode === 'daily_bounty';
   const modifierId = activeRun.modifierId ?? 'none';
   const modifierMeta = MODIFIER_META[modifierId];
   const chilledPenalty = activeRun.chilledBallPenalty ?? 0;
@@ -399,6 +418,10 @@ export const BattleScreen: React.FC = () => {
       ? Math.max(2, activeRun.ballDeck.length - chilledPenalty)
       : activeRun.ballDeck.length;
   const effectiveChilledLoss = Math.max(0, activeRun.ballDeck.length - effectiveBallCount);
+  const tacticalStepsLeft = Math.max(0, activeRun.tacticalStepsLeft ?? 0);
+  const showTacticalSteps = activeRun.phase === 'aiming' && tacticalStepsLeft > 0;
+  const canStepLeft = showTacticalSteps && activeRun.heroX > BOARD.left + 45 + 1e-4;
+  const canStepRight = showTacticalSteps && activeRun.heroX < BOARD.right - 45 - 1e-4;
 
   const activeMageId: MageHeroId =
     activeRun.activeMageId ?? save.activeMageId ?? 'arcane_apprentice';
@@ -427,10 +450,31 @@ export const BattleScreen: React.FC = () => {
           chapterCfg.bossName,
         )
       : null;
+  const isBlueprintHintStillRelevant = (() => {
+    const hint = handcraftedBlueprint?.hintText;
+    if (!hint) return false;
+    if (handcraftedBlueprint.props && handcraftedBlueprint.props.length > 0) {
+      const requiredPropKinds = new Set(handcraftedBlueprint.props.map((p) => p.kind));
+      for (const kind of requiredPropKinds) {
+        if (!activeRun.props.some((p) => p.kind === kind && p.hp > 0)) {
+          return false;
+        }
+      }
+    }
+    if (
+      hint.includes('韧性条') &&
+      !activeRun.monsters.some((m) => m.hp > 0 && (m.breakMax ?? 0) > 0)
+    ) {
+      return false;
+    }
+    return true;
+  })();
+
   const tacticalWaveHint =
     activeRun.mode === 'campaign' &&
     activeRun.phase === 'aiming' &&
-    !activeRun.pendingArcaneEvent
+    !activeRun.pendingArcaneEvent &&
+    isBlueprintHintStillRelevant
       ? (handcraftedBlueprint?.hintText ?? null)
       : null;
   const isCh1WaveHintUrgent =
@@ -451,7 +495,11 @@ export const BattleScreen: React.FC = () => {
   ).length;
   const showSchoolAffinity = save.unlockedChapter >= 4 || unlockedMageCount > 1;
   const liveBoss = activeRun.monsters.find((m) => m.isBoss || m.isMiniBoss) ?? null;
-  const targetBossKind = liveBoss ? liveBoss.kind : chapterCfg.bossKind;
+  const fallbackBossKind =
+    activeRun.mode === 'daily_bounty' && activeRun.dailyBountyId
+      ? getDailyBountyById(activeRun.dailyBountyId).bossKind
+      : chapterCfg.bossKind;
+  const targetBossKind = liveBoss ? liveBoss.kind : fallbackBossKind;
   const isSchoolCountering =
     showSchoolAffinity &&
     computeMageSchoolVsBossMultiplier(activeMageId, targetBossKind) > 1;
@@ -487,15 +535,31 @@ export const BattleScreen: React.FC = () => {
 
   const allSpecialBallIcons = activeRun.ballDeck
     .filter((k) => k !== 'normal')
-    .map((k) => BALL_BADGE_ICONS[k] ?? '🔮');
-  const maxVisibleSpecialIcons =
-    effectiveChilledLoss > 0 ? 0 : effectiveBallCount >= 10 ? 1 : 2;
+    .map((k) => BALL_BADGE_ICONS[k]);
+  const maxVisibleSpecialIcons = showTacticalSteps
+    ? 0
+    : effectiveChilledLoss > 0
+      ? 0
+      : effectiveBallCount >= 10
+        ? 1
+        : 2;
   const specialBallIcons = allSpecialBallIcons.slice(0, maxVisibleSpecialIcons);
   const extraSpecialBallCount = Math.max(
     0,
     allSpecialBallIcons.length - specialBallIcons.length,
   );
   const isUserFastSpeed = (activeRun.userSpeedScale ?? 1) >= 2;
+  const hasTopTacticalChips =
+    runRelics.length > 0 || showSchoolAffinity || modifierId !== 'none' || evadeCharges > 0;
+
+  const handleTacticalStep = (dir: -1 | 1) => {
+    if (activeRun.pendingArcaneEvent || isPausedRef.current) return;
+    const moved = triggerTacticalStep(dir);
+    if (!moved) return;
+    soundDirector.unlock();
+    soundDirector.playBallCast();
+    setHudTick((n) => n + 1);
+  };
 
   const handleToggleSpeed = () => {
     const curUserSpeed = activeRun.userSpeedScale ?? 1;
@@ -546,7 +610,7 @@ export const BattleScreen: React.FC = () => {
     }
     ultCutInTimerRef.current = window.setTimeout(() => {
       setUltCutIn(null);
-    }, 1250);
+    }, 950);
 
     saveMidRunCheckpoint(activeRun);
     setHudTick((n) => n + 1);
@@ -593,7 +657,7 @@ export const BattleScreen: React.FC = () => {
     >
       {/* Floating Tactical Toast (Positioned cleanly below 2-row Top HUD!) */}
       {battleToast && (
-        <div className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)+92px)] z-50 flex justify-center">
+        <div className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)_+_92px)] z-50 flex justify-center">
           <div className="animate-ribbon-slam rounded-2xl border-2 border-amber-300 bg-[#141c38]/95 px-3.5 py-1.5 text-center shadow-[0_8px_24px_rgba(0,0,0,0.85)]">
             <span className="sc-pill-stroke text-xs text-amber-200">
               {renderEmojiSafeText(battleToast)}
@@ -607,19 +671,36 @@ export const BattleScreen: React.FC = () => {
          ==================================================================== */}
       <header className="z-20 flex shrink-0 flex-col gap-0.5">
         <div className="flex items-center justify-between gap-1.5">
-          {/* Wave Bar: Endless Tower OR Campaign Mode */}
-          <div className="flex min-w-0 flex-1 flex-col justify-center rounded-2xl border-2 border-[#100c20] bg-[#161d34]/95 px-2.5 py-1 shadow-[0_3px_0_#0a0d1a]">
-            <div className="mb-0.5 flex items-center justify-between gap-1 text-[11px]">
+          {/* Wave Bar: Endless Tower, Daily Bounty, OR Campaign Mode */}
+          <div
+            data-testid="battle-wave-card"
+            className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden rounded-2xl border-2 border-[#100c20] bg-[#161d34]/95 px-2 py-1 shadow-[0_3px_0_#0a0d1a]"
+          >
+            <div className="mb-0.5 flex min-w-0 items-center justify-between gap-1 text-[11px]">
               {isEndlessMode ? (
                 <>
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                    <span className="sc-emoji text-[11px]">🗼</span>
-                    <span className="sc-pill-stroke text-fuchsia-200">
-                      无尽第 {activeRun.wave} 层
+                  <span className="inline-flex min-w-0 items-center gap-0.5">
+                    <span className="sc-emoji shrink-0 text-[10.5px]">🗼</span>
+                    <span className="sc-pill-stroke truncate whitespace-nowrap text-[10.5px] text-fuchsia-200">
+                      无尽 {activeRun.wave}层
                     </span>
                   </span>
-                  <span className="sc-pill-stroke whitespace-nowrap text-[10px] text-amber-200">
-                    纪录 {Math.max(save.endlessBestWave, Math.max(0, activeRun.wave - 1))} 层
+                  <span className="sc-pill-stroke shrink-0 whitespace-nowrap text-[9.5px] text-amber-200">
+                    纪录 {Math.max(save.endlessBestWave, Math.max(0, activeRun.wave - 1))}层
+                  </span>
+                </>
+              ) : isDailyBountyMode ? (
+                <>
+                  <span
+                    data-testid="hud-daily-bounty-badge"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/70 bg-gradient-to-r from-[#78350f]/85 to-[#4c1d95]/85 px-1.5 py-0 text-[10.5px]"
+                  >
+                    <span className="sc-pill-stroke text-amber-200">
+                      {renderEmojiSafeText(`👑 悬赏 W${activeRun.wave}/${activeRun.maxWaves}`)}
+                    </span>
+                  </span>
+                  <span className="sc-pill-stroke truncate whitespace-nowrap text-[10px] text-amber-100">
+                    {activeRun.chapterName}
                   </span>
                 </>
               ) : (
@@ -639,7 +720,9 @@ export const BattleScreen: React.FC = () => {
                 className={`h-full rounded-full transition-all duration-300 ${
                   isEndlessMode
                     ? 'bg-gradient-to-r from-[#a855f7] to-[#38bdf8]'
-                    : 'bg-gradient-to-r from-[#f59e0b] to-[#fde047]'
+                    : isDailyBountyMode
+                      ? 'bg-gradient-to-r from-[#f59e0b] via-[#fb7185] to-[#fde047]'
+                      : 'bg-gradient-to-r from-[#f59e0b] to-[#fde047]'
                 }`}
               />
               <span
@@ -732,18 +815,14 @@ export const BattleScreen: React.FC = () => {
         </div>
 
         {/* Row 2: XP Level Bar + Top Tactical Strip & Run Relics Bar (hud-run-relics) */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <div
             data-testid="battle-xp-bar"
             style={{
               transform: xpPulse ? 'scale(1.12)' : 'scale(1)',
               transition: 'transform 190ms var(--spring-juicy)',
             }}
-            className={`flex ${
-              (activeRun.runRelics?.length ?? 0) > 0
-                ? 'w-[72px] shrink-0'
-                : 'min-w-[84px] flex-1'
-            } items-center gap-1 rounded-full border-2 border-[#100c20] bg-[#131a30]/95 px-1.5 py-0.5 shadow-[0_2px_0_#090c18] ${
+            className={`flex min-w-[88px] flex-1 max-w-[136px] items-center gap-1 rounded-full border-2 border-[#100c20] bg-[#131a30]/95 px-2 py-0.5 shadow-[0_2px_0_#090c18] ${
               xpPulse ? 'brightness-135 ring-2 ring-cyan-300' : ''
             }`}
           >
@@ -751,7 +830,7 @@ export const BattleScreen: React.FC = () => {
               <span className="sc-emoji text-[10.5px]">💠</span>
               <span className="sc-pill-stroke text-cyan-300">Lv.{activeRun.level}</span>
             </span>
-            <div className="h-2 min-w-[14px] flex-1 overflow-hidden rounded-full bg-[#090d1b]">
+            <div className="h-2 min-w-[24px] flex-1 overflow-hidden rounded-full bg-[#090d1b]">
               <div
                 style={{ width: `${xpPct}%` }}
                 className="h-full rounded-full bg-gradient-to-r from-[#06b6d4] via-[#38bdf8] to-[#a5f3fc] transition-all duration-200"
@@ -762,12 +841,8 @@ export const BattleScreen: React.FC = () => {
           {/* Top Tactical Strip & Run Relics Bar */}
           <div
             data-testid="hud-run-relics"
-            className={`-my-2 flex items-center gap-1 overflow-x-auto py-2 ${
-              runRelics.length > 0
-                ? 'min-w-0 flex-1'
-                : showSchoolAffinity || modifierId !== 'none' || evadeCharges > 0
-                  ? 'shrink-0'
-                  : 'hidden'
+            className={`-my-2 ml-auto flex min-w-0 items-center gap-1 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+              hasTopTacticalChips ? '' : 'hidden'
             }`}
           >
             {/* Shadow Evade Charges Pill (Pinned first so active survival buff never clips off-screen) */}
@@ -820,7 +895,7 @@ export const BattleScreen: React.FC = () => {
                     data-testid="hud-school-affinity"
                     className="sc-pill-stroke ml-0.5 text-[9px] text-amber-300"
                   >
-                    1.25×
+                    {activeRun.mode === 'daily_bounty' ? '1.45×' : '1.25×'}
                   </span>
                 )}
               </button>
@@ -956,21 +1031,21 @@ export const BattleScreen: React.FC = () => {
           </div>
         )}
 
-        {/* 1,250ms Non-Blocking Playable Mage Ultimate Cut-In Banner! */}
+        {/* 950ms Non-Occluding Playable Mage Ultimate Cut-In Banner (top-[16%] leaves Row 6-7 & Aiming 100% clear!) */}
         {ultCutIn && (
           <div
             key={ultCutIn.id}
             data-testid="ultimate-cutin-banner"
-            className={`animate-wave-warning pointer-events-none absolute inset-x-2 bottom-[18%] z-35 overflow-hidden rounded-2xl border-[3px] p-2.5 shadow-[0_0_38px_rgba(56,189,248,0.75)] ${
+            className={`animate-wave-warning pointer-events-none absolute inset-x-2 top-[16%] z-35 overflow-hidden rounded-2xl border-[3px] p-2 shadow-[0_0_32px_rgba(56,189,248,0.75)] ${
               ultCutIn.isOvercharged
-                ? 'border-amber-300 bg-gradient-to-r from-[#2e1065]/96 via-[#7c2d12]/96 to-[#4c1d95]/96 shadow-[0_0_42px_rgba(250,204,21,0.85)]'
-                : 'border-cyan-300 bg-gradient-to-r from-[#0f172a]/96 via-[#1e2958]/96 to-[#2e1065]/96'
+                ? 'border-amber-300 bg-gradient-to-r from-[#2e1065]/95 via-[#7c2d12]/95 to-[#4c1d95]/95 shadow-[0_0_38px_rgba(250,204,21,0.85)]'
+                : 'border-cyan-300 bg-gradient-to-r from-[#0f172a]/95 via-[#1e2958]/95 to-[#2e1065]/95'
             }`}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <div
                 style={{ borderColor: ultCutIn.themeColorHex }}
-                className="relative flex h-18 w-18 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 bg-[#0b1022]/90 p-1 shadow-lg"
+                className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 bg-[#0b1022]/90 p-0.5 shadow-lg"
               >
                 <img
                   src={ultCutIn.spritePath}
@@ -995,13 +1070,13 @@ export const BattleScreen: React.FC = () => {
                     </span>
                   </span>
                 </div>
-                <span className="sc-title-stroke mt-1 inline-flex items-center gap-1 truncate text-xl text-amber-200">
+                <span className="sc-title-stroke mt-0.5 inline-flex items-center gap-1 truncate text-lg text-amber-200">
                   <span className="sc-emoji">{ultCutIn.ultIcon}</span>
                   <span className="truncate">{ultCutIn.ultName}</span>
                 </span>
-                <span className="sc-pill-stroke mt-0.5 inline-flex items-center gap-1 text-[11px] text-cyan-100">
+                <span className="sc-pill-stroke inline-flex items-center gap-1 text-[10.5px] text-cyan-100">
                   <span className="sc-emoji">{ultCutIn.schoolIcon}</span>
-                  <span>{ultCutIn.mageName}</span>
+                  <span className="truncate">{ultCutIn.mageName}</span>
                 </span>
               </div>
             </div>
@@ -1104,70 +1179,117 @@ export const BattleScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Clean 2-Slot Tactical Action Row: [🔮弹仓与构筑] + [🌟专属法师奥义 0..200%] */}
-        <div className="grid grid-cols-12 items-center gap-1.5">
-          {/* Slot 1 (5 cols): Clickable Live Ball Deck & Build Drawer Trigger */}
+        {/* Clean Single-Row Tactical Action Dock (ZERO extra vertical bar height!):
+            [🔮弹仓与构筑] + [◀ 闪步 / 闪步·N ▶ when aiming & stepsLeft > 0] + [🌟专属法师奥义 0..200%] */}
+        <div className="flex items-center gap-1">
+          {/* Slot 1: Clickable Live Ball Deck & Build Drawer Trigger */}
           <button
             type="button"
             data-testid="ball-deck-badge"
             onClick={() => setIsDeckDrawerOpen(true)}
-            className="col-span-5 flex min-h-[54px] min-w-0 cursor-pointer items-center justify-between gap-1 overflow-hidden rounded-2xl border-2 border-[#100c20] bg-[#161e35] px-2 py-1 shadow-[0_4px_0_#0a0d1a] active:translate-y-0.5"
+            className={`flex min-h-[54px] shrink-0 cursor-pointer items-center justify-between gap-1 overflow-hidden rounded-2xl border-2 border-[#100c20] bg-[#161e35] py-1 shadow-[0_4px_0_#0a0d1a] active:translate-y-0.5 ${
+              showTacticalSteps ? 'px-1.5' : 'w-[41%] min-w-0 px-2'
+            }`}
           >
-            <div className="flex items-center gap-1 whitespace-nowrap">
-              <span className="sc-emoji text-base leading-none">🔮</span>
+            <div className="flex items-center gap-0.5 whitespace-nowrap">
+              <span className="sc-emoji text-sm leading-none">🔮</span>
               <span className="sc-text-stroke text-sm text-sky-200">
                 ×{effectiveBallCount}
               </span>
               {effectiveChilledLoss > 0 && (
                 <span
                   data-testid="chilled-ball-tag"
-                  className="inline-flex items-center whitespace-nowrap rounded-full border border-cyan-300/80 bg-sky-800/95 px-1 py-0.5 text-[9px]"
+                  className="inline-flex items-center whitespace-nowrap rounded-full border border-cyan-300/80 bg-sky-800/95 px-1 py-0.5 text-[9px] leading-none"
                 >
                   <span className="sc-pill-stroke text-cyan-100">
-                    -{effectiveChilledLoss}球
+                    -{effectiveChilledLoss}
                   </span>
                 </span>
               )}
             </div>
             <div className="flex shrink-0 items-center gap-0.5 whitespace-nowrap text-xs">
-              {specialBallIcons.map((ic, idx) => (
-                <span key={idx} className="sc-emoji">
-                  {ic}
-                </span>
-              ))}
-              {extraSpecialBallCount > 0 ? (
+              {!showTacticalSteps &&
+                specialBallIcons.map((ic, idx) => (
+                  <span key={idx} className="sc-emoji">
+                    {ic}
+                  </span>
+                ))}
+              {!showTacticalSteps && extraSpecialBallCount > 0 ? (
                 <span className="sc-pill-stroke rounded bg-black/55 px-1 py-0.5 text-[9.5px] leading-none text-amber-200">
                   +{extraSpecialBallCount} 构筑▾
                 </span>
+              ) : showTacticalSteps &&
+                (effectiveChilledLoss > 0 || effectiveBallCount >= 10) ? (
+                <span className="sc-pill-stroke text-[10px] leading-none text-amber-200">
+                  ▾
+                </span>
               ) : (
-                <span className="sc-pill-stroke text-[10px] text-amber-200">构筑▾</span>
+                <span className="sc-pill-stroke text-[10.5px] leading-none text-amber-200">
+                  构筑▾
+                </span>
               )}
             </div>
           </button>
 
-          {/* Slot 2 (7 cols): Unified Playable Mage Ultimate Button (0%..100%..200%) */}
+          {/* Tactical Step Controls (Visible during aiming when tacticalStepsLeft > 0; >= 44x54px each) */}
+          {showTacticalSteps && (
+            <>
+              <JuicyButton
+                data-testid="btn-tactical-step-left"
+                variant="purple"
+                size="icon"
+                disabled={!canStepLeft}
+                aria-label="向左战术闪步"
+                onClick={() => handleTacticalStep(-1)}
+                className="min-h-[54px] !w-[44px] min-w-[44px] shrink-0"
+                faceClassName="!min-w-0 !px-1 py-1 whitespace-nowrap"
+                labelClassName="gap-0.5 text-[10.5px] whitespace-nowrap"
+              >
+                <span>◀闪</span>
+              </JuicyButton>
+              <JuicyButton
+                data-testid="btn-tactical-step-right"
+                variant="purple"
+                size="icon"
+                disabled={!canStepRight}
+                aria-label="向右战术闪步"
+                onClick={() => handleTacticalStep(1)}
+                className="min-h-[54px] !w-[48px] min-w-[48px] shrink-0"
+                faceClassName="!min-w-0 !px-1 py-1 whitespace-nowrap"
+                labelClassName="gap-0.5 text-[10.5px] whitespace-nowrap"
+              >
+                <span>闪·{tacticalStepsLeft}▶</span>
+              </JuicyButton>
+            </>
+          )}
+
+          {/* Slot 2: Unified Playable Mage Ultimate Button (0%..100%..200%) */}
           <JuicyButton
             data-testid="btn-cast-nova"
             variant={isOvercharged ? 'gold' : manaReady ? 'blue' : 'slate'}
             size="md"
             onClick={handleCastNova}
-            className={`col-span-7 min-h-[54px] w-full ${
+            className={`min-h-[54px] min-w-0 flex-1 ${
               isOvercharged && manaReady
                 ? 'rounded-2xl ring-2 ring-amber-300 shadow-[0_0_20px_rgba(250,204,21,0.72)]'
                 : manaReady
                   ? 'rounded-2xl ring-2 ring-cyan-300 shadow-[0_0_16px_rgba(56,189,248,0.55)]'
                   : ''
             }`}
-            faceClassName="skill-card-sheen relative justify-between overflow-hidden px-2.5 py-1 whitespace-nowrap"
-            labelClassName="w-full justify-between gap-1 text-xs whitespace-nowrap"
+            faceClassName="skill-card-sheen relative justify-between overflow-hidden !px-2 py-1 whitespace-nowrap"
+            labelClassName="w-full min-w-0 justify-between gap-1 text-xs whitespace-nowrap"
           >
             <div className="flex min-w-0 flex-col items-start leading-tight">
-              <span className="inline-flex items-center gap-1">
-                <span className="sc-emoji text-sm">{mageMeta.ultIcon}</span>
-                <span className="truncate text-xs">{mageMeta.ultName}</span>
+              <span className="inline-flex max-w-full items-center gap-0.5">
+                <span className="sc-emoji shrink-0 text-[13px] leading-none">
+                  {mageMeta.ultIcon}
+                </span>
+                <span data-testid="ult-btn-title" className="truncate text-[11px]">
+                  {mageMeta.ultName}
+                </span>
               </span>
               <span
-                className={`text-[9px] font-black ${
+                className={`max-w-full truncate text-[9px] font-black ${
                   isOvercharged
                     ? 'text-rose-100'
                     : manaReady
@@ -1178,10 +1300,12 @@ export const BattleScreen: React.FC = () => {
                 {isOvercharged ? (
                   <span className="inline-flex items-center gap-0.5">
                     <span className="sc-emoji">⚡</span>
-                    <span>200%超载解放!</span>
+                    <span>{showTacticalSteps ? '200%超载!' : '200%超载解放!'}</span>
                   </span>
                 ) : manaReady ? (
-                  '奥义就绪 · 点击释放'
+                  showTacticalSteps ? '点击释放' : '奥义就绪 · 点击释放'
+                ) : showTacticalSteps ? (
+                  '满100%释放'
                 ) : (
                   '满100%释放 · 200%超载'
                 )}
@@ -1189,7 +1313,7 @@ export const BattleScreen: React.FC = () => {
             </div>
 
             <span
-              className={`shrink-0 rounded-full border border-[#120c22] px-2 py-0.5 text-[11px] ${
+              className={`shrink-0 rounded-full border border-[#120c22] px-1.5 py-0.5 text-[10.5px] leading-none ${
                 isOvercharged
                   ? 'bg-gradient-to-r from-rose-600 via-amber-500 to-purple-600 text-white'
                   : manaReady
@@ -1222,6 +1346,7 @@ export const BattleScreen: React.FC = () => {
       />
 
       <BattleWorkshopModal
+        run={activeRun}
         phase={phase}
         pendingEvent={activeRun.pendingArcaneEvent}
         onResolveChoice={handleResolveEventChoice}

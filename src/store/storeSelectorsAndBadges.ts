@@ -6,6 +6,8 @@ import {
   TALENT_META,
   type TalentMetaDef,
   computePieceStat,
+  getChapterById,
+  getChapterWaveChestThresholds,
 } from '../core/catalog';
 import { getUnclaimedCodexIds } from '../core/codexCatalog';
 import {
@@ -14,7 +16,10 @@ import {
   type GearSlotId,
   type GearTier,
   MAX_INVENTORY_CAPACITY,
+  MAX_PARAGON_LEVEL,
+  MAX_PET_LEVEL,
   type PersistentSave,
+  TOTAL_CAMPAIGN_CHAPTERS,
   type TalentNodeId,
 } from '../core/contracts';
 import {
@@ -23,10 +28,11 @@ import {
   MAGE_STAR_SHARD_COSTS,
   TALENT_BRANCH_META,
   computeMageLevelUpCost,
+  getLocalDayKey,
 } from '../core/mageArsenalCatalog';
 import { buildDefaultMagesRecord } from './savePersistence';
 
-export const CHEST_GEM_COST = 100;
+export const CHEST_GEM_COST = 25;
 export const SINGLE_SUMMON_GEM_COST = 30;
 export const TEN_SUMMON_GEM_COST = 300;
 export const HARD_PITY_CAP = 50;
@@ -34,6 +40,20 @@ export const REFORGE_GOLD_COST = 120;
 export const REFORGE_CRYSTAL_COST = 2;
 export const SET_CONVERT_GOLD_COST = 150;
 export const SET_CONVERT_CRYSTAL_COST = 2;
+
+export const PATROL_MAX_MINUTES = 720;
+export const PATROL_MIN_CLAIM_MINUTES = 5;
+export const QUICK_PATROL_MINUTES = 240;
+export const QUICK_PATROL_FREE_DAILY = 1;
+export const QUICK_PATROL_DAILY_LIMIT = 3;
+export const QUICK_PATROL_GEM_COST = 50;
+
+export const SWEEP_FREE_DAILY = 3;
+export const SWEEP_DAILY_LIMIT = 10;
+export const SWEEP_GEM_COST = 20;
+
+export const DAILY_BOUNTY_FREE_TICKETS = 2;
+export const DAILY_BOUNTY_EXTRA_GEM_COST = 40;
 
 export const ALL_GEAR_SLOTS: readonly GearSlotId[] = [
   'staff',
@@ -43,6 +63,19 @@ export const ALL_GEAR_SLOTS: readonly GearSlotId[] = [
   'bracer',
   'boots',
 ];
+
+export interface PatrolRewardPreview {
+  elapsedMinutes: number;
+  gold: number;
+  crystals: number;
+  gearDropCount: number;
+  freeQuickLeft: number;
+  quickGemCost: number;
+}
+
+export function isDailyFreeChestAvailable(save: PersistentSave, nowMs?: number): boolean {
+  return (save.dailyChestDayKey ?? '') !== getLocalDayKey(nowMs);
+}
 
 export function getGearUpgradeCost(item: GearItemData): number {
   return 80 + (item.level - 1) * 65 + (item.tier - 1) * 30;
@@ -86,6 +119,30 @@ export function getTalentUpgradeCost(
   return { costGold, costCrystals };
 }
 
+export function isParagonUnlocked(save: PersistentSave): boolean {
+  if ((save.paragonLevel ?? 0) > 0) return true;
+  if (save.unlockedChapter >= 50) return true;
+  if (
+    Object.values(save.mages ?? {}).some(
+      (m) => Boolean(m?.unlocked) && (m?.level ?? 1) >= 60,
+    )
+  ) {
+    return true;
+  }
+  return TALENT_META.every((meta) => (save.talents?.[meta.id] ?? 0) >= meta.maxLevel);
+}
+
+export function getParagonUpgradeCost(level: number): {
+  costGold: number;
+  costCrystals: number;
+} {
+  const lv = Math.max(0, Math.floor(level));
+  return {
+    costGold: 5500 + lv * 2400,
+    costCrystals: 6 + Math.floor(lv / 5) * 2,
+  };
+}
+
 export function getBranchTotalLevels(
   save: PersistentSave,
   nodeIds: readonly TalentNodeId[],
@@ -115,20 +172,125 @@ export function getClaimableStarMilestones(save: PersistentSave): StarMilestoneD
   );
 }
 
+export function isWaveMilestoneChestClaimable(
+  save: PersistentSave,
+  chapterId: number,
+  slot: 1 | 2 | 3,
+): boolean {
+  if (
+    !Number.isInteger(chapterId) ||
+    chapterId < 1 ||
+    chapterId > TOTAL_CAMPAIGN_CHAPTERS
+  ) {
+    return false;
+  }
+  const chapterCfg = getChapterById(chapterId);
+  const thresholds = getChapterWaveChestThresholds(chapterCfg.maxWaves);
+  const requiredWave = thresholds[slot - 1];
+  if (requiredWave === undefined) {
+    return false;
+  }
+  const bestWave = save.bestWaves[chapterId] ?? 0;
+  const claimed = save.claimedWaveChests?.[chapterId] ?? [];
+  return bestWave >= requiredWave && !claimed.includes(slot);
+}
+
+export function getClaimableWaveChestsCount(save: PersistentSave): number {
+  let count = 0;
+  const maxCh = Math.min(TOTAL_CAMPAIGN_CHAPTERS, Math.max(1, save.unlockedChapter));
+  for (let ch = 1; ch <= maxCh; ch += 1) {
+    const best = save.bestWaves[ch] ?? 0;
+    if (best <= 0) continue;
+    for (const slot of [1, 2, 3] as const) {
+      if (isWaveMilestoneChestClaimable(save, ch, slot)) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
+export function computePatrolRewardsForMinutes(
+  unlockedChapter: number,
+  minutes: number,
+): { gold: number; crystals: number; gearDropCount: number } {
+  const clampedMin = Math.max(0, Math.min(PATROL_MAX_MINUTES, Math.floor(minutes)));
+  if (clampedMin <= 0) {
+    return { gold: 0, crystals: 0, gearDropCount: 0 };
+  }
+  const ch = Math.max(1, Math.min(TOTAL_CAMPAIGN_CHAPTERS, Math.floor(unlockedChapter || 1)));
+  const goldPerHour = 220 + ch * 65;
+  const gold =
+    clampedMin >= PATROL_MIN_CLAIM_MINUTES
+      ? Math.max(15, Math.floor((goldPerHour * clampedMin) / 60))
+      : Math.floor((goldPerHour * clampedMin) / 60);
+  const crystalsPerHour = 0.8 + Math.floor(ch / 15) * 0.4;
+  const crystals =
+    clampedMin >= 30
+      ? Math.max(1, Math.floor((crystalsPerHour * clampedMin) / 60))
+      : 0;
+  const gearDropCount =
+    clampedMin >= 720
+      ? 4
+      : clampedMin >= 360
+        ? 3
+        : clampedMin >= 180
+          ? 2
+          : clampedMin >= 60
+            ? 1
+            : 0;
+  return { gold, crystals, gearDropCount };
+}
+
+export function computePatrolRewardPreview(
+  save: PersistentSave,
+  nowMs?: number,
+): PatrolRewardPreview {
+  const now = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
+  const fallbackLastClaim = now - 2 * 3600 * 1000;
+  const lastClaim = save.patrolState?.lastClaimAtMs ?? fallbackLastClaim;
+  const rawMinutes = Math.floor(Math.max(0, now - lastClaim) / 60_000);
+  const elapsedMinutes = Math.max(0, Math.min(PATROL_MAX_MINUTES, rawMinutes));
+  const { gold, crystals, gearDropCount } = computePatrolRewardsForMinutes(
+    save.unlockedChapter,
+    elapsedMinutes,
+  );
+
+  const todayKey = getLocalDayKey(now);
+  const usedToday =
+    save.patrolState?.quickPatrolDayKey === todayKey
+      ? Math.max(0, save.patrolState?.quickPatrolsUsed ?? 0)
+      : 0;
+  const freeQuickLeft = Math.max(0, QUICK_PATROL_FREE_DAILY - usedToday);
+  const quickGemCost = freeQuickLeft > 0 ? 0 : QUICK_PATROL_GEM_COST;
+
+  return {
+    elapsedMinutes,
+    gold,
+    crystals,
+    gearDropCount,
+    freeQuickLeft,
+    quickGemCost,
+  };
+}
+
 export function getBatchSmeltableItems(
   save: PersistentSave,
   maxTier: 1 | 2,
   keepMergeable = false,
 ): GearItemData[] {
+  const pendingReforgeUid = save.pendingReforgePreview?.targetUid;
   const freq = new Map<string, number>();
   if (keepMergeable) {
     for (const slot of ALL_GEAR_SLOTS) {
       const eq = save.equipped[slot];
+      if (eq.uid === pendingReforgeUid) continue;
+      if (eq.tier === 4 && eq.relicId) continue;
       const key = `${slot}:${eq.tier}`;
       freq.set(key, (freq.get(key) ?? 0) + 1);
     }
     for (const it of save.inventory) {
-      if (!it.locked && !it.relicId) {
+      if (!it.locked && !it.relicId && it.uid !== pendingReforgeUid) {
         const key = `${it.slot}:${it.tier}`;
         freq.set(key, (freq.get(key) ?? 0) + 1);
       }
@@ -136,7 +298,7 @@ export function getBatchSmeltableItems(
   }
 
   return save.inventory.filter((it) => {
-    if (it.locked || it.relicId) return false;
+    if (it.locked || it.relicId || it.uid === pendingReforgeUid) return false;
     if (it.tier > maxTier) return false;
     const eq = save.equipped[it.slot];
     const inheritedCandidate: GearItemData = {
@@ -155,13 +317,25 @@ export function getBatchSmeltableItems(
 
 export function countMergeableTriplets(save: PersistentSave): number {
   let triplets = 0;
+  const pendingReforgeUid = save.pendingReforgePreview?.targetUid;
   const tiers: readonly GearTier[] = [1, 2, 3, 4];
   for (const slot of ALL_GEAR_SLOTS) {
     const eq = save.equipped[slot];
     for (const tier of tiers) {
-      let count = eq.tier === tier ? 1 : 0;
+      let count =
+        eq.tier === tier &&
+        eq.uid !== pendingReforgeUid &&
+        !(tier === 4 && Boolean(eq.relicId))
+          ? 1
+          : 0;
       for (const inv of save.inventory) {
-        if (!inv.locked && !inv.relicId && inv.slot === slot && inv.tier === tier) {
+        if (
+          !inv.locked &&
+          !inv.relicId &&
+          inv.uid !== pendingReforgeUid &&
+          inv.slot === slot &&
+          inv.tier === tier
+        ) {
           count += 1;
         }
       }
@@ -203,7 +377,7 @@ export function getTalentAndPetNotificationCount(save: PersistentSave): number {
       if (save.unlockedChapter >= meta.unlockChapter) {
         petActions += 1;
       }
-    } else {
+    } else if (lv < MAX_PET_LEVEL) {
       const { costGold, costCrystals } = getPetUpgradeCost(lv);
       if (save.gold >= costGold && save.crystals >= costCrystals) {
         petActions += 1;
@@ -222,6 +396,17 @@ export function getTalentAndPetNotificationCount(save: PersistentSave): number {
     }
   }
 
+  let hasAffordableParagon = false;
+  if (isParagonUnlocked(save)) {
+    const paragonLv = Math.max(0, Math.floor(save.paragonLevel ?? 0));
+    if (paragonLv < MAX_PARAGON_LEVEL) {
+      const { costGold, costCrystals } = getParagonUpgradeCost(paragonLv);
+      if (save.gold >= costGold && save.crystals >= costCrystals) {
+        hasAffordableParagon = true;
+      }
+    }
+  }
+
   let unlockableKeystones = 0;
   const unlockedKs = save.unlockedKeystones ?? [];
   for (const br of TALENT_BRANCH_META) {
@@ -234,7 +419,11 @@ export function getTalentAndPetNotificationCount(save: PersistentSave): number {
     }
   }
 
-  return petActions + (hasAffordableTalent ? 1 : 0) + unlockableKeystones;
+  return (
+    petActions +
+    (hasAffordableTalent || hasAffordableParagon ? 1 : 0) +
+    unlockableKeystones
+  );
 }
 
 export function getMageNotificationCount(save: PersistentSave): number {

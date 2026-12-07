@@ -30,6 +30,45 @@ const BALL_MINI_META: Record<BallKind, { name: string; icon: string }> = {
   cross_laser: { name: '圣十字光', icon: '💫' },
   god_lance: { name: '弑神穿云', icon: '🏹' },
   supernova: { name: '坍缩新星', icon: '🌞' },
+  frostfire_orb: { name: '霜火融爆球', icon: '🧊' },
+  railgun_pulse: { name: '磁轨脉冲球', icon: '⚡' },
+  magma_drill: { name: '熔芯破城钻', icon: '🌋' },
+};
+
+const MAGE_COMBAT_TRAIT_META: Record<
+  MageHeroId,
+  { icon: string; chip: string; detail: string }
+> = {
+  arcane_apprentice: {
+    icon: '👟',
+    chip: '每波2次奥术闪步',
+    detail: '每波可主动施展2次奥术闪步横移避弹，墙体反弹增伤+8%',
+  },
+  frost_archmage: {
+    icon: '❄️',
+    chip: '冰冻+15%+碎冰暴击',
+    detail: '冰冻触发率+15%，对冰冻或超导碎甲怪暴击+12%·反应伤+20%',
+  },
+  ember_pyromancer: {
+    icon: '🔥',
+    chip: '灼烧减攻22%+烈焰护盾',
+    detail: '每波与开大获16%烈焰护盾，火系余烬溅射且灼烧怪减攻22%',
+  },
+  shadow_trickster: {
+    icon: '🗡️',
+    chip: '疾速穿盾+背刺暴伤',
+    detail: '46ms疾风连射倾泻弹幕，常驻暴击+12%·侧后绕后背刺+20%',
+  },
+  storm_warder: {
+    icon: '⚡',
+    chip: '每回18%电磁盾+感电减攻',
+    detail: '每回刷新18%电磁盾，雷光施加感电减攻20%·持盾削韧+30%',
+  },
+  void_chronomancer: {
+    icon: '🪐',
+    chip: '星轨+1段+倍增双分裂',
+    detail: '瞄准线+1段反射预判，奥义充能+18%·倍增门双分裂增伤1.5×',
+  },
 };
 
 interface LevelStepPreview {
@@ -157,6 +196,7 @@ export const MageHeroRosterSheet: React.FC = () => {
 
   const cur = magesMap[selectedId] ?? magesMap.arcane_apprentice;
   const meta = MAGE_HERO_META[selectedId];
+  const combatTrait = MAGE_COMBAT_TRAIT_META[selectedId];
   const isDeployed = cur.unlocked && activeMageId === selectedId;
 
   const displayBonus = useMemo(() => {
@@ -446,7 +486,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                 </JuicyButton>
               </div>
 
-              {/* Level & +ATK / +HP Bonus Stat Chips */}
+              {/* Level & +ATK / +HP Bonus Stat Chips + v6 Active Combat Trait */}
               <div className="flex flex-wrap items-center gap-1">
                 <span className="sc-pill-stroke rounded-lg border border-black/80 bg-[#0d1328] px-2 py-0.5 text-[10.5px] text-sky-200">
                   Lv.{cur.level}/60
@@ -462,6 +502,17 @@ export const MageHeroRosterSheet: React.FC = () => {
                   <span className="sc-pill-stroke text-emerald-300">
                     +{displayBonus.hp} 生命
                   </span>
+                </span>
+              </div>
+
+              {/* v6 Active Combat Trait Highlight Pill */}
+              <div
+                data-testid="mage-combat-trait-chip"
+                className="inline-flex w-fit max-w-full items-center gap-1 rounded-lg border border-cyan-300/65 bg-gradient-to-r from-[#0e2a47] via-[#172554] to-[#2e1065] px-2 py-0.5 shadow-xs"
+              >
+                <span className="sc-emoji text-[10.5px]">{combatTrait.icon}</span>
+                <span className="sc-pill-stroke truncate text-[10.5px] text-cyan-200">
+                  特质 · {combatTrait.chip}
                 </span>
               </div>
 
@@ -519,8 +570,8 @@ export const MageHeroRosterSheet: React.FC = () => {
                         variant="gold"
                         size="sm"
                         onClick={handleAwakenStar}
-                        className="min-h-[42px] w-full"
-                        faceClassName="min-h-[36px] px-2.5 py-1 whitespace-nowrap"
+                        className="min-h-[44px] w-full"
+                        faceClassName="min-h-[38px] px-2.5 py-1 whitespace-nowrap"
                         labelClassName="gap-1 text-xs whitespace-nowrap"
                       >
                         <span className="sc-emoji text-xs">🌟</span>
@@ -536,7 +587,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                     variant="gold"
                     size="sm"
                     onClick={handleUnlockMage}
-                    className="w-full"
+                    className="min-h-[44px] w-full"
                     faceClassName="min-h-[38px] px-3 py-1"
                     labelClassName="text-xs"
                   >
@@ -560,7 +611,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                       soundDirector.playButtonUp();
                       setActiveTab('summon');
                     }}
-                    className="w-full"
+                    className="min-h-[44px] w-full"
                     faceClassName="min-h-[38px] px-3 py-1"
                     labelClassName="text-xs"
                   >
@@ -650,6 +701,14 @@ export const MageHeroRosterSheet: React.FC = () => {
                 {renderEmojiSafeText(meta.launchStyleDesc)}
               </p>
 
+              {/* v6 Active Combat Trait Banner */}
+              <div className="mt-1.5 flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-950/35 px-2.5 py-1.5 text-[10.5px]">
+                <span className="sc-emoji shrink-0 text-xs">{combatTrait.icon}</span>
+                <span className="font-bold text-cyan-100">
+                  {renderEmojiSafeText(`实战特质：${combatTrait.detail}`)}
+                </span>
+              </div>
+
               {/* Starter Exclusive Balls Row */}
               <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/10 bg-[#0b1022]/90 px-2.5 py-1.5">
                 <div className="flex items-center gap-1">
@@ -668,7 +727,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                           key={`${bKind}_${idx}`}
                           type="button"
                           onClick={() => openQuickInspect(`ball:${bKind}`)}
-                          className="relative inline-flex min-h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-sky-400/45 bg-[#162244] px-2.5 py-0.5 text-[10px] after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95"
+                          className="relative inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-sky-400/45 bg-[#162244] px-2.5 py-1 text-[10px] active:scale-95"
                         >
                           <span className="sc-emoji text-[10px]">{bMeta.icon}</span>
                           <span className="sc-pill-stroke text-white">{bMeta.name}</span>
@@ -697,7 +756,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                         type="button"
                         data-testid={`mage-counter-boss-${bossKind}`}
                         onClick={() => openQuickInspect(`monster:${bossKind}`)}
-                        className="relative inline-flex min-h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/50 bg-[#111932] px-2 py-0.5 after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95"
+                        className="relative inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-amber-400/50 bg-[#111932] px-2 py-1 active:scale-95"
                       >
                         <img
                           src={boss.spritePath}
@@ -887,8 +946,8 @@ export const MageHeroRosterSheet: React.FC = () => {
                         size="sm"
                         disabled={!canAwakenStarNow}
                         onClick={handleAwakenStar}
-                        className="mt-0.5 w-full"
-                        faceClassName="min-h-[40px] px-3 py-1"
+                        className="mt-0.5 min-h-[44px] w-full"
+                        faceClassName="min-h-[44px] px-3 py-1"
                         labelClassName="text-xs"
                       >
                         <span className="sc-emoji">🌟</span>

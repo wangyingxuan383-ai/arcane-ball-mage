@@ -6,6 +6,7 @@ import {
   TALENT_META,
   type TalentMetaDef,
   getChapterById,
+  getChapterWaveChestReward,
 } from './catalog';
 import {
   applySkillChoice,
@@ -14,6 +15,7 @@ import {
   computeIncomingThreat,
   createCombatRun,
   fireVolley,
+  performTacticalStep,
   recallVolleyEarly,
   resolveArcaneEventChoice,
   stepCombatSimulation,
@@ -28,6 +30,8 @@ import {
   type GearSetId,
   type GearSlotId,
   type GearTier,
+  MAX_PARAGON_LEVEL,
+  MAX_PET_LEVEL,
   type MageHeroId,
   type OwnedMageState,
   type PersistentSave,
@@ -41,8 +45,8 @@ import {
   gridCellCenter,
 } from './contracts';
 import {
+  ALL_MAGE_IDS,
   MAGE_STAR_SHARD_COSTS,
-  RELIC_GEAR_META,
   TALENT_BRANCH_META,
   computeMageLevelUpCost,
   rollDeterministicAffixes,
@@ -144,6 +148,7 @@ function cloneCombatStateForLookahead(state: CombatRunState): CombatRunState {
     })),
     props: state.props.map((p) => ({ ...p })),
     enemyProjectiles: state.enemyProjectiles.map((ep) => ({ ...ep })),
+    damageBreakdown: state.damageBreakdown ? { ...state.damageBreakdown } : undefined,
     events: [],
   };
 }
@@ -366,20 +371,32 @@ function scoreSkillUpgrade(state: CombatRunState, skill: SkillUpgradeDef): numbe
   if (skill.healRatio && hpRatio < 0.58) {
     score += 220 * (1 - hpRatio) + skill.healRatio * 120;
   }
-  if (skill.enableTurnShield && !state.hasTurnShield) {
-    score += 195;
+  if (skill.enableTurnShield) {
+    const curShieldRatio = state.turnShieldRatio ?? (state.hasTurnShield ? 0.12 : 0);
+    if (curShieldRatio <= 0) {
+      score += 205;
+    } else if (curShieldRatio < 0.36) {
+      score += 165;
+    } else {
+      score += 95;
+    }
   }
   if (skill.enableDeathBlast && !state.hasDeathBlast) {
     score += 185;
   }
-  if (skill.vampireComboHeal && !state.vampireComboHeal) {
-    score += state.ballDeck.length >= 8 ? 175 : 110;
+  if (skill.vampireComboHeal) {
+    const curStacks = state.vampireHealStacks ?? (state.vampireComboHeal ? 1 : 0);
+    if (curStacks === 0) {
+      score += state.ballDeck.length >= 7 ? 185 : 120;
+    } else if (curStacks < 3) {
+      score += 140;
+    }
   }
   if (skill.atkMultAdd) {
     score += 165 + Math.min(60, state.ballDeck.length * 4);
   }
   if (skill.bossDmgAdd) {
-    score += state.wave >= 8 ? 160 : 105;
+    score += state.wave >= Math.max(4, state.maxWaves - 3) ? 165 : 110;
   }
   if (skill.critAdd) {
     score += state.critRate >= 0.15 ? 150 : 115;
@@ -475,7 +492,11 @@ function collectPriorityTargetVectors(state: CombatRunState, maxTargets: number)
   return scoredTargets.slice(0, maxTargets).map((t) => t.vec);
 }
 
-function chooseMediumAimVector(state: CombatRunState, rng: () => number): Vec2 {
+function chooseMediumAimVector(
+  state: CombatRunState,
+  rng: () => number,
+  applyJitter = true,
+): Vec2 {
   const originX = Math.max(
     BOARD.left + BOARD.ballRadius + 2,
     Math.min(BOARD.right - BOARD.ballRadius - 2, state.heroX),
@@ -490,10 +511,12 @@ function chooseMediumAimVector(state: CombatRunState, rng: () => number): Vec2 {
     { x: BOARD.right - BOARD.tileSize * 0.5 - originX, y: BOARD.top + BOARD.tileSize * 0.6 - originY },
   );
 
+  const piercingCount = state.ballDeck.filter(
+    (b) => b === 'drill' || b === 'god_lance' || b === 'magma_drill',
+  ).length;
   const hasPiercing =
-    state.ballDeck.includes('drill') ||
-    state.ballDeck.includes('god_lance') ||
-    Boolean(state.overchargePierceCrit);
+    Boolean(state.overchargePierceCrit) ||
+    (state.ballDeck.length > 0 && piercingCount >= Math.ceil(state.ballDeck.length * 0.45));
   const hpRatio = state.heroMaxHp > 0 ? state.heroHp / state.heroMaxHp : 1;
 
   let bestVec = candidates[0]!;
@@ -611,6 +634,41 @@ function chooseMediumAimVector(state: CombatRunState, rng: () => number): Vec2 {
       }
     }
 
+    if (preview.secondaryRays && preview.secondaryRays.length > 0) {
+      for (const ray of preview.secondaryRays) {
+        for (const m of state.monsters) {
+          if (m.hp <= 0) continue;
+          const mc = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+          const hitRadius =
+            Math.max(m.gridW, m.gridH) * BOARD.tileSize * 0.5 + BOARD.ballRadius + 8;
+          if (pointToSegmentDist(mc.x, mc.y, ray.from.x, ray.from.y, ray.to.x, ray.to.y) <= hitRadius) {
+            anyContact = true;
+            score += ray.kind === 'portal_exit' ? 220 : 145;
+            if (m.isBoss || m.isMiniBoss || m.isRanged || m.isHealer) {
+              score += 110;
+            }
+          }
+        }
+      }
+    }
+
+    if (preview.aoeCells && preview.aoeCells.length > 0) {
+      for (const cell of preview.aoeCells) {
+        const hitsMonsterInCell = state.monsters.some(
+          (m) =>
+            m.hp > 0 &&
+            cell.col >= m.col &&
+            cell.col < m.col + m.gridW &&
+            cell.row >= m.row &&
+            cell.row < m.row + m.gridH,
+        );
+        if (hitsMonsterInCell) {
+          anyContact = true;
+          score += cell.kind === 'powder_keg' ? 140 : cell.kind === 'star_mirror' ? 95 : 80;
+        }
+      }
+    }
+
     if (anyContact) {
       score += (BOARD.bottom - minY) * 0.2;
     } else {
@@ -623,6 +681,9 @@ function chooseMediumAimVector(state: CombatRunState, rng: () => number): Vec2 {
     }
   }
 
+  if (!applyJitter) {
+    return bestVec;
+  }
   // Apply ±1.6° deterministic PRNG human finger-release aim jitter
   const chosenDeg = (Math.atan2(-bestVec.y, bestVec.x) * 180) / Math.PI;
   const jitterDeg = (rng() * 2 - 1) * 1.6;
@@ -631,22 +692,39 @@ function chooseMediumAimVector(state: CombatRunState, rng: () => number): Vec2 {
 
 function condenseLookaheadDeck(deck: readonly BallKind[]): BallKind[] {
   if (deck.length <= 1) return [...deck];
-  // Pick a non-cloning representative ball so 11-angle 1-ply rollouts evaluate exact aim trajectories without 11x clone swarms
-  const preferredOrder: readonly BallKind[] = [
-    'supernova',
-    'cross_laser',
-    'blizzard',
-    'god_lance',
-    'blackhole',
-    'drill',
-    'lightning',
-    'fire',
-    'ice',
-    'laser_h',
-    'laser_v',
-    'sniper',
-    'normal',
-  ];
+  const piercingCount = deck.filter(
+    (b) => b === 'drill' || b === 'god_lance' || b === 'magma_drill',
+  ).length;
+  const allowPiercingRep = piercingCount >= Math.ceil(deck.length * 0.5);
+
+  // Pick a representative ball whose bounce physics match the majority of the deck
+  const preferredOrder: readonly BallKind[] = allowPiercingRep
+    ? [
+        'god_lance',
+        'magma_drill',
+        'drill',
+        'supernova',
+        'frostfire_orb',
+        'railgun_pulse',
+        'cross_laser',
+        'blizzard',
+        'normal',
+      ]
+    : [
+        'supernova',
+        'frostfire_orb',
+        'railgun_pulse',
+        'cross_laser',
+        'blizzard',
+        'blackhole',
+        'lightning',
+        'fire',
+        'ice',
+        'laser_h',
+        'laser_v',
+        'sniper',
+        'normal',
+      ];
   for (const cand of preferredOrder) {
     if (deck.includes(cand)) {
       return [cand];
@@ -659,7 +737,7 @@ function stepLookaheadOnePly(sim: CombatRunState): void {
   sim.userSpeedScale = 2;
   sim.speedScale = 3;
   let flightSteps = 0;
-  while (sim.phase === 'shooting' && flightSteps < 18) {
+  while (sim.phase === 'shooting' && flightSteps < 28) {
     stepCombatSimulation(sim, 1 / 15);
     if (sim.monsters.length === 0) {
       recallVolleyEarly(sim);
@@ -681,7 +759,9 @@ function chooseLookaheadAimVector(state: CombatRunState): Vec2 {
   );
   const originY = BOARD.heroY - LAUNCH_ORIGIN_OFFSET_Y;
 
-  const candidates: Vec2[] = [];
+  const dummyRng = () => 0.5;
+  const mediumHeuristicVec = chooseMediumAimVector(state, dummyRng, false);
+  const candidates: Vec2[] = [mediumHeuristicVec];
   const targetVecs = collectPriorityTargetVectors(state, 3);
   const flankVecs: Vec2[] = [
     { x: BOARD.left + BOARD.tileSize * 0.45 - originX, y: BOARD.top + BOARD.tileSize * 0.5 - originY },
@@ -713,8 +793,13 @@ function chooseLookaheadAimVector(state: CombatRunState): Vec2 {
     const sim = cloneCombatStateForLookahead(state);
     if (sim.ballDeck.length > 1) {
       const origLen = sim.ballDeck.length;
-      sim.ballDeck = condenseLookaheadDeck(sim.ballDeck);
-      sim.atkMultiplier = Number((sim.atkMultiplier * origLen).toFixed(4));
+      if (sim.activeMageId === 'arcane_apprentice' && sim.ballDeck.includes('sniper')) {
+        sim.ballDeck = ['lightning', 'sniper'];
+        sim.atkMultiplier = Number((sim.atkMultiplier * (origLen * 0.5)).toFixed(4));
+      } else {
+        sim.ballDeck = condenseLookaheadDeck(sim.ballDeck);
+        sim.atkMultiplier = Number((sim.atkMultiplier * origLen).toFixed(4));
+      }
     }
     if (!fireVolley(sim, vec)) continue;
     stepLookaheadOnePly(sim);
@@ -758,7 +843,16 @@ function chooseLookaheadAimVector(state: CombatRunState): Vec2 {
     }
 
     const kills = Math.max(0, sim.monstersKilled - beforeKills);
-    let score = hpDamageDealt + kills * 60 + sim.heroHp * 0.5 + sim.heroShield * 0.25;
+    let ccValue = 0;
+    for (const afterM of sim.monsters) {
+      if (afterM.hp > 0 && (afterM.frozenTurns > 0 || (afterM.bossStunnedTurns ?? 0) > 0)) {
+        ccValue += afterM.atk * 1.4;
+      }
+    }
+    let score = hpDamageDealt + kills * 90 + ccValue + sim.heroHp * 0.85 + sim.heroShield * 0.45;
+    if (vec === mediumHeuristicVec) {
+      score += 45;
+    }
 
     // Bonus if dodging a locked Boss slam zone for next turn
     const heroCol = Math.max(
@@ -780,12 +874,16 @@ function chooseLookaheadAimVector(state: CombatRunState): Vec2 {
   return bestVec;
 }
 
-function shouldCastUltimate(state: CombatRunState, policy: BotPolicy): boolean {
+function shouldCastUltimate(
+  state: CombatRunState,
+  policy: BotPolicy,
+  rng?: () => number,
+): boolean {
   if (state.manaCharge < 100 || state.monsters.length === 0) {
     return false;
   }
   if (policy === 'random') {
-    return true;
+    return rng ? rng() < 0.35 : true;
   }
 
   const threat = computeIncomingThreat(state);
@@ -798,16 +896,68 @@ function shouldCastUltimate(state: CombatRunState, policy: BotPolicy): boolean {
     threat.imminentBreachIds.length > 0;
 
   if (policy === 'medium') {
-    return incomingHigh || hpRatio < 0.55 || hasBossOrMini || state.manaCharge >= 185;
+    return (
+      incomingHigh ||
+      hpRatio < 0.65 ||
+      hasBossOrMini ||
+      state.monsters.length >= 3 ||
+      state.manaCharge >= 145
+    );
   }
 
-  // lookahead (expert): hold for 200% overcharge if safe and close, else unleash on high value
-  if (state.manaCharge >= 195) return true;
-  if (threat.isLethal || hpRatio < 0.5) return true;
-  if (state.manaCharge >= 155 && !incomingHigh && hpRatio >= 0.72) {
+  // lookahead (expert): cast on all high-value/board-control windows, holding only briefly near 200%
+  if (state.manaCharge >= 190) return true;
+  if (threat.isLethal || incomingHigh || hpRatio < 0.65 || hasBossOrMini) return true;
+  if (state.manaCharge >= 170 && state.monsters.length <= 2 && hpRatio >= 0.85) {
     return false;
   }
-  return incomingHigh || hasBossOrMini || state.monsters.length >= 4 || state.manaCharge >= 185;
+  return state.monsters.length >= 3 || state.manaCharge >= 145;
+}
+
+function maybePerformBotTacticalStep(state: CombatRunState, policy: BotPolicy): void {
+  if (policy === 'random' || state.phase !== 'aiming' || (state.tacticalStepsLeft ?? 0) <= 0) {
+    return;
+  }
+
+  // 1. Escape locked Boss/Mini-Boss slam columns whenever possible
+  while ((state.tacticalStepsLeft ?? 0) > 0) {
+    const heroCol = Math.max(
+      0,
+      Math.min(BOARD.cols - 1, Math.floor((state.heroX - BOARD.left) / BOARD.tileSize)),
+    );
+    const armedSlamCols = new Set<number>();
+    for (const m of state.monsters) {
+      if (
+        m.hp > 0 &&
+        (m.isBoss || m.isMiniBoss) &&
+        m.frozenTurns === 0 &&
+        (m.bossStunnedTurns ?? 0) <= 0 &&
+        m.actionCd <= 1 &&
+        m.bossSlamCols
+      ) {
+        for (const c of m.bossSlamCols) {
+          armedSlamCols.add(c);
+        }
+      }
+    }
+    if (!armedSlamCols.has(heroCol)) {
+      break;
+    }
+
+    let bestDir: -1 | 1 | null = null;
+    let bestDist = Infinity;
+    for (let c = 0; c < BOARD.cols; c += 1) {
+      if (armedSlamCols.has(c)) continue;
+      const dist = Math.abs(c - heroCol);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestDir = c < heroCol ? -1 : 1;
+      }
+    }
+    if (!bestDir || !performTacticalStep(state, bestDir)) {
+      break;
+    }
+  }
 }
 
 export function simulateBotRun(
@@ -858,9 +1008,11 @@ export function simulateBotRun(
     }
 
     if (state.phase === 'skill_picker') {
+      const randIdx =
+        state.skillChoices.length > 0 ? Math.floor(rng() * state.skillChoices.length) : 0;
       const chosenSkillId =
         policy === 'random'
-          ? (state.skillChoices[0]?.id ?? 'arcane_power')
+          ? (state.skillChoices[randIdx]?.id ?? 'arcane_power')
           : pickSmartSkillUpgrade(state);
       applySkillChoice(state, chosenSkillId);
       continue;
@@ -872,20 +1024,24 @@ export function simulateBotRun(
     }
 
     if (state.pendingArcaneEvent) {
+      const randEventIdx = Math.floor(rng() * state.pendingArcaneEvent.choices.length);
       const choiceId =
         policy === 'random'
-          ? state.pendingArcaneEvent.choices[0].id
+          ? (state.pendingArcaneEvent.choices[randEventIdx]?.id ??
+            state.pendingArcaneEvent.choices[0].id)
           : pickSmartWorkshopChoice(state);
       resolveArcaneEventChoice(state, choiceId);
     }
 
-    if (shouldCastUltimate(state, policy)) {
+    if (shouldCastUltimate(state, policy, rng)) {
       castActiveMageNova(state);
       if (state.phase !== 'aiming') {
         stepUntilDecisionOrTerminal(state);
         continue;
       }
     }
+
+    maybePerformBotTacticalStep(state, policy);
 
     let aimVec: Vec2;
     if (policy === 'random') {
@@ -1013,17 +1169,37 @@ const SLOT_RELIC_SCHEDULE: ReadonlyArray<{ slot: GearSlotId; relicId: RelicGearI
   { slot: 'boots', relicId: 'relic_boots_phantom', unlockCh: 84 },
 ];
 
-const SLOT_SET_ASSIGNMENT: Record<GearSlotId, GearSetId> = {
-  staff: 'arcane_storm',
-  crown: 'arcane_storm',
-  ring: 'arcane_storm',
-  bracer: 'arcane_storm',
-  robe: 'frost_soul',
-  boots: 'frost_soul',
-};
+function getSlotSetForMage(mageId: MageHeroId, slot: GearSlotId): GearSetId {
+  switch (mageId) {
+    case 'frost_archmage':
+      return slot === 'ring' || slot === 'bracer' ? 'inferno_core' : 'frost_soul';
+    case 'ember_pyromancer':
+      return slot === 'robe' || slot === 'boots' ? 'frost_soul' : 'inferno_core';
+    case 'shadow_trickster':
+      return slot === 'robe' || slot === 'boots' ? 'frost_soul' : 'shadow_stalker';
+    case 'arcane_apprentice':
+    case 'storm_warder':
+    case 'void_chronomancer':
+    default:
+      return slot === 'robe' || slot === 'boots' ? 'frost_soul' : 'arcane_storm';
+  }
+}
 
-export function buildExpectedSaveAtChapter(chapterId: number): PersistentSave {
+function getParagonCost(level: number): { costGold: number; costCrystals: number } {
+  const lv = Math.max(0, Math.floor(level));
+  return {
+    costGold: 5500 + lv * 2400,
+    costCrystals: 6 + Math.floor(lv / 5) * 2,
+  };
+}
+
+export function buildExpectedSaveAtChapter(
+  chapterId: number,
+  mageOverride?: MageHeroId,
+): PersistentSave {
   const targetCh = Math.max(1, Math.min(TOTAL_CAMPAIGN_CHAPTERS, Math.floor(chapterId)));
+  const validOverride: MageHeroId | undefined =
+    mageOverride && ALL_MAGE_IDS.includes(mageOverride) ? mageOverride : undefined;
 
   const equipped: Record<GearSlotId, GearItemData> = {
     staff: { uid: 'starter_eq_staff', slot: 'staff', tier: 1, level: 1 },
@@ -1048,8 +1224,18 @@ export function buildExpectedSaveAtChapter(chapterId: number): PersistentSave {
 
   const mages = buildDefaultMages();
 
-  // Chapter 1 onboarding baseline: fresh uninvested starter save (100 ATK / 1000 HP)
+  // Chapter 1 onboarding baseline: fresh uninvested starter save (100 ATK / 1000 HP for default Allen)
   if (targetCh <= 1) {
+    const ch1MageId: MageHeroId = validOverride ?? 'arcane_apprentice';
+    if (ch1MageId !== 'arcane_apprentice') {
+      mages[ch1MageId] = {
+        id: ch1MageId,
+        unlocked: true,
+        level: 1,
+        stars: 1,
+        shards: 0,
+      };
+    }
     return {
       gold: 600,
       gems: 260,
@@ -1074,7 +1260,8 @@ export function buildExpectedSaveAtChapter(chapterId: number): PersistentSave {
       },
       talents,
       unlockedKeystones: [],
-      activeMageId: 'arcane_apprentice',
+      paragonLevel: 0,
+      activeMageId: ch1MageId,
       mages,
       wishScrolls: 10,
       astralEmbers: 0,
@@ -1086,124 +1273,44 @@ export function buildExpectedSaveAtChapter(chapterId: number): PersistentSave {
     };
   }
 
-  // Deterministically accumulate campaign rewards from Ch.1 .. targetCh - 1 with 1.2x replay factor
-  const REPLAY_FACTOR = 1.2;
+  // Incrementally simulate campaign progression Ch.2 .. targetCh so levels/tiers/stats NEVER regress
+  const REPLAY_FACTOR = 1.22;
   let gold = 600;
   let gems = 260;
   let crystals = 6;
   let wishScrolls = 10;
-  let totalMageShards = 0;
+  let totalSummons = 0;
+  let claimedMilestoneCount = 0;
+  let paragonLevel = 0;
 
   const bestWaves: Record<number, number> = {};
   const chapterStars: Record<number, number> = {};
+  const claimedWaveChests: Record<number, number[]> = {};
+  const claimedStarMilestones: number[] = [];
   let totalStars = 0;
 
-  for (let c = 1; c < targetCh; c += 1) {
-    const chCfg = getChapterById(c);
-    const stars = c % 3 === 0 ? 3 : 2;
-    chapterStars[c] = stars;
-    bestWaves[c] = chCfg.maxWaves;
-    totalStars += stars;
-
-    const troveMult = chCfg.modifierId === 'treasure_trove' ? 1.4 : 1.0;
-    const estMobCount = Math.max(10, (chCfg.maxWaves - 1) * 4.8);
-    const estLootGold = Math.round((estMobCount * (12 + c * 3) + 272) * troveMult);
-    const victoryBonusGold = 180 + c * 90;
-    gold += Math.round((estLootGold + victoryBonusGold) * REPLAY_FACTOR);
-
-    const inRunGems = 21;
-    const firstClearGems = chCfg.clearGems + (stars - 1) * 15;
-    gems += Math.round(firstClearGems + inRunGems * REPLAY_FACTOR);
-
-    const inRunCrystals = 3.4;
-    crystals += Math.round((inRunCrystals + chCfg.clearCrystals) * REPLAY_FACTOR);
-
-    wishScrolls += chCfg.stageIndexInRealm % 5 === 0 ? 2 : 1;
-    totalMageShards += Math.round((4 + Math.min(6, Math.floor(c / 4))) * REPLAY_FACTOR);
-  }
-
-  const claimedStarMilestones: number[] = [];
-  for (const ms of STAR_MILESTONES) {
-    if (totalStars >= ms.starsRequired) {
-      claimedStarMilestones.push(ms.starsRequired);
-      gems += ms.rewardGems;
-      crystals += ms.rewardCrystals;
-    }
-  }
-
-  // Convert accumulated scrolls + portion of gems into Sanctuary pulls (granulating shards & gear)
-  const gemTenPulls = Math.floor(Math.max(0, gems - 200) / 300);
-  const totalSummons = wishScrolls + gemTenPulls * 10;
-  gems -= gemTenPulls * 300;
-  wishScrolls = 0;
-  totalMageShards += Math.floor(totalSummons * 1.1);
-
-  // Equip expected gear tiers, sets, S-Relics, and deterministic affixes across all 6 slots
-  for (let idx = 0; idx < EQUIP_SLOTS.length; idx += 1) {
-    const slot = EQUIP_SLOTS[idx]!;
-    const tier = computeSlotExpectedTier(idx, targetCh);
-    const relicRule = SLOT_RELIC_SCHEDULE.find((r) => r.slot === slot && targetCh >= r.unlockCh);
-    const relicId = relicRule?.relicId;
-    const effectiveTier: GearTier = relicId ? (Math.max(3, tier) as GearTier) : tier;
-    const setId: GearSetId | undefined =
-      effectiveTier >= 2
-        ? (relicId ? RELIC_GEAR_META[relicId].defaultSetId : SLOT_SET_ASSIGNMENT[slot])
-        : undefined;
-    const affixes =
-      effectiveTier >= 2
-        ? rollDeterministicAffixes(effectiveTier, targetCh * 97 + idx * 31, Boolean(relicId))
-        : undefined;
-
-    equipped[slot] = {
-      uid: `exp_ch${targetCh}_${slot}`,
-      slot,
-      tier: effectiveTier,
-      level: 1,
-      ...(setId ? { setId } : {}),
-      ...(affixes && affixes.length > 0 ? { affixes } : {}),
-      ...(relicId ? { relicId } : {}),
-    };
-  }
-
-  // Unlock pets by chapter progression
   const unlockedPets: Record<PetId, number> = {
     ice_dragon: 1,
     flame_fox: 0,
     thunder_owl: 0,
     gold_slime: 0,
   };
-  for (const pid of ALL_PET_IDS) {
-    if (PET_META[pid].unlockChapter <= targetCh) {
-      unlockedPets[pid] = 1;
-    }
-  }
-  const activePetId: PetId =
-    targetCh >= 3 && unlockedPets.flame_fox >= 1 ? 'flame_fox' : 'ice_dragon';
+  let activePetId: PetId = 'ice_dragon';
 
-  // Active Mage selection & star awakening (smooth progression on guaranteed starter mage + unlocked archmage at midgame)
-  let activeMageId: MageHeroId = 'arcane_apprentice';
-  if (targetCh >= 15 && totalSummons >= 35) {
-    activeMageId = 'frost_archmage';
-    mages.frost_archmage = {
-      id: 'frost_archmage',
+  const activeMageId: MageHeroId = validOverride ?? (targetCh >= 15 ? 'frost_archmage' : 'arcane_apprentice');
+  if (activeMageId !== 'arcane_apprentice') {
+    mages[activeMageId] = {
+      id: activeMageId,
       unlocked: true,
       level: 1,
       stars: 1,
-      shards: Math.max(0, totalMageShards - 30),
+      shards: 0,
     };
-  } else {
-    mages.arcane_apprentice.shards = totalMageShards;
   }
-
   const activeMage = mages[activeMageId];
-  while (activeMage.stars < 5) {
-    const req = MAGE_STAR_SHARD_COSTS[activeMage.stars as 1 | 2 | 3 | 4];
-    if (activeMage.shards < req) break;
-    activeMage.shards -= req;
-    activeMage.stars = (activeMage.stars + 1) as 1 | 2 | 3 | 4 | 5;
-  }
+  const unlockShardDebt = activeMageId !== 'arcane_apprentice' && targetCh >= 15 ? 30 : 0;
+  let shardDebtRemaining = unlockShardDebt;
 
-  // Invest Gold & Crystals across Gear (6 slots), Talents (might/vitality/precision/arsenal + branches), Mage Level & Pet Level
   const talentPriority: readonly TalentNodeId[] = [
     'might',
     'vitality',
@@ -1215,84 +1322,208 @@ export function buildExpectedSaveAtChapter(chapterId: number): PersistentSave {
     'mana_flow',
   ];
   const talentMetaMap = new Map(TALENT_META.map((t) => [t.id, t]));
-  const maxMageLevelCap = Math.min(60, 1 + Math.floor(targetCh * 1.35));
-  const maxGearLevelCap = 2 + Math.floor(targetCh * 1.6);
-  const maxPetLevelCap = Math.min(15, 1 + Math.floor(targetCh / 4));
+  const unlockedKeystones: TalentKeystoneId[] = [];
 
-  let madeProgress = true;
-  let safetyRounds = 0;
-  while (madeProgress && safetyRounds < 400) {
-    madeProgress = false;
-    safetyRounds += 1;
+  for (let stepCh = 2; stepCh <= targetCh; stepCh += 1) {
+    const c = stepCh - 1;
+    const chCfg = getChapterById(c);
+    const stars = c % 3 === 0 ? 3 : 2;
+    chapterStars[c] = stars;
+    bestWaves[c] = chCfg.maxWaves;
+    claimedWaveChests[c] = [1, 2, 3];
+    totalStars += stars;
 
-    // 1. Level all 6 equipped gear slots evenly within tier max level caps
-    for (const slot of EQUIP_SLOTS) {
-      const piece = equipped[slot];
-      const slotLevelCap = Math.min(maxGearLevelCap, GEAR_TIER_MAX_LEVEL[piece.tier]);
-      if (piece.level >= slotLevelCap) continue;
-      const cost = getGearUpgradeGoldCost(piece);
-      if (gold >= cost) {
-        gold -= cost;
-        piece.level += 1;
-        madeProgress = true;
+    const troveMult = chCfg.modifierId === 'treasure_trove' ? 1.4 : 1.0;
+    const estMobCount = Math.max(12, (chCfg.maxWaves - 1) * 5.2);
+    const estLootGold = Math.round((estMobCount * (14 + c * 3.0) + 270) * troveMult);
+    const victoryBonusGold = 190 + c * 95;
+    const patrolAndBountyGold = 140 + c * 150 + Math.floor(c * c * 0.7);
+    gold += Math.round((estLootGold + victoryBonusGold) * REPLAY_FACTOR + patrolAndBountyGold);
+
+    const inRunGems = 22;
+    const firstClearGems = chCfg.clearGems + (stars - 1) * 15;
+    gems += Math.round(firstClearGems + inRunGems * REPLAY_FACTOR);
+
+    const inRunCrystals = 3.6;
+    const patrolAndBountyCrystals = 3 + Math.floor(c / 7);
+    crystals += Math.round(
+      (inRunCrystals + chCfg.clearCrystals) * REPLAY_FACTOR + patrolAndBountyCrystals,
+    );
+
+    for (const slot of [1, 2, 3] as const) {
+      const chestReward = getChapterWaveChestReward(c, slot);
+      gold += chestReward.gold;
+      gems += chestReward.gems;
+      crystals += chestReward.crystals;
+      wishScrolls += chestReward.wishScrolls;
+    }
+
+    wishScrolls += chCfg.stageIndexInRealm % 5 === 0 ? 2 : 1;
+    let gainedShards = Math.round((4 + Math.min(7, Math.floor(c / 4))) * REPLAY_FACTOR);
+
+    while (
+      claimedMilestoneCount < STAR_MILESTONES.length &&
+      totalStars >= STAR_MILESTONES[claimedMilestoneCount]!.starsRequired
+    ) {
+      const ms = STAR_MILESTONES[claimedMilestoneCount]!;
+      claimedStarMilestones.push(ms.starsRequired);
+      gems += ms.rewardGems;
+      crystals += ms.rewardCrystals;
+      claimedMilestoneCount += 1;
+    }
+
+    const gemTenPulls = Math.floor(Math.max(0, gems - 200) / 300);
+    if (wishScrolls > 0 || gemTenPulls > 0) {
+      const batchPulls = wishScrolls + gemTenPulls * 10;
+      totalSummons += batchPulls;
+      gems -= gemTenPulls * 300;
+      wishScrolls = 0;
+      gainedShards += Math.floor(batchPulls * 1.15);
+    }
+
+    if (shardDebtRemaining > 0) {
+      const paid = Math.min(shardDebtRemaining, gainedShards);
+      shardDebtRemaining -= paid;
+      gainedShards -= paid;
+    }
+    activeMage.shards += gainedShards;
+    while (activeMage.stars < 5) {
+      const req = MAGE_STAR_SHARD_COSTS[activeMage.stars as 1 | 2 | 3 | 4];
+      if (activeMage.shards < req) break;
+      activeMage.shards -= req;
+      activeMage.stars = (activeMage.stars + 1) as 1 | 2 | 3 | 4 | 5;
+    }
+
+    // Unlock newly reached pets without downgrading existing pet levels
+    for (const pid of ALL_PET_IDS) {
+      if (PET_META[pid].unlockChapter <= stepCh && unlockedPets[pid] === 0) {
+        unlockedPets[pid] = 1;
+      }
+    }
+    if (stepCh >= 3 && unlockedPets.flame_fox >= 1 && activePetId !== 'flame_fox') {
+      unlockedPets.flame_fox = Math.max(unlockedPets.flame_fox, unlockedPets[activePetId]);
+      activePetId = 'flame_fox';
+    }
+
+    // Tier-up & S-Relic ascension on all 6 slots (preserving existing upgrade level like Forge merge!)
+    for (let idx = 0; idx < EQUIP_SLOTS.length; idx += 1) {
+      const slot = EQUIP_SLOTS[idx]!;
+      const prevPiece = equipped[slot];
+      const tier = computeSlotExpectedTier(idx, stepCh);
+      const relicRule = SLOT_RELIC_SCHEDULE.find((r) => r.slot === slot && stepCh >= r.unlockCh);
+      const relicId = relicRule?.relicId;
+      const effectiveTier: GearTier = Math.max(
+        prevPiece.tier,
+        relicId ? (Math.max(3, tier) as GearTier) : tier,
+      ) as GearTier;
+      const setId: GearSetId | undefined =
+        effectiveTier >= 2 ? getSlotSetForMage(activeMageId, slot) : undefined;
+      const affixes =
+        effectiveTier >= 2
+          ? rollDeterministicAffixes(effectiveTier, idx * 97 + 31, Boolean(relicId))
+          : undefined;
+
+      equipped[slot] = {
+        uid: `exp_ch${stepCh}_${slot}`,
+        slot,
+        tier: effectiveTier,
+        level: prevPiece.level,
+        ...(setId ? { setId } : {}),
+        ...(affixes && affixes.length > 0 ? { affixes } : {}),
+        ...(relicId ? { relicId } : {}),
+      };
+    }
+
+    const maxMageLevelCap = Math.min(60, 1 + Math.floor(stepCh * 1.35));
+    const maxGearLevelCap = 2 + Math.floor(stepCh * 1.08);
+    const maxPetLevelCap = Math.min(MAX_PET_LEVEL, 1 + Math.floor(stepCh / 4));
+    const maxPrimaryTalentCap = 1 + Math.floor(stepCh * 0.52);
+
+    let madeProgress = true;
+    let safetyRounds = 0;
+    while (madeProgress && safetyRounds < 240) {
+      madeProgress = false;
+      safetyRounds += 1;
+
+      if (activeMage.level < maxMageLevelCap) {
+        const mCost = computeMageLevelUpCost(activeMage.level);
+        if (gold >= mCost.gold && crystals >= mCost.crystals) {
+          gold -= mCost.gold;
+          crystals -= mCost.crystals;
+          activeMage.level += 1;
+          madeProgress = true;
+        }
+      }
+
+      for (const tid of talentPriority) {
+        const meta = talentMetaMap.get(tid)!;
+        const curLv = talents[tid];
+        const nodeCap = Math.min(meta.maxLevel, maxPrimaryTalentCap);
+        if (curLv >= nodeCap) continue;
+        if (
+          tid !== 'might' &&
+          tid !== 'vitality' &&
+          tid !== 'arsenal' &&
+          tid !== 'precision' &&
+          curLv >= Math.max(2, Math.floor(talents.might * 0.65))
+        ) {
+          continue;
+        }
+        const { costGold, costCrystals } = getTalentCost(meta, curLv);
+        if (gold >= costGold && crystals >= costCrystals) {
+          gold -= costGold;
+          crystals -= costCrystals;
+          talents[tid] = curLv + 1;
+          madeProgress = true;
+        }
+      }
+
+      const petLv = unlockedPets[activePetId];
+      if (petLv < maxPetLevelCap) {
+        const pCost = getPetLevelUpCost(petLv);
+        if (gold >= pCost.costGold && crystals >= pCost.costCrystals) {
+          gold -= pCost.costGold;
+          crystals -= pCost.costCrystals;
+          unlockedPets[activePetId] = petLv + 1;
+          madeProgress = true;
+        }
+      }
+
+      for (const slot of EQUIP_SLOTS) {
+        const piece = equipped[slot];
+        const slotLevelCap = Math.min(maxGearLevelCap, GEAR_TIER_MAX_LEVEL[piece.tier]);
+        if (piece.level >= slotLevelCap) continue;
+        const cost = getGearUpgradeGoldCost(piece);
+        if (gold >= cost) {
+          gold -= cost;
+          piece.level += 1;
+          madeProgress = true;
+        }
       }
     }
 
-    // 2. Level Active Mage
-    if (activeMage.level < maxMageLevelCap) {
-      const mCost = computeMageLevelUpCost(activeMage.level);
-      if (gold >= mCost.gold && crystals >= mCost.crystals) {
-        gold -= mCost.gold;
-        crystals -= mCost.crystals;
-        activeMage.level += 1;
-        madeProgress = true;
+    for (const branch of TALENT_BRANCH_META) {
+      if (unlockedKeystones.includes(branch.keystoneId)) continue;
+      const branchSum = branch.nodeIds.reduce((acc, id) => acc + talents[id], 0);
+      if (branchSum >= branch.unlockTotalLevels && crystals >= branch.unlockCrystals) {
+        crystals -= branch.unlockCrystals;
+        unlockedKeystones.push(branch.keystoneId);
       }
     }
 
-    // 3. Invest in Core & Branch Talents
-    for (const tid of talentPriority) {
-      const meta = talentMetaMap.get(tid)!;
-      const curLv = talents[tid];
-      if (curLv >= meta.maxLevel) continue;
-      // Keep secondary talents proportional to primary might/vitality
-      if (
-        tid !== 'might' &&
-        tid !== 'vitality' &&
-        tid !== 'arsenal' &&
-        tid !== 'precision' &&
-        curLv >= Math.max(2, Math.floor(talents.might * 0.65))
-      ) {
-        continue;
-      }
-      const { costGold, costCrystals } = getTalentCost(meta, curLv);
-      if (gold >= costGold && crystals >= costCrystals) {
-        gold -= costGold;
-        crystals -= costCrystals;
-        talents[tid] = curLv + 1;
-        madeProgress = true;
-      }
-    }
-
-    // 4. Upgrade Active Companion Pet
-    const petLv = unlockedPets[activePetId];
-    if (petLv < maxPetLevelCap) {
-      const pCost = getPetLevelUpCost(petLv);
-      if (gold >= pCost.costGold && crystals >= pCost.costCrystals) {
+    const anyTalentMaxed = TALENT_META.some((meta) => talents[meta.id] >= meta.maxLevel);
+    if (stepCh >= 45 || anyTalentMaxed) {
+      const paragonCap = Math.min(
+        MAX_PARAGON_LEVEL,
+        stepCh >= 45 ? Math.max(3, Math.floor((stepCh - 42) * 0.3)) : 3,
+      );
+      while (paragonLevel < paragonCap) {
+        const pCost = getParagonCost(paragonLevel);
+        if (gold < pCost.costGold || crystals < pCost.costCrystals) break;
         gold -= pCost.costGold;
         crystals -= pCost.costCrystals;
-        unlockedPets[activePetId] = petLv + 1;
-        madeProgress = true;
+        paragonLevel += 1;
       }
-    }
-  }
-
-  // Unlock eligible Talent Branch Keystones with remaining crystals
-  const unlockedKeystones: TalentKeystoneId[] = [];
-  for (const branch of TALENT_BRANCH_META) {
-    const branchSum = branch.nodeIds.reduce((acc, id) => acc + talents[id], 0);
-    if (branchSum >= branch.unlockTotalLevels && crystals >= branch.unlockCrystals) {
-      crystals -= branch.unlockCrystals;
-      unlockedKeystones.push(branch.keystoneId);
     }
   }
 
@@ -1305,6 +1536,7 @@ export function buildExpectedSaveAtChapter(chapterId: number): PersistentSave {
     bestWaves,
     chapterStars,
     claimedStarMilestones,
+    claimedWaveChests,
     endlessBestWave: 0,
     equipped,
     inventory: [],
@@ -1312,6 +1544,7 @@ export function buildExpectedSaveAtChapter(chapterId: number): PersistentSave {
     unlockedPets,
     talents,
     unlockedKeystones,
+    paragonLevel,
     activeMageId,
     mages,
     wishScrolls: 0,

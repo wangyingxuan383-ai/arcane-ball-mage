@@ -42,6 +42,18 @@ import {
 
 export { computeBossSlamColumns };
 
+export function applyMonsterAilmentAtkMultiplier(
+  rawDamage: number,
+  isBurned: boolean,
+  isParalyzed: boolean,
+): number {
+  if (rawDamage <= 0) return 0;
+  let mult = 1;
+  if (isBurned) mult *= 0.78;
+  if (isParalyzed) mult *= 0.8;
+  return mult < 1 ? Math.max(1, Math.round(rawDamage * mult)) : rawDamage;
+}
+
 export function computeBossBoulderDamage(
   m: MonsterEntity,
   chapter: ChapterConfig,
@@ -49,7 +61,7 @@ export function computeBossBoulderDamage(
   isEndless = false,
 ): number {
   const isCh1Prologue = !isEndless && chapter.id === 1;
-  const effAtkMult = chapter.atkMult * (isCh1Prologue ? 1.78 : 1);
+  const effAtkMult = chapter.atkMult * (isCh1Prologue ? 1.86 : 1);
   const berserkMult = m.berserkTriggered ? 1.35 : 1;
   const phase2Mult = m.phase2Triggered ? 1.15 : 1;
   if (upcomingTurnCounter >= 14) {
@@ -76,7 +88,7 @@ export function computeBreachDamage(
     return 0;
   }
   const isCh1Prologue = !isEndless && chapter.id === 1;
-  const effAtkMult = chapter.atkMult * (isCh1Prologue ? 1.78 : 1);
+  const effAtkMult = chapter.atkMult * (isCh1Prologue ? 1.86 : 1);
   const berserkMult = m.berserkTriggered ? 1.35 : 1;
   const ch2Scale = isCh1Prologue ? 1 : 1.06;
 
@@ -219,10 +231,19 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
   const isEndless = state.mode === 'endless_tower';
   const preExistingIds = new Set(state.monsters.map((m) => m.id));
 
+  counters.burnedMonsterIdsThisTurn.clear();
   const burningSnapshot = state.monsters.filter((m) => m.hp > 0 && m.burnTurns > 0);
   for (const m of burningSnapshot) {
     if (m.hp <= 0) continue;
-    damageMonster(state, m, m.burnTickDmg, { dirX: 0, dirY: -1, skipSchoolCounter: true });
+    counters.burnedMonsterIdsThisTurn.add(m.id);
+    if (m.burnTickDmg > 0) {
+      damageMonster(state, m, m.burnTickDmg, {
+        dirX: 0,
+        dirY: -1,
+        skipSchoolCounter: true,
+        attributionSource: 'fire',
+      });
+    }
     if (m.hp > 0) {
       m.burnTurns = Math.max(0, m.burnTurns - 1);
     }
@@ -250,6 +271,9 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
 
     if (m.actionCd <= 1) {
       const mCenter = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+      const isBurned = m.burnTurns > 0 || counters.burnedMonsterIdsThisTurn.has(m.id);
+      const isParalyzed = (m.paralyzedTurns ?? 0) > 0;
+      const effMonsterAtk = applyMonsterAilmentAtkMultiplier(m.atk, isBurned, isParalyzed);
 
       if (m.kind === 'archer') {
         anyEnemyActed = true;
@@ -265,7 +289,7 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
           y: mCenter.y,
           progress: 0,
           durationMs: 420,
-          damage: m.atk,
+          damage: effMonsterAtk,
         });
         state.events.push({
           type: 'monster_attack_windup',
@@ -287,7 +311,7 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
           y: mCenter.y,
           progress: 0,
           durationMs: 430,
-          damage: m.atk,
+          damage: effMonsterAtk,
           chillsBall: true,
         });
         state.events.push({
@@ -310,7 +334,7 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
           y: mCenter.y,
           progress: 0,
           durationMs: 440,
-          damage: m.atk,
+          damage: effMonsterAtk,
         });
         state.events.push({
           type: 'monster_attack_windup',
@@ -350,7 +374,7 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
           y: mCenter.y,
           progress: 0,
           durationMs: 430,
-          damage: m.atk,
+          damage: effMonsterAtk,
           vampiricHealRatio: 0.15,
         });
         state.events.push({
@@ -447,9 +471,10 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
               ((lockedCols[0]! + lockedCols[lockedCols.length - 1]! + 1) * 0.5) * BOARD.tileSize
             : targetHeroX;
         const boulderTargetX = dodgedSlam ? slamCenterX : targetHeroX;
-        const slamDmg = dodgedSlam
+        const rawSlamDmg = dodgedSlam
           ? 0
           : computeBossBoulderDamage(m, chapter, m.bossTurnCounter, isEndless);
+        const slamDmg = applyMonsterAilmentAtkMultiplier(rawSlamDmg, isBurned, isParalyzed);
 
         state.enemyProjectiles.push({
           id: counters.nextProjectileId++,
@@ -692,6 +717,11 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
     if ((m.arcaneVulnTurns ?? 0) > 0) {
       m.arcaneVulnTurns = Math.max(0, (m.arcaneVulnTurns ?? 0) - 1);
     }
+    const wasParalyzed = (m.paralyzedTurns ?? 0) > 0;
+    if (!state.isFreeWaveAdvance && wasParalyzed) {
+      m.paralyzedTurns = Math.max(0, (m.paralyzedTurns ?? 0) - 1);
+    }
+    const wasBurned = m.burnTurns > 0 || counters.burnedMonsterIdsThisTurn.has(m.id);
 
     if (m.kind === 'void_assassin') {
       m.blinkReady = true;
@@ -722,7 +752,15 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
 
     if (m.frozenTurns > 0) {
       m.frozenTurns = Math.max(0, m.frozenTurns - 1);
+      if (m.frozenTurns === 0 && m.isBoss) {
+        m.bossFreezeResistTurns = Math.max(1, (m.bossFreezeResistTurns ?? 2) - 1);
+      }
       continue;
+    }
+
+    // Boss got its unfrozen action turn: tick down post-thaw freeze resistance
+    if (!state.isFreeWaveAdvance && m.isBoss && (m.bossFreezeResistTurns ?? 0) > 0) {
+      m.bossFreezeResistTurns = Math.max(0, (m.bossFreezeResistTurns ?? 0) - 1);
     }
 
     if (m.kind === 'gargoyle') {
@@ -757,7 +795,8 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
 
     const nextBottomRow = m.row + 1 + m.gridH - 1;
     if (nextBottomRow >= 7) {
-      const breachDmg = computeBreachDamage(m, chapter, isEndless);
+      const rawBreachDmg = computeBreachDamage(m, chapter, isEndless);
+      const breachDmg = applyMonsterAilmentAtkMultiplier(rawBreachDmg, wasBurned, wasParalyzed);
       const feet = gridCellFeetPos(m.col, m.row, m.gridW, m.gridH);
       if (m.explodesOnDeath || m.isBoss || m.isMiniBoss) {
         state.events.push({
@@ -786,6 +825,7 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
 
       if (state.heroHp <= 0) {
         counters.marchedMonsterIdsThisPhase.clear();
+        counters.burnedMonsterIdsThisTurn.clear();
         enterDefeatClimax(state);
         return true;
       }
@@ -839,6 +879,7 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
   }
 
   counters.marchedMonsterIdsThisPhase.clear();
+  counters.burnedMonsterIdsThisTurn.clear();
 
   if (!state.isFreeWaveAdvance) {
     // Active lava_vent props apply 2-turn burn to monsters within 1 tile at turn end
@@ -942,7 +983,12 @@ export function applyTurnEndMageAndKeystoneEffects(state: CombatRunState): void 
       });
       for (const m of frontTargets) {
         shredBossBreakGauge(state, m, 12, 1);
-        damageMonster(state, m, shockDmg, { dirX: 0, dirY: -1, skipSchoolCounter: true });
+        damageMonster(state, m, shockDmg, {
+          dirX: 0,
+          dirY: -1,
+          skipSchoolCounter: true,
+          attributionSource: 'relic_proc',
+        });
       }
     }
   }
@@ -959,6 +1005,8 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
   for (const m of state.monsters) {
     if (m.hp <= 0 || m.frozenTurns > 0 || (m.bossStunnedTurns ?? 0) > 0) continue;
 
+    const isBurned = m.burnTurns > 0;
+    const isParalyzed = (m.paralyzedTurns ?? 0) > 0;
     let postBurnHp = m.hp;
     let simBerserk = Boolean(m.berserkTriggered);
     let simPhase2 = Boolean(m.phase2Triggered);
@@ -1028,7 +1076,7 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
           m.kind === 'archer' ? 420 : m.kind === 'necromancer' ? 440 : 430;
         armedRangedIds.push(m.id);
         rangedProjectiles.push({
-          damage: simAtk,
+          damage: applyMonsterAilmentAtkMultiplier(simAtk, isBurned, isParalyzed),
           durationMs,
           order: rangedProjectiles.length,
         });
@@ -1041,13 +1089,14 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
           !m.bossSlamCols || m.bossSlamCols.length === 0 || m.bossSlamCols.includes(heroCol);
         if (hitsHeroCol) {
           armedRangedIds.push(m.id);
+          const rawSlam = computeBossBoulderDamage(
+            simMonster,
+            chapter,
+            m.bossTurnCounter + 1,
+            isEndless,
+          );
           rangedProjectiles.push({
-            damage: computeBossBoulderDamage(
-              simMonster,
-              chapter,
-              m.bossTurnCounter + 1,
-              isEndless,
-            ),
+            damage: applyMonsterAilmentAtkMultiplier(rawSlam, isBurned, isParalyzed),
             durationMs: 460,
             order: rangedProjectiles.length,
           });
@@ -1057,7 +1106,8 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
 
     if (m.kind !== 'mimic_chest' && m.row + m.gridH >= 7) {
       imminentBreachIds.push(m.id);
-      breachHits.push(computeBreachDamage(simMonster, chapter, isEndless));
+      const rawBreach = computeBreachDamage(simMonster, chapter, isEndless);
+      breachHits.push(applyMonsterAilmentAtkMultiplier(rawBreach, isBurned, isParalyzed));
     }
   }
 

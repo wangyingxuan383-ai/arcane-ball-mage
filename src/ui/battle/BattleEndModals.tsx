@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { soundDirector } from '../../audio/SoundDirector';
-import { CHAPTER_CONFIGS } from '../../core/catalog';
+import {
+  CHAPTER_CONFIGS,
+  TIER_META,
+  getGearDisplayName,
+  getGearIconPath,
+} from '../../core/catalog';
 import {
   type CombatRunState,
   type MageHeroId,
@@ -9,6 +14,7 @@ import {
 } from '../../core/contracts';
 import { MAGE_HERO_META } from '../../core/mageArsenalCatalog';
 import { type SettlementSummary, useGameStore } from '../../store/useGameStore';
+import { renderEmojiSafeText } from '../emojiText';
 import {
   CoinIcon,
   CrystalIcon,
@@ -19,6 +25,7 @@ import {
   TicketIcon,
 } from '../GameIcons';
 import { JuicyButton } from '../JuicyButton';
+import { DamageBreakdownPanel } from './BattlePauseAndDrawer';
 
 function easeOutExpo(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -103,6 +110,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
   const save = useGameStore((s) => s.save);
   const [victoryElapsedMs, setVictoryElapsedMs] = useState(0);
   const [settlement, setSettlement] = useState<SettlementSummary | null>(null);
+  const [showDamageMeter, setShowDamageMeter] = useState(false);
   const playedStarsRef = useRef<Set<number>>(new Set());
   const victoryStartedRef = useRef(false);
   const defeatStartedRef = useRef(false);
@@ -155,7 +163,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [activeRun, phase, settleBattleRun]);
 
-  // 850ms Dignified Defeat / Endless Settlement & cadence
+  // 850ms Dignified Defeat / Endless / Daily Bounty Settlement & cadence
   useEffect(() => {
     if (phase !== 'defeat_screen') return;
     const summary = settleBattleRun('defeat', activeRun);
@@ -171,9 +179,11 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
   }
 
   const isEndlessMode = activeRun.mode === 'endless_tower';
-  const settledMageId: MageHeroId = activeRun.activeMageId ?? activeMageIdFallback;
-  const settledMageMeta =
-    MAGE_HERO_META[settledMageId] ?? MAGE_HERO_META.arcane_apprentice;
+  const isDailyBountyMode = activeRun.mode === 'daily_bounty';
+  const shardMageId: MageHeroId =
+    settlement?.targetShardMageId ?? activeRun.activeMageId ?? activeMageIdFallback;
+  const shardMageMeta =
+    MAGE_HERO_META[shardMageId] ?? MAGE_HERO_META.arcane_apprentice;
 
   const handleSkipVictoryCeremony = () => {
     if (victoryElapsedMs < 900 || !settlement) return;
@@ -200,12 +210,91 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
     settlement?.totalCrystalGain ?? (activeRun.crystalsCollected ?? 0);
   const bonusScrolls = settlement?.bonusScrolls ?? 0;
   const mageShardsGained = settlement?.mageShardsGained ?? 0;
+  const overflowEmbersGained = settlement?.overflowEmbersGained ?? 0;
+  const ascendCoresGained = settlement?.ascendCoresGained ?? 0;
+  const droppedGear = settlement?.droppedGear;
+
   const displayedVictoryGold = Math.round(totalVictoryGold * countUpProgress);
   const displayedVictoryGems = Math.round(totalVictoryGems * countUpProgress);
   const displayedVictoryCrystals = Math.round(totalVictoryCrystals * countUpProgress);
   const earnedStars = settlement?.earnedStars ?? 3;
   const maxCampaignChapters = CHAPTER_CONFIGS.length || TOTAL_CAMPAIGN_CHAPTERS;
-  const hasNextChapter = !isEndlessMode && activeRun.chapterId < maxCampaignChapters;
+  const hasNextChapter =
+    activeRun.mode === 'campaign' && activeRun.chapterId < maxCampaignChapters;
+
+  const renderSettlementBonusChips = () => {
+    if (
+      mageShardsGained <= 0 &&
+      overflowEmbersGained <= 0 &&
+      ascendCoresGained <= 0 &&
+      bonusScrolls <= 0 &&
+      !droppedGear
+    ) {
+      return null;
+    }
+
+    return (
+      <div className="mb-2.5 flex w-full flex-col items-center gap-1.5">
+        {mageShardsGained > 0 && (
+          <div
+            data-testid="settlement-mage-shards-pill"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-300/65 bg-[#15223d] px-3 py-0.5 text-[11px]"
+          >
+            <span className="sc-emoji">{shardMageMeta.schoolBadgeIcon}</span>
+            <span className="sc-pill-stroke text-cyan-200">
+              +{mageShardsGained} 枚【{shardMageMeta.shortName}魂晶】
+            </span>
+          </div>
+        )}
+        {overflowEmbersGained > 0 && (
+          <div
+            data-testid="settlement-overflow-embers-pill"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-fuchsia-300/65 bg-[#29173e] px-3 py-0.5 text-[11px]"
+          >
+            <span className="sc-emoji">✨</span>
+            <span className="sc-pill-stroke text-fuchsia-200">
+              +{overflowEmbersGained} 星界余烬（魂晶满星转化）
+            </span>
+          </div>
+        )}
+        {ascendCoresGained > 0 && (
+          <div
+            data-testid="settlement-ascend-cores-pill"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-rose-300/75 bg-gradient-to-r from-[#4c1d95] to-[#881337] px-3 py-0.5 text-[11px]"
+          >
+            <span className="sc-emoji">💎</span>
+            <span className="sc-pill-stroke text-amber-200">
+              +{ascendCoresGained} 枚神装升阶神石
+            </span>
+          </div>
+        )}
+        {droppedGear && (
+          <div
+            data-testid="settlement-dropped-gear-pill"
+            style={{ borderColor: TIER_META[droppedGear.tier]?.colorHex ?? '#38bdf8' }}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border-2 bg-[#141d36] px-3 py-0.5 text-[11px]"
+          >
+            <img
+              src={getGearIconPath(droppedGear)}
+              alt={getGearDisplayName(droppedGear)}
+              className="h-4 w-4 shrink-0 object-contain"
+            />
+            <span className="sc-pill-stroke text-amber-200">
+              掉落{TIER_META[droppedGear.tier]?.name ?? ''}【{getGearDisplayName(droppedGear)}】
+            </span>
+          </div>
+        )}
+        {bonusScrolls > 0 && (
+          <div className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300/65 bg-[#261a38] px-3 py-0.5 text-[11px]">
+            <TicketIcon size={15} />
+            <span className="sc-pill-stroke text-amber-200">
+              +{bonusScrolls} 张秘术祈愿券
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   if (phase === 'victory_ceremony') {
     return (
@@ -225,16 +314,29 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
               e.stopPropagation();
             }
           }}
-          className="sc-card relative z-10 flex w-full max-w-[358px] flex-col items-center px-5 pt-7 pb-6"
+          className="sc-card relative z-10 flex max-h-[88dvh] w-full max-w-[362px] flex-col items-center overflow-y-auto px-5 pt-7 pb-5"
         >
-          <div className="animate-ribbon-slam -mt-12 mb-3 whitespace-nowrap rounded-2xl border-[3px] border-[#120c22] bg-gradient-to-b from-[#fff078] via-[#fbbf24] to-[#d97706] px-8 py-2 shadow-[0_6px_0_#78350f]">
-            <h2 className="sc-title-stroke text-3xl tracking-wider text-white">
-              通关胜利!
+          <div
+            data-testid={isDailyBountyMode ? 'bounty-settlement-header' : undefined}
+            className={`animate-ribbon-slam mb-2.5 whitespace-nowrap rounded-2xl border-[3px] border-[#120c22] bg-gradient-to-b from-[#fff078] via-[#fbbf24] to-[#d97706] shadow-[0_6px_0_#78350f] ${
+              isDailyBountyMode ? 'px-5 py-2' : 'px-8 py-2'
+            }`}
+          >
+            <h2
+              className={`sc-title-stroke tracking-wider text-white ${
+                isDailyBountyMode ? 'text-xl' : 'text-3xl'
+              }`}
+            >
+              {isDailyBountyMode
+                ? renderEmojiSafeText('👑 元素霸主讨伐成功')
+                : '通关胜利!'}
             </h2>
           </div>
 
           <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-200">
-            第 {activeRun.chapterId} 章 · {activeRun.chapterName} 通关完成
+            {isDailyBountyMode
+              ? `${activeRun.chapterName} · 悬赏阶位 T${activeRun.dailyBountyTier ?? 1} 讨伐完成`
+              : `第 ${activeRun.chapterId} 章 · ${activeRun.chapterName} 通关完成`}
           </span>
 
           {activeRun.mode === 'campaign' && activeRun.chapterId === 1 && (
@@ -248,9 +350,9 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
             </div>
           )}
 
-          <div className="my-4 flex items-end justify-center gap-4">
+          <div className="my-3.5 flex items-end justify-center gap-4">
             {[
-              { idx: 1, at: 800, tag: '成功通关' },
+              { idx: 1, at: 800, tag: isDailyBountyMode ? '讨伐成功' : '成功通关' },
               { idx: 2, at: 1050, tag: '血量≥35%' },
               { idx: 3, at: 1340, tag: '血量≥65%' },
             ].map(({ idx, at, tag }) => {
@@ -296,19 +398,21 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
           </div>
 
           {victoryElapsedMs >= 1340 && (
-            <div className="relative mb-3 flex w-full flex-wrap items-center justify-around gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#101629] px-3 py-2.5">
+            <div className="relative mb-2.5 flex w-full flex-wrap items-center justify-around gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#101629] px-3 py-2.5">
               <div className="flex items-center gap-1 whitespace-nowrap">
                 <CoinIcon size={21} />
                 <span className="sc-title-stroke text-base text-amber-300">
                   +{displayedVictoryGold}
                 </span>
               </div>
-              <div className="flex items-center gap-1 whitespace-nowrap">
-                <GemIcon size={20} />
-                <span className="sc-title-stroke text-base text-sky-300">
-                  +{displayedVictoryGems}
-                </span>
-              </div>
+              {(totalVictoryGems > 0 || !isDailyBountyMode) && (
+                <div className="flex items-center gap-1 whitespace-nowrap">
+                  <GemIcon size={20} />
+                  <span className="sc-title-stroke text-base text-sky-300">
+                    +{displayedVictoryGems}
+                  </span>
+                </div>
+              )}
               {totalVictoryCrystals > 0 && (
                 <div className="flex items-center gap-1 whitespace-nowrap">
                   <CrystalIcon size={20} />
@@ -337,24 +441,33 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
             </div>
           )}
 
-          {/* Native Mage Shards & Wish Scrolls Bonus Strip */}
-          {victoryElapsedMs >= 1340 && (mageShardsGained > 0 || bonusScrolls > 0) && (
-            <div className="mb-3 flex w-full flex-col items-center gap-1.5">
-              {mageShardsGained > 0 && (
-                <div className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-300/55 bg-[#15223d] px-3 py-0.5 text-[11px]">
-                  <span className="sc-emoji">{settledMageMeta.schoolBadgeIcon}</span>
-                  <span className="sc-pill-stroke text-cyan-200">
-                    +{mageShardsGained} 枚【{settledMageMeta.shortName}魂晶】
-                  </span>
-                </div>
-              )}
-              {bonusScrolls > 0 && (
-                <div className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-300/65 bg-[#261a38] px-3 py-0.5 text-[11px]">
-                  <TicketIcon size={15} />
-                  <span className="sc-pill-stroke text-amber-200">
-                    +{bonusScrolls} 张秘术祈愿券
-                  </span>
-                </div>
+          {victoryElapsedMs >= 1340 && renderSettlementBonusChips()}
+
+          {/* Collapsible Post-Battle Damage Breakdown (>= 44px) */}
+          {victoryElapsedMs >= 1340 && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mb-2.5 flex w-full flex-col gap-2"
+            >
+              <button
+                type="button"
+                data-testid="btn-toggle-damage-breakdown"
+                aria-expanded={showDamageMeter}
+                onClick={() => {
+                  soundDirector.playButtonUp();
+                  setShowDamageMeter((v) => !v);
+                }}
+                className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-xl border-2 border-cyan-400/50 bg-[#101830] px-3 py-1.5 text-xs active:scale-98"
+              >
+                <span className="sc-pill-stroke text-cyan-200">
+                  {renderEmojiSafeText('📊 伤害统计')}
+                </span>
+                <span className="sc-pill-stroke text-amber-200">
+                  {showDamageMeter ? '收起 ▴' : '查看占比 ▾'}
+                </span>
+              </button>
+              {showDamageMeter && (
+                <DamageBreakdownPanel damageBreakdown={activeRun.damageBreakdown} />
               )}
             </div>
           )}
@@ -394,7 +507,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
     );
   }
 
-  // Defeat / Endless Tower Settlement Screen
+  // Defeat / Endless Tower / Daily Bounty Settlement Screen
   const endlessClearedFloors = Math.max(0, activeRun.wave - 1);
   const endlessGoldReward =
     settlement?.totalGoldGain ?? activeRun.goldCollected + endlessClearedFloors * 35;
@@ -404,6 +517,9 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
   const endlessCrystalReward =
     settlement?.totalCrystalGain ??
     (activeRun.crystalsCollected ?? 0) + Math.floor(endlessClearedFloors / 5) * 2;
+  const defeatGoldReward = settlement?.totalGoldGain ?? activeRun.goldCollected;
+  const defeatCrystalReward =
+    settlement?.totalCrystalGain ?? (activeRun.crystalsCollected ?? 0);
 
   const unlockedMageCount = Object.values(save.mages ?? {}).filter(
     (m) => m?.unlocked,
@@ -426,10 +542,19 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
       data-testid="defeat-screen-modal"
       className="safe-shell fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#080710]/88 px-5 backdrop-blur-xs"
     >
-      <div className="animate-defeat-settle sc-card flex w-full max-w-[358px] flex-col items-center px-5 py-5">
+      <div className="animate-defeat-settle sc-card flex max-h-[88dvh] w-full max-w-[362px] flex-col items-center overflow-y-auto px-5 py-4">
         {isEndlessMode ? (
           <div className="mb-3 w-full whitespace-nowrap rounded-2xl border-[2.5px] border-[#1a0d2e] bg-gradient-to-b from-[#7e22ce] to-[#4c1d95] py-2 text-center shadow-[0_4px_0_#2e1065]">
             <h2 className="sc-title-stroke text-2xl text-amber-200">无尽试炼结算</h2>
+          </div>
+        ) : isDailyBountyMode ? (
+          <div
+            data-testid="bounty-settlement-header"
+            className="mb-3 w-full whitespace-nowrap rounded-2xl border-[2.5px] border-[#1f1235] bg-gradient-to-b from-[#92400e] via-[#7c2d12] to-[#4c1d95] py-2 text-center shadow-[0_4px_0_#2e1065]"
+          >
+            <h2 className="sc-title-stroke text-xl text-amber-200">
+              {renderEmojiSafeText('👑 元素霸主讨伐结束')}
+            </h2>
           </div>
         ) : (
           <div className="mb-3 w-full whitespace-nowrap rounded-2xl border-[2.5px] border-[#140810] bg-gradient-to-b from-[#9f1239] to-[#650921] py-2 text-center shadow-[0_4px_0_#380411]">
@@ -438,7 +563,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
         )}
 
         {isEndlessMode ? (
-          <div className="mb-3 flex w-full flex-col gap-2">
+          <div className="mb-2.5 flex w-full flex-col gap-2">
             <div className="flex items-center justify-center gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
               <span className="sc-emoji text-base">🚩</span>
               <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-200">
@@ -476,46 +601,62 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
         ) : (
           <div className="mb-2.5 grid w-full grid-cols-2 gap-2">
             <div className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
-              <span className="sc-emoji text-base">🚩</span>
+              <span className="sc-emoji text-base">
+                {isDailyBountyMode ? '👑' : '🚩'}
+              </span>
               <span className="sc-pill-stroke whitespace-nowrap text-xs text-slate-200">
-                波次 {activeRun.wave}/{activeRun.maxWaves}
+                {isDailyBountyMode
+                  ? `悬赏 W${activeRun.wave}/${activeRun.maxWaves}`
+                  : `波次 ${activeRun.wave}/${activeRun.maxWaves}`}
               </span>
             </div>
             <div className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
               <CoinIcon size={18} />
               <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-300">
-                +{activeRun.goldCollected} 已入袋
+                +{defeatGoldReward} 已入袋
               </span>
+              {defeatCrystalReward > 0 && (
+                <>
+                  <CrystalIcon size={15} />
+                  <span className="sc-pill-stroke whitespace-nowrap text-xs text-fuchsia-300">
+                    +{defeatCrystalReward}
+                  </span>
+                </>
+              )}
             </div>
           </div>
         )}
 
-        {/* Native Mage Shards & Wish Scrolls Earned During Run */}
-        {(mageShardsGained > 0 || bonusScrolls > 0) && (
-          <div className="mb-2.5 flex flex-wrap items-center justify-center gap-1.5">
-            {mageShardsGained > 0 && (
-              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-cyan-300/55 bg-[#15223d] px-2.5 py-0.5 text-[11px]">
-                <span className="sc-emoji text-xs">{settledMageMeta.schoolBadgeIcon}</span>
-                <span className="sc-pill-stroke text-cyan-200">
-                  +{mageShardsGained} 枚【{settledMageMeta.shortName}魂晶】
-                </span>
-              </span>
-            )}
-            {bonusScrolls > 0 && (
-              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/65 bg-[#261a38] px-2.5 py-0.5 text-[11px]">
-                <TicketIcon size={14} />
-                <span className="sc-pill-stroke text-amber-200">
-                  +{bonusScrolls} 张秘术祈愿券
-                </span>
-              </span>
-            )}
-          </div>
-        )}
+        {renderSettlementBonusChips()}
+
+        {/* Collapsible Post-Battle Damage Breakdown (>= 44px) */}
+        <div className="mb-2.5 flex w-full flex-col gap-2">
+          <button
+            type="button"
+            data-testid="btn-toggle-damage-breakdown"
+            aria-expanded={showDamageMeter}
+            onClick={() => {
+              soundDirector.playButtonUp();
+              setShowDamageMeter((v) => !v);
+            }}
+            className="flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-xl border-2 border-cyan-400/50 bg-[#101830] px-3 py-1.5 text-xs active:scale-98"
+          >
+            <span className="sc-pill-stroke text-cyan-200">
+              {renderEmojiSafeText('📊 伤害统计')}
+            </span>
+            <span className="sc-pill-stroke text-amber-200">
+              {showDamageMeter ? '收起 ▴' : '查看占比 ▾'}
+            </span>
+          </button>
+          {showDamageMeter && (
+            <DamageBreakdownPanel damageBreakdown={activeRun.damageBreakdown} />
+          )}
+        </div>
 
         {/* Tactical Cause-of-Death & Counterplay Advice Card */}
         <div
           data-testid="defeat-tactical-tip"
-          className="mb-4 w-full rounded-2xl border-2 border-sky-400/35 bg-[#101930] px-3 py-2"
+          className="mb-3 w-full rounded-2xl border-2 border-sky-400/35 bg-[#101930] px-3 py-2"
         >
           <div className="flex items-center gap-1.5">
             <span className="sc-emoji text-sm">{defeatAdvice.icon}</span>
@@ -537,7 +678,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
           faceClassName="h-full"
         >
           <RetryIcon size={24} />
-          <span>再来一局</span>
+          <span>{isDailyBountyMode ? '再次讨伐' : '再来一局'}</span>
         </JuicyButton>
 
         <div className="grid w-full grid-cols-2 gap-2">

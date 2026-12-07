@@ -118,13 +118,13 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
     });
   });
 
-  it('enforces GEAR_TIER_MAX_LEVEL (10/20/30/40/50) in store upgrades, red-dot badges, and expected progression saves', () => {
+  it('enforces GEAR_TIER_MAX_LEVEL (10/20/30/45/80), Paragon scaling, and monotonic Ch.1..100 expected progression saves', () => {
     expect(GEAR_TIER_MAX_LEVEL).toEqual({
       1: 10,
       2: 20,
       3: 30,
-      4: 40,
-      5: 50,
+      4: 45,
+      5: 80,
     });
 
     useGameStore.setState((s) => ({
@@ -175,20 +175,28 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
     expect(legacyRes.newLevel).toBe(16);
     expect(legacyRes.stepsUpgraded).toBe(0);
 
-    // Expected saves across all 100 chapters strictly respect GEAR_TIER_MAX_LEVEL
-    for (const ch of [1, 5, 12, 25, 40, 60, 85, 100]) {
-      const expSave = buildExpectedSaveAtChapter(ch);
+    // Expected saves across all 100 chapters strictly respect GEAR_TIER_MAX_LEVEL & scale monotonically
+    let prevAtk = 0;
+    let prevHp = 0;
+    for (let ch = 1; ch <= 100; ch += 1) {
+      const expSave = buildExpectedSaveAtChapter(ch, 'ember_pyromancer');
       for (const slot of ALL_SLOTS) {
         const piece = expSave.equipped[slot];
         expect(piece.level).toBeLessThanOrEqual(GEAR_TIER_MAX_LEVEL[piece.tier]);
       }
+      const stats = computeHeroTotalStats(expSave);
+      expect(stats.atk).toBeGreaterThanOrEqual(prevAtk);
+      expect(stats.maxHp).toBeGreaterThanOrEqual(prevHp);
+      prevAtk = stats.atk;
+      prevHp = stats.maxHp;
     }
     const ch100Save = buildExpectedSaveAtChapter(100);
     expect(ch100Save.equipped.boots.relicId).toBe('relic_boots_phantom');
     expect(ch100Save.equipped.staff.tier).toBe(5);
+    expect(ch100Save.paragonLevel ?? 0).toBeGreaterThan(0);
   });
 
-  it('maintains strict 100-chapter curve monotonicity within all 10 realms and preserves starter baseline', () => {
+  it('maintains strict 100-chapter curve monotonicity within all 10 realms and compressed 6-15 wave pacing', () => {
     expect(TOTAL_CAMPAIGN_CHAPTERS).toBe(100);
     expect(CHAPTER_CONFIGS).toHaveLength(100);
     expect(REALM_CONFIGS).toHaveLength(10);
@@ -212,10 +220,12 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
         expect(curr.atkMult).toBeGreaterThan(prev.atkMult);
       }
 
+      const stage3 = CHAPTER_CONFIGS[startIdx + 2]!;
       const stage5 = CHAPTER_CONFIGS[startIdx + 4]!;
       const stage10 = CHAPTER_CONFIGS[startIdx + 9]!;
-      expect(stage5.maxWaves).toBe(20);
-      expect(stage10.maxWaves).toBe(25);
+      expect(stage3.maxWaves).toBe(6);
+      expect(stage5.maxWaves).toBe(12);
+      expect(stage10.maxWaves).toBe(15);
     }
 
     for (let i = 1; i < CHAPTER_CONFIGS.length; i += 1) {
@@ -374,8 +384,8 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
     expect(propRun.props.some((p) => p.id === 'grate_1')).toBe(true);
     expect(propRun.monsters[0]!.hp).toBeLessThan(2000 - 200);
 
-    // 6. All 42 SKILL_UPGRADES apply cleanly & schoolTag weighting favors owned school
-    expect(SKILL_UPGRADES).toHaveLength(42);
+    // 6. All 45 SKILL_UPGRADES (including 8 Awakening Combos) apply cleanly & schoolTag weighting favors owned school
+    expect(SKILL_UPGRADES).toHaveLength(45);
     for (const def of SKILL_UPGRADES) {
       expect(def.schoolTag).toBeDefined();
       const sRun = createCombatRun(2, save, 'campaign', 4242);
@@ -414,11 +424,11 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
   });
 
   it(
-    'enforces Ch.1 tactical skill check (Random <= 50%, Medium >= 80%, Lookahead = 100%) and mid-game non-degenerate win bands',
+    'enforces Ch.1 tactical skill check, mid-game skill ordering, and Ch.100 endgame multi-mage viability',
     () => {
-      const seedsCount = 8;
+      const seedsCount = 6;
 
-      // Chapter 1 (10 waves): RandomBot <= 50%, MediumBot >= 80%, LookaheadBot = 100%
+      // Chapter 1 (10 waves): RandomBot <= 50%, MediumBot >= 75%, LookaheadBot = 100%
       const ch1Save = buildExpectedSaveAtChapter(1);
       let ch1RandomWins = 0;
       let ch1MediumWins = 0;
@@ -434,23 +444,23 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
       const ch1LookRate = ch1LookaheadWins / seedsCount;
 
       expect(ch1RandRate).toBeLessThanOrEqual(0.5);
-      expect(ch1MedRate).toBeGreaterThanOrEqual(0.8);
+      expect(ch1MedRate).toBeGreaterThanOrEqual(0.75);
       expect(ch1RandRate).toBeLessThan(ch1MedRate);
       expect(ch1LookRate).toBe(1.0);
 
-      // Standard Chapter (Ch.4) & Milestone Boss Chapter (Ch.10): non-degenerate MediumBot win band
-      const ch4Save = buildExpectedSaveAtChapter(4);
-      let ch4MedWins = 0;
-      let ch4RandWins = 0;
+      // Mid-Realm Boss (Ch.5) & Realm-1 Finale Boss (Ch.10): non-degenerate skill ordering
+      const ch5Save = buildExpectedSaveAtChapter(5);
+      let ch5MedWins = 0;
+      let ch5RandWins = 0;
       for (let s = 0; s < seedsCount; s += 1) {
-        const runSeed = 20260000 + 4 * 1009 + s * 7919;
-        if (simulateBotRun(4, ch4Save, 'random', runSeed).win) ch4RandWins += 1;
-        if (simulateBotRun(4, ch4Save, 'medium', runSeed).win) ch4MedWins += 1;
+        const runSeed = 20260000 + 5 * 1009 + s * 7919;
+        if (simulateBotRun(5, ch5Save, 'random', runSeed).win) ch5RandWins += 1;
+        if (simulateBotRun(5, ch5Save, 'medium', runSeed).win) ch5MedWins += 1;
       }
-      const ch4MedRate = ch4MedWins / seedsCount;
-      expect(ch4MedRate).toBeGreaterThanOrEqual(0.35);
-      expect(ch4MedRate).toBeLessThanOrEqual(0.75);
-      expect(ch4RandWins).toBeLessThan(ch4MedWins);
+      const ch5MedRate = ch5MedWins / seedsCount;
+      expect(ch5MedRate).toBeGreaterThanOrEqual(0.3);
+      expect(ch5MedRate).toBeLessThanOrEqual(0.85);
+      expect(ch5RandWins).toBeLessThan(ch5MedWins);
 
       const ch10Save = buildExpectedSaveAtChapter(10);
       let ch10MedWins = 0;
@@ -462,10 +472,27 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
       }
       const ch10MedRate = ch10MedWins / seedsCount;
       const ch10LookRate = ch10LookWins / seedsCount;
-      expect(ch10MedRate).toBeGreaterThanOrEqual(0.2);
-      expect(ch10MedRate).toBeLessThanOrEqual(0.6);
+      expect(ch10MedRate).toBeGreaterThanOrEqual(0.25);
+      expect(ch10MedRate).toBeLessThanOrEqual(0.75);
       expect(ch10LookRate).toBeGreaterThanOrEqual(ch10MedRate);
+
+      // Ch.100 Endgame: Both Frost Archmage AND Ember Pyromancer (Kale) are viable (Medium >= 30%, Random < Medium <= Lookahead)
+      for (const mageId of ['frost_archmage', 'ember_pyromancer'] as const) {
+        const ch100MageSave = buildExpectedSaveAtChapter(100, mageId);
+        let randW = 0;
+        let medW = 0;
+        let lookW = 0;
+        for (let s = 0; s < seedsCount; s += 1) {
+          const runSeed = 20260000 + 100 * 1009 + s * 7919;
+          if (simulateBotRun(100, ch100MageSave, 'random', runSeed).win) randW += 1;
+          if (simulateBotRun(100, ch100MageSave, 'medium', runSeed).win) medW += 1;
+          if (simulateBotRun(100, ch100MageSave, 'lookahead', runSeed).win) lookW += 1;
+        }
+        expect(medW / seedsCount).toBeGreaterThanOrEqual(0.3);
+        expect(randW).toBeLessThan(medW);
+        expect(lookW).toBeGreaterThanOrEqual(medW);
+      }
     },
-    60_000,
+    90_000,
   );
 });

@@ -50,7 +50,7 @@ const SettingSwitchRow: React.FC<SettingSwitchRowProps> = ({
     data-testid={testId}
     aria-pressed={enabled}
     onClick={onToggle}
-    className="flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-2xl border-2 border-[#18223d] bg-gradient-to-b from-[#1a2440] to-[#11182c] px-3 py-2 text-left shadow-[0_3px_0_#0b0e1c] transition-transform active:scale-98"
+    className="flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-2xl border-2 border-[#18223d] bg-gradient-to-b from-[#1a2440] to-[#11182c] px-3 py-1.5 text-left shadow-[0_3px_0_#0b0e1c] transition-transform active:scale-98"
   >
     <div className="flex min-w-0 items-center gap-2">
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/75 bg-[#0d1326]">
@@ -92,7 +92,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   const screen = useGameStore((s) => s.screen);
   const save = useGameStore((s) => s.save);
   const closeSettings = useGameStore((s) => s.closeSettings);
-  const toggleMute = useGameStore((s) => s.toggleMute);
+  const toggleBgmMute = useGameStore((s) => s.toggleBgmMute);
+  const toggleSfxMute = useGameStore((s) => s.toggleSfxMute);
+  const toggleLowVfxMode = useGameStore((s) => s.toggleLowVfxMode);
   const toggleHaptics = useGameStore((s) => s.toggleHaptics);
   const toggleDamageNumbers = useGameStore((s) => s.toggleDamageNumbers);
   const toggleReducedShake = useGameStore((s) => s.toggleReducedShake);
@@ -154,8 +156,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
     return null;
   }
 
-  const soundOn = !save.soundMuted;
+  const bgmMuted = save.bgmMuted ?? Boolean(save.soundMuted);
+  const sfxMuted = save.sfxMuted ?? Boolean(save.soundMuted);
+  const bgmOn = !bgmMuted;
+  const sfxOn = !sfxMuted;
   const hapticsOn = save.hapticsEnabled;
+  const lowVfxOn = Boolean(save.lowVfxMode);
   const damageNumbersOn = save.showDamageNumbers ?? true;
   const reducedShakeOn = Boolean(save.reducedScreenShake);
   const codexBadgeCount = getCodexNotificationCount(save);
@@ -164,7 +170,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   const handleExportSaveCode = () => {
     const code = exportSaveCode(save);
     setExportedCode(code);
-    setExportFeedback('存档码已生成并复制');
+    setExportFeedback('ABM6- 存档码已生成并复制');
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(code).catch(() => {
         // Read-only selectable fallback input remains visible below for restricted WebViews
@@ -194,8 +200,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
     } else {
       persistSaveDualLayer(importPreview.save);
       persistAutoSavedRun(null);
+      const impBgm = importPreview.save.bgmMuted ?? Boolean(importPreview.save.soundMuted);
+      const impSfx = importPreview.save.sfxMuted ?? Boolean(importPreview.save.soundMuted);
       soundDirector.setConfig({
-        muted: importPreview.save.soundMuted,
+        muted: Boolean(impBgm && impSfx),
+        bgmMuted: impBgm,
+        sfxMuted: impSfx,
         haptics: importPreview.save.hapticsEnabled,
       });
       useGameStore.setState({
@@ -217,14 +227,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
     <div
       data-testid="modal-settings"
       onClick={handleClose}
-      className="fixed inset-0 z-[68] mx-auto flex h-full w-full max-w-[480px] items-center justify-center bg-[#060914]/88 px-3.5 pt-[max(calc(var(--safe-inset-top)+12px),44px)] pb-[max(var(--safe-inset-bottom),16px)] backdrop-blur-xs"
+      className="safe-modal-overlay fixed inset-0 z-[68] mx-auto flex h-full w-full max-w-[480px] items-center justify-center bg-[#060914]/88 px-3.5 backdrop-blur-xs"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-merge-pop sc-card relative flex max-h-full w-full max-w-[384px] flex-col gap-3 overflow-y-auto p-4"
+        className="animate-modal-pop sc-card relative flex max-h-full w-full max-w-[384px] flex-col gap-2.5 overflow-hidden p-4"
       >
         {/* Header Row */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex shrink-0 items-center justify-between gap-2">
           <div className="flex items-center gap-2 whitespace-nowrap">
             <SettingsGearIcon size={22} />
             <h2 className="sc-title-stroke text-xl text-amber-200">游戏设置</h2>
@@ -242,17 +252,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           </JuicyButton>
         </div>
 
-        {/* 4 Tactile Preference Switch Rows */}
-        <div className="flex flex-col gap-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+          {/* 6 Independent Tactile Preference Switch Rows (>= 48px each) */}
+        <div className="flex flex-col gap-1.5">
           <SettingSwitchRow
-            testId="setting-toggle-sound"
-            emoji={soundOn ? '🔊' : '🔇'}
-            title="音效"
-            enabled={soundOn}
+            testId="toggle-bgm-mute"
+            emoji="🎵"
+            title="背景音乐"
+            enabled={bgmOn}
             onToggle={() => {
               soundDirector.unlock();
-              toggleMute();
-              if (save.soundMuted) {
+              toggleBgmMute();
+              soundDirector.playButtonUp();
+            }}
+          />
+
+          <SettingSwitchRow
+            testId="toggle-sfx-mute"
+            emoji={sfxOn ? '🔊' : '🔇'}
+            title="战斗音效"
+            enabled={sfxOn}
+            onToggle={() => {
+              soundDirector.unlock();
+              toggleSfxMute();
+              if (sfxMuted) {
                 soundDirector.playButtonUp();
               }
             }}
@@ -265,8 +288,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
             enabled={hapticsOn}
             onToggle={() => {
               soundDirector.unlock();
-              soundDirector.playButtonUp();
               toggleHaptics();
+              soundDirector.playButtonDown();
+            }}
+          />
+
+          <SettingSwitchRow
+            testId="toggle-low-vfx"
+            emoji="✨"
+            title="精简特效"
+            enabled={lowVfxOn}
+            onToggle={() => {
+              soundDirector.unlock();
+              soundDirector.playButtonUp();
+              toggleLowVfxMode();
             }}
           />
 
@@ -284,7 +319,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
 
           <SettingSwitchRow
             testId="setting-toggle-reduced-shake"
-            emoji="🎬"
+            emoji="📷"
             title="减弱震屏"
             enabled={reducedShakeOn}
             onToggle={() => {
@@ -298,25 +333,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
         {/* Divider */}
         <div className="h-[2px] w-full rounded-full bg-[#131a30]" />
 
-        {/* Save Backup & Restore Card */}
-        <div className="flex flex-col gap-2.5 rounded-2xl border-2 border-[#18223d] bg-gradient-to-b from-[#17223d] to-[#0f162a] p-3 shadow-[0_3px_0_#0b0e1c]">
+        {/* Save Backup & Restore Card (ABM6- + ABM5- Backward Compatibility) */}
+        <div className="flex flex-col gap-2 rounded-2xl border-2 border-[#18223d] bg-gradient-to-b from-[#17223d] to-[#0f162a] p-3 shadow-[0_3px_0_#0b0e1c]">
           <div className="flex items-center justify-between gap-2">
             <span className="sc-pill-stroke text-sm text-amber-200">存档备份与恢复</span>
             <span className="rounded-full border border-[#120c22] bg-[#0b1021] px-2 py-0.5 text-[10px] font-bold text-sky-200">
-              v5 校验码
+              ABM6- · 兼容 ABM5-
             </span>
           </div>
+
+          <p className="text-[11px] leading-snug font-bold text-slate-300">
+            导出 v6.0 校验存档码（ABM6-），完整向下兼容旧版 ABM5- 备份码。
+          </p>
 
           <JuicyButton
             data-testid="btn-export-save-code"
             variant="gold"
             size="sm"
             onClick={handleExportSaveCode}
-            className="w-full"
+            className="min-h-[44px] w-full"
             faceClassName="px-3 whitespace-nowrap"
             labelClassName="text-xs whitespace-nowrap"
           >
-            <span>导出并复制存档码</span>
+            <span>导出并复制 ABM6- 存档码</span>
           </JuicyButton>
 
           {exportFeedback && (
@@ -330,7 +369,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
                   value={exportedCode}
                   onFocus={(e) => e.currentTarget.select()}
                   onClick={(e) => e.currentTarget.select()}
-                  className="w-full rounded-xl border-2 border-[#120c22] bg-[#090e1d] px-2.5 py-1.5 font-mono text-[11px] text-sky-200 outline-none select-all"
+                  className="min-h-[44px] w-full rounded-xl border-2 border-[#120c22] bg-[#090e1d] px-2.5 py-1.5 font-mono text-[11px] text-sky-200 outline-none select-all"
                 />
               )}
             </div>
@@ -346,16 +385,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
                 setImportError('');
                 setImportPreview(null);
               }}
-              placeholder="粘贴 ABM5- 存档码"
+              placeholder="粘贴 ABM6- 或 ABM5- 存档码"
               aria-label="输入存档码"
-              className="min-h-[42px] min-w-0 flex-1 rounded-xl border-2 border-[#120c22] bg-[#090e1d] px-2.5 py-1.5 font-mono text-xs text-white placeholder:text-slate-400 focus:border-sky-400 focus:outline-none"
+              className="min-h-[44px] min-w-0 flex-1 rounded-xl border-2 border-[#120c22] bg-[#090e1d] px-2.5 py-1.5 font-mono text-xs text-white placeholder:text-slate-400 focus:border-sky-400 focus:outline-none"
             />
             <JuicyButton
               data-testid="btn-preview-import-save"
               variant="blue"
               size="sm"
               onClick={handlePreviewImportSave}
-              className="shrink-0"
+              className="min-h-[44px] shrink-0"
               faceClassName="px-3 whitespace-nowrap"
               labelClassName="text-xs whitespace-nowrap"
             >
@@ -383,7 +422,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
                 variant="green"
                 size="sm"
                 onClick={handleConfirmImportSave}
-                className="w-full"
+                className="min-h-[44px] w-full"
                 faceClassName="px-3 whitespace-nowrap"
                 labelClassName="text-xs whitespace-nowrap"
               >
@@ -470,6 +509,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
               </span>
             </JuicyButton>
           )}
+        </div>
+
+        {/* Version Footer Badge */}
+        <div
+          data-testid="settings-version-badge"
+          className="flex items-center justify-center pt-0.5"
+        >
+          <span className="sc-pill-stroke rounded-full border border-[#1a2442] bg-[#0b1021]/90 px-3 py-0.5 text-[10.5px] text-slate-300">
+            秘术弹珠法师 · v6.0
+          </span>
+        </div>
         </div>
       </div>
     </div>

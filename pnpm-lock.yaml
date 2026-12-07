@@ -191,6 +191,9 @@ importers:
       '@capacitor/core':
         specifier: 9.0.0
         version: 9.0.0
+      '@capacitor/haptics':
+        specifier: ^9.0.0
+        version: 9.0.0(@capacitor/core@9.0.0)
       '@capacitor/preferences':
         specifier: ^9.0.2
         version: 9.0.2(@capacitor/core@9.0.0)
@@ -377,6 +380,11 @@ packages:
 
   '@capacitor/core@9.0.0':
     resolution: {integrity: sha512-LbXWyB/KpqpKUxabIkhEK7KRjkNXaX8IBwm5zQyCpDbL2FAS6XNGmfyoSl+X6Mg4+z5XUYJXWYO3GAVx5QZRMQ==}
+
+  '@capacitor/haptics@9.0.0':
+    resolution: {integrity: sha512-WQCYaUm8Mq84JeB7vhfnChZuNjSZsTMa8hYRNhsEVwPKCuToMx3kKe3E2l6p21PjA1eeaEpbG2WXIf3uXjhIbw==}
+    peerDependencies:
+      '@capacitor/core': '>=9.0.0'
 
   '@capacitor/preferences@9.0.2':
     resolution: {integrity: sha512-erygUSk9qOgDEmaKlxPGCtKjbVDnaO+EOBeNJCIycS5ohGKMipMz2pfCqPNQwqFT+DUVMVIZU11nq9t/h+k9pQ==}
@@ -2528,6 +2536,10 @@ snapshots:
   '@capacitor/core@9.0.0':
     dependencies:
       tslib: 2.9.1
+
+  '@capacitor/haptics@9.0.0(@capacitor/core@9.0.0)':
+    dependencies:
+      '@capacitor/core': 9.0.0
 
   '@capacitor/preferences@9.0.2(@capacitor/core@9.0.0)':
     dependencies:

@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
 import { ALL_PET_IDS, PET_META, TALENT_META, type TalentMetaDef } from '../core/catalog';
-import type {
-  PetId,
-  TalentBranchId,
-  TalentKeystoneId,
-  TalentNodeId,
+import {
+  MAX_PARAGON_LEVEL,
+  MAX_PET_LEVEL,
+  type PetId,
+  type TalentBranchId,
+  type TalentKeystoneId,
+  type TalentNodeId,
 } from '../core/contracts';
 import {
   PET_EVOLUTION_META,
@@ -14,8 +16,10 @@ import {
 } from '../core/mageArsenalCatalog';
 import {
   getBranchTotalLevels,
+  getParagonUpgradeCost,
   getPetUpgradeCost,
   getTalentUpgradeCost,
+  isParagonUnlocked,
   useGameStore,
 } from '../store/useGameStore';
 import { CoinIcon, CrystalIcon, GemIcon } from './GameIcons';
@@ -78,11 +82,13 @@ export const TalentAndPetSheet: React.FC = () => {
   const unlockOrUpgradePet = useGameStore((s) => s.unlockOrUpgradePet);
   const upgradeTalent = useGameStore((s) => s.upgradeTalent);
   const unlockTalentKeystone = useGameStore((s) => s.unlockTalentKeystone);
+  const upgradeParagon = useGameStore((s) => s.upgradeParagon);
   const openQuickInspect = useGameStore((s) => s.openQuickInspect);
 
   const [bouncingPet, setBouncingPet] = useState<PetId | null>(null);
   const [bouncingTalent, setBouncingTalent] = useState<TalentNodeId | null>(null);
   const [bouncingKeystone, setBouncingKeystone] = useState<TalentKeystoneId | null>(null);
+  const [bouncingParagon, setBouncingParagon] = useState(false);
   const [lackToast, setLackToast] = useState<SheetToast | null>(null);
   const timersRef = useRef<number[]>([]);
 
@@ -135,6 +141,14 @@ export const TalentAndPetSheet: React.FC = () => {
     timersRef.current.push(tid);
   };
 
+  const triggerParagonBounce = () => {
+    setBouncingParagon(true);
+    const tid = window.setTimeout(() => {
+      setBouncingParagon(false);
+    }, 420);
+    timersRef.current.push(tid);
+  };
+
   const handleSelectPet = (petId: PetId) => {
     soundDirector.unlock();
     const ok = selectPet(petId);
@@ -162,6 +176,10 @@ export const TalentAndPetSheet: React.FC = () => {
         );
         return;
       }
+    } else if (curLv >= MAX_PET_LEVEL) {
+      soundDirector.playButtonDown();
+      showToast('max', `「${evoMeta.stageNames[2]}」已达 Lv.${MAX_PET_LEVEL}/${MAX_PET_LEVEL} 满级圣兽！`);
+      return;
     } else {
       const { costGold, costCrystals } = getPetUpgradeCost(curLv);
       if (save.crystals < costCrystals) {
@@ -259,6 +277,44 @@ export const TalentAndPetSheet: React.FC = () => {
     showToast('keystone', res.label);
   };
 
+  const handleUpgradeParagon = (maxSteps: 1 | 5) => {
+    soundDirector.unlock();
+    if (!isParagonUnlocked(save)) {
+      soundDirector.playButtonDown();
+      showToast('max', '任一法师达 Lv.60 / 解锁第 50 章 / 全天赋满级后开启【巅峰星盘】！');
+      return;
+    }
+    const curLv = Math.max(0, Math.min(MAX_PARAGON_LEVEL, Math.floor(save.paragonLevel ?? 0)));
+    if (curLv >= MAX_PARAGON_LEVEL) {
+      soundDirector.playButtonDown();
+      showToast('max', `巅峰星盘已达 Lv.${MAX_PARAGON_LEVEL}/${MAX_PARAGON_LEVEL} 圆满境界！`);
+      return;
+    }
+    const { costGold, costCrystals } = getParagonUpgradeCost(curLv);
+    if (save.crystals < costCrystals) {
+      soundDirector.playButtonDown();
+      showToast('crystal', `秘术晶石不足：灌注巅峰星盘需 ${costCrystals} 颗晶石`);
+      return;
+    }
+    if (save.gold < costGold) {
+      soundDirector.playButtonDown();
+      showToast('gold', `金币不足：灌注巅峰星盘需 ${costGold} 金币`);
+      return;
+    }
+
+    const res = upgradeParagon(maxSteps);
+    if (!res.ok) {
+      soundDirector.playButtonDown();
+      return;
+    }
+    soundDirector.playStarStamp(res.steps > 1 ? 3 : 2);
+    triggerParagonBounce();
+    showToast(
+      'keystone',
+      `🌟 巅峰星盘 +${res.steps} 级（Lv.${res.newLevel}/${MAX_PARAGON_LEVEL} · 全攻击 & 全生命 +${Number((res.newLevel * 1.5).toFixed(1))}%）`,
+    );
+  };
+
   const totalTalentLevels = Object.values(save.talents ?? {}).reduce(
     (sum, lv) => sum + (typeof lv === 'number' ? lv : 0),
     0,
@@ -270,16 +326,65 @@ export const TalentAndPetSheet: React.FC = () => {
       getPetEvolutionStageIndex(activePetLv)
     ] ?? PET_META[save.activePetId]?.name ?? '冰晶幼龙';
 
+  const paragonLevel = Math.max(
+    0,
+    Math.min(MAX_PARAGON_LEVEL, Math.floor(save.paragonLevel ?? 0)),
+  );
+  const paragonUnlocked = isParagonUnlocked(save);
+  const isParagonMax = paragonLevel >= MAX_PARAGON_LEVEL;
+  const paragonBonusPct = Number((paragonLevel * 1.5).toFixed(1));
+  const paragonStep1Cost = getParagonUpgradeCost(paragonLevel);
+  const canUpgradeParagon1 =
+    paragonUnlocked &&
+    !isParagonMax &&
+    save.gold >= paragonStep1Cost.costGold &&
+    save.crystals >= paragonStep1Cost.costCrystals;
+
+  const paragonStep5Preview = useMemo(() => {
+    let simLv = paragonLevel;
+    let gold = 0;
+    let crystals = 0;
+    let steps = 0;
+    let remGold = save.gold;
+    let remCrystals = save.crystals;
+    for (let i = 0; i < 5 && simLv < MAX_PARAGON_LEVEL; i += 1) {
+      const c = getParagonUpgradeCost(simLv);
+      if (remGold < c.costGold || remCrystals < c.costCrystals) {
+        break;
+      }
+      gold += c.costGold;
+      crystals += c.costCrystals;
+      remGold -= c.costGold;
+      remCrystals -= c.costCrystals;
+      simLv += 1;
+      steps += 1;
+    }
+    let fullGold = 0;
+    let fullCrystals = 0;
+    const targetSteps = Math.max(1, Math.min(5, MAX_PARAGON_LEVEL - paragonLevel));
+    for (let i = 0; i < targetSteps; i += 1) {
+      const c = getParagonUpgradeCost(paragonLevel + i);
+      fullGold += c.costGold;
+      fullCrystals += c.costCrystals;
+    }
+    return {
+      steps: steps > 0 ? steps : targetSteps,
+      affordableSteps: steps,
+      costGold: steps > 0 ? gold : fullGold,
+      costCrystals: steps > 0 ? crystals : fullCrystals,
+    };
+  }, [paragonLevel, save.crystals, save.gold]);
+
   return (
     <div
       data-testid="talent-pet-sheet"
-      className="relative flex h-full min-h-0 w-full flex-col gap-1.5 overflow-y-auto pb-1 pr-0.5"
+      className="relative flex h-full min-h-0 w-full flex-col gap-1.5 overflow-y-auto pb-4 pr-0.5"
     >
       {/* Top Non-Blocking Light Toast for Insufficient Resources or Evolution / Keystone Milestones */}
       {lackToast && (
         <div
           key={lackToast.id}
-          className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)+54px)] z-50 flex justify-center"
+          className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)_+_54px)] z-50 flex justify-center"
         >
           <div
             data-testid="resource-lack-toast"
@@ -333,19 +438,20 @@ export const TalentAndPetSheet: React.FC = () => {
             const evoMeta = PET_EVOLUTION_META[petId];
             const lv = save.unlockedPets?.[petId] ?? 0;
             const isUnlocked = lv >= 1;
+            const isPetMax = isUnlocked && lv >= MAX_PET_LEVEL;
             const stageIdx = getPetEvolutionStageIndex(Math.max(1, lv));
             const isActive = isUnlocked && save.activePetId === petId;
             const isFreeUnlock = !isUnlocked && save.unlockedChapter >= meta.unlockChapter;
             const canGemUnlock = !isUnlocked && save.gems >= meta.unlockGems;
             const { costGold, costCrystals } = getPetUpgradeCost(Math.max(1, lv));
             const canUpgrade =
-              isUnlocked && save.gold >= costGold && save.crystals >= costCrystals;
+              isUnlocked && !isPetMax && save.gold >= costGold && save.crystals >= costCrystals;
             const isBouncing = bouncingPet === petId;
 
             const displayTitle = isUnlocked ? evoMeta.stageNames[stageIdx] : meta.name;
             const stageBadge =
               stageIdx === 2
-                ? { emoji: '👑', text: '圣兽 Lv.10' }
+                ? { emoji: '👑', text: isPetMax ? '满级圣兽' : '圣兽 Lv.10' }
                 : stageIdx === 1
                   ? { emoji: '⚡', text: '觉醒 Lv.5' }
                   : { emoji: '🌱', text: '初生' };
@@ -381,19 +487,19 @@ export const TalentAndPetSheet: React.FC = () => {
                       } ${!isUnlocked ? 'grayscale-40' : ''}`}
                     />
                     {isUnlocked && (
-                      <span className="sc-pill-stroke absolute -bottom-1 rounded bg-black/85 px-1 text-[8px] leading-none text-amber-200">
-                        Lv.{lv}
+                      <span className="sc-pill-stroke absolute -bottom-1 whitespace-nowrap rounded bg-black/85 px-1 text-[8px] leading-none text-amber-200">
+                        Lv.{lv}/{MAX_PET_LEVEL}
                       </span>
                     )}
                   </div>
 
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center justify-between gap-0.5">
                       <span className="sc-pill-stroke truncate whitespace-nowrap text-[11px] leading-tight text-white">
                         {displayTitle}
                       </span>
 
-                      {/* [?] Quick Inspect Button (>=44×44px transparent hit area) */}
+                      {/* [?] Quick Inspect Button (>=44×44px DOM touch box) */}
                       <button
                         type="button"
                         data-testid={`btn-pet-inspect-${petId}`}
@@ -404,9 +510,11 @@ export const TalentAndPetSheet: React.FC = () => {
                           soundDirector.playButtonUp();
                           openQuickInspect(`pet:${petId}`);
                         }}
-                        className="sc-pill-stroke relative flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-full border border-[#120c22] bg-gradient-to-b from-[#6d28d9] to-[#4c1d95] text-[11px] leading-none text-amber-200 shadow after:absolute after:-inset-2.5 after:content-[''] active:scale-90"
+                        className="-my-2.5 -mr-1.5 flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center active:scale-90"
                       >
-                        ?
+                        <span className="sc-pill-stroke flex h-6 w-6 items-center justify-center whitespace-nowrap rounded-full border border-[#120c22] bg-gradient-to-b from-[#6d28d9] to-[#4c1d95] text-[11px] leading-none text-amber-200 shadow">
+                          ?
+                        </span>
                       </button>
                     </div>
 
@@ -490,7 +598,7 @@ export const TalentAndPetSheet: React.FC = () => {
                         type="button"
                         data-testid={`btn-pet-select-${petId}`}
                         onClick={() => handleSelectPet(petId)}
-                        className="sc-pill-stroke relative flex min-h-[36px] min-w-[46px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border-2 border-[#100c20] bg-gradient-to-b from-[#38bdf8] to-[#0284c7] px-2 py-0.5 text-[10.5px] text-white shadow-[0_2px_0_#082f49] after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95"
+                        className="sc-pill-stroke relative flex min-h-[44px] min-w-[46px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border-2 border-[#100c20] bg-gradient-to-b from-[#38bdf8] to-[#0284c7] px-2 py-1 text-[10.5px] text-white shadow-[0_2px_0_#082f49] active:scale-95"
                       >
                         出战
                       </button>
@@ -499,36 +607,50 @@ export const TalentAndPetSheet: React.FC = () => {
                     <button
                       type="button"
                       data-testid={`btn-pet-upgrade-${petId}`}
+                      disabled={isPetMax}
                       onClick={() => handleUnlockOrUpgradePet(petId)}
-                      className={`relative flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-[#100c20] px-1.5 py-0.5 text-[10px] shadow-[0_2px_0_#090d1a] transition-transform after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95 ${
-                        canUpgrade
-                          ? 'bg-gradient-to-b from-[#4ade80] to-[#16a34a]'
-                          : 'bg-gradient-to-b from-[#475569] to-[#293446] opacity-85'
+                      className={`relative flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 px-1.5 py-1 text-[10px] shadow-[0_2px_0_#090d1a] transition-transform ${
+                        isPetMax
+                          ? 'cursor-default border-[#ffe066] bg-gradient-to-r from-[#b45309] via-[#d97706] to-[#92400e]'
+                          : canUpgrade
+                            ? 'cursor-pointer border-[#100c20] bg-gradient-to-b from-[#4ade80] to-[#16a34a] active:scale-95'
+                            : 'cursor-pointer border-[#100c20] bg-gradient-to-b from-[#475569] to-[#293446] opacity-85 active:scale-95'
                       }`}
                     >
-                      <span className="sc-pill-stroke text-white">强化</span>
-                      <span className="inline-flex items-center gap-0.5">
-                        <CoinIcon size={11} />
-                        <span
-                          className={`sc-pill-stroke ${
-                            save.gold >= costGold ? 'text-amber-200' : 'text-rose-300'
-                          }`}
-                        >
-                          {costGold}
-                        </span>
-                      </span>
-                      <span className="inline-flex items-center gap-0.5">
-                        <CrystalIcon size={11} />
-                        <span
-                          className={`sc-pill-stroke ${
-                            save.crystals >= costCrystals
-                              ? 'text-fuchsia-200'
-                              : 'text-rose-300'
-                          }`}
-                        >
-                          {costCrystals}
-                        </span>
-                      </span>
+                      {isPetMax ? (
+                        <>
+                          <span className="sc-emoji text-[10px]">👑</span>
+                          <span className="sc-pill-stroke text-amber-100">
+                            Lv.{MAX_PET_LEVEL}/{MAX_PET_LEVEL} 满级圣兽
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="sc-pill-stroke text-white">强化</span>
+                          <span className="inline-flex items-center gap-0.5">
+                            <CoinIcon size={11} />
+                            <span
+                              className={`sc-pill-stroke ${
+                                save.gold >= costGold ? 'text-amber-200' : 'text-rose-300'
+                              }`}
+                            >
+                              {costGold}
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-0.5">
+                            <CrystalIcon size={11} />
+                            <span
+                              className={`sc-pill-stroke ${
+                                save.crystals >= costCrystals
+                                  ? 'text-fuchsia-200'
+                                  : 'text-rose-300'
+                              }`}
+                            >
+                              {costCrystals}
+                            </span>
+                          </span>
+                        </>
+                      )}
                     </button>
                   </div>
                 ) : (
@@ -536,7 +658,7 @@ export const TalentAndPetSheet: React.FC = () => {
                     type="button"
                     data-testid={`btn-pet-unlock-${petId}`}
                     onClick={() => handleUnlockOrUpgradePet(petId)}
-                    className={`relative flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-[#100c20] px-2 py-0.5 text-[10.5px] shadow-[0_2px_0_#090d1a] transition-transform after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95 ${
+                    className={`relative flex min-h-[44px] min-w-[44px] w-full cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 border-[#100c20] px-2 py-1 text-[10.5px] shadow-[0_2px_0_#090d1a] transition-transform active:scale-95 ${
                       isFreeUnlock
                         ? 'bg-gradient-to-b from-[#4ade80] to-[#16a34a]'
                         : canGemUnlock
@@ -770,9 +892,11 @@ export const TalentAndPetSheet: React.FC = () => {
                         soundDirector.playButtonUp();
                         openQuickInspect(`keystone:${branch.keystoneId}`);
                       }}
-                      className="sc-pill-stroke relative flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#120c22] bg-gradient-to-b from-[#6d28d9] to-[#4c1d95] text-[10px] leading-none text-amber-200 shadow after:absolute after:-inset-2.5 after:content-[''] active:scale-90"
+                      className="-my-2.5 -mr-1.5 flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center active:scale-90"
                     >
-                      ?
+                      <span className="sc-pill-stroke flex h-6 w-6 items-center justify-center rounded-full border border-[#120c22] bg-gradient-to-b from-[#6d28d9] to-[#4c1d95] text-[10px] leading-none text-amber-200 shadow">
+                        ?
+                      </span>
                     </button>
                   </div>
 
@@ -793,7 +917,7 @@ export const TalentAndPetSheet: React.FC = () => {
                   {isKeystoneUnlocked ? (
                     <div
                       data-testid={`keystone-active-badge-${branch.keystoneId}`}
-                      className="sc-pill-stroke flex min-h-[36px] w-full items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border border-[#ffe066] bg-gradient-to-r from-[#059669] via-[#10b981] to-[#047857] px-1.5 py-0.5 text-[10px] text-amber-100 shadow-[0_0_8px_rgba(16,185,129,0.5)]"
+                      className="sc-pill-stroke flex min-h-[44px] w-full items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border border-[#ffe066] bg-gradient-to-r from-[#059669] via-[#10b981] to-[#047857] px-1.5 py-1 text-[10px] text-amber-100 shadow-[0_0_8px_rgba(16,185,129,0.5)]"
                     >
                       <span className="sc-emoji text-[10px]">✨</span>
                       <span>已激活</span>
@@ -803,7 +927,7 @@ export const TalentAndPetSheet: React.FC = () => {
                       type="button"
                       data-testid={`btn-unlock-keystone-${branch.keystoneId}`}
                       onClick={() => handleUnlockKeystone(branch.keystoneId)}
-                      className={`relative flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border-2 border-[#100c20] px-1.5 py-0.5 text-[10px] shadow-[0_2px_0_#090d1a] transition-transform after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:scale-95 ${
+                      className={`relative flex min-h-[44px] min-w-[44px] w-full cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border-2 border-[#100c20] px-1.5 py-1 text-[10px] shadow-[0_2px_0_#090d1a] transition-transform active:scale-95 ${
                         canUnlockKeystone
                           ? 'bg-gradient-to-b from-[#c084fc] via-[#9333ea] to-[#6b21a8] ring-1 ring-[#ffe066]'
                           : 'bg-gradient-to-b from-[#475569] to-[#293446] opacity-85'
@@ -826,6 +950,168 @@ export const TalentAndPetSheet: React.FC = () => {
             );
           })}
         </div>
+      </section>
+
+      {/* ====================================================================
+          PARAGON ASTRAL CONSTELLATION (🌌 巅峰星盘 · Lv.0–100 ENDGAME SINK)
+         ==================================================================== */}
+      <section
+        data-testid="paragon-constellation-card"
+        className={`sc-card relative flex shrink-0 flex-col gap-2 overflow-hidden border-2 p-2.5 transition-transform duration-200 ${
+          paragonUnlocked
+            ? 'border-amber-300/80 bg-gradient-to-br from-[#23194f] via-[#18133a] to-[#110d29] shadow-[0_4px_16px_rgba(168,85,247,0.3)]'
+            : 'border-[#273357] bg-gradient-to-br from-[#19213c] to-[#11162a]'
+        } ${bouncingParagon ? 'scale-102 brightness-120' : ''}`}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-10 -right-8 h-28 w-28 rounded-full bg-fuchsia-500/15 blur-2xl"
+        />
+
+        {/* Header Row: Title + Paragon Level Lv.X / 100 */}
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-1.5">
+          <div className="inline-flex items-center gap-1 whitespace-nowrap">
+            <span className="sc-emoji text-sm">🌌</span>
+            <h2 className="sc-pill-stroke text-xs text-amber-200">巅峰星盘</h2>
+          </div>
+
+          <span
+            data-testid="paragon-level-badge"
+            className="sc-pill-stroke whitespace-nowrap rounded-full border border-amber-300/65 bg-black/55 px-2.5 py-0.5 text-[10.5px] leading-none text-amber-200"
+          >
+            巅峰等级 Lv.{paragonLevel} / {MAX_PARAGON_LEVEL}
+          </span>
+        </div>
+
+        {/* Stat Bonus Banner + Progress Bar */}
+        <div className="relative z-10 flex flex-col gap-1.5 rounded-xl border border-indigo-400/35 bg-black/40 p-2">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <span
+              data-testid="paragon-bonus-chip"
+              className="sc-pill-stroke text-[11px] text-emerald-300"
+            >
+              全攻击 & 全生命 +{paragonBonusPct}%
+            </span>
+            <span className="sc-pill-stroke rounded-full bg-indigo-950/90 px-2 py-0.5 text-[9px] leading-none text-sky-200">
+              每级 +1.5%
+            </span>
+          </div>
+
+          <div className="h-2 w-full overflow-hidden rounded-full border border-black/80 bg-[#0d1226] p-0.5">
+            <div
+              style={{
+                width: `${Math.min(
+                  100,
+                  paragonLevel > 0 ? Math.max(3, (paragonLevel / MAX_PARAGON_LEVEL) * 100) : 0,
+                )}%`,
+              }}
+              className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] via-[#c084fc] to-[#fde047] transition-all duration-300"
+            />
+          </div>
+        </div>
+
+        {/* Locked Hint OR Unlocked +1 / +5 Infusion Controls (>=44px Touch Targets) */}
+        {!paragonUnlocked ? (
+          <div
+            data-testid="paragon-unlock-hint"
+            className="relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/40 bg-[#12172c]/90 px-3 py-2 text-center"
+          >
+            <span className="sc-emoji text-xs">🔒</span>
+            <span className="sc-pill-stroke text-[11px] text-amber-200">
+              任一法师达 Lv.60 / 解锁第 50 章 / 全天赋满级后开启
+            </span>
+          </div>
+        ) : isParagonMax ? (
+          <div
+            data-testid="paragon-max-badge"
+            className="sc-pill-stroke relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border-2 border-[#ffe066] bg-gradient-to-r from-[#b45309] via-[#d97706] to-[#92400e] px-3 py-2 text-xs text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.45)]"
+          >
+            <span className="sc-emoji text-sm">👑</span>
+            <span>巅峰星盘已圆满（Lv.100 / 100）</span>
+          </div>
+        ) : (
+          <div className="relative z-10 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-testid="btn-upgrade-paragon-1"
+              onClick={() => handleUpgradeParagon(1)}
+              className={`flex min-h-[48px] min-w-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border-2 border-[#100c20] px-2 py-1.5 shadow-[0_3px_0_#090d1a] transition-transform active:scale-95 ${
+                canUpgradeParagon1
+                  ? 'bg-gradient-to-b from-[#fde047] via-[#f59e0b] to-[#b45309] ring-1 ring-[#ffe066]'
+                  : 'bg-gradient-to-b from-[#475569] to-[#293446] opacity-85'
+              }`}
+            >
+              <span className="sc-pill-stroke inline-flex items-center gap-1 whitespace-nowrap text-xs text-white">
+                <span className="sc-emoji text-xs">🌟</span>
+                <span>灌注星盘</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-black/50 px-2 py-0.5 text-[10px]">
+                <span className="inline-flex items-center gap-0.5">
+                  <CoinIcon size={11} />
+                  <span
+                    className={`sc-pill-stroke ${
+                      save.gold >= paragonStep1Cost.costGold ? 'text-amber-200' : 'text-rose-300'
+                    }`}
+                  >
+                    {paragonStep1Cost.costGold}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-0.5">
+                  <CrystalIcon size={11} />
+                  <span
+                    className={`sc-pill-stroke ${
+                      save.crystals >= paragonStep1Cost.costCrystals
+                        ? 'text-fuchsia-200'
+                        : 'text-rose-300'
+                    }`}
+                  >
+                    {paragonStep1Cost.costCrystals}
+                  </span>
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="btn-upgrade-paragon-5"
+              onClick={() => handleUpgradeParagon(5)}
+              className={`flex min-h-[48px] min-w-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border-2 border-[#100c20] px-2 py-1.5 shadow-[0_3px_0_#090d1a] transition-transform active:scale-95 ${
+                paragonStep5Preview.affordableSteps > 0
+                  ? 'bg-gradient-to-b from-[#c084fc] via-[#9333ea] to-[#6b21a8] ring-1 ring-[#e9d5ff]'
+                  : 'bg-gradient-to-b from-[#475569] to-[#293446] opacity-85'
+              }`}
+            >
+              <span className="sc-pill-stroke inline-flex items-center gap-1 whitespace-nowrap text-xs text-white">
+                <span className="sc-emoji text-xs">⚡</span>
+                <span>灌注 +{paragonStep5Preview.steps}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-black/50 px-2 py-0.5 text-[10px]">
+                <span className="inline-flex items-center gap-0.5">
+                  <CoinIcon size={11} />
+                  <span
+                    className={`sc-pill-stroke ${
+                      paragonStep5Preview.affordableSteps > 0 ? 'text-amber-200' : 'text-rose-300'
+                    }`}
+                  >
+                    {paragonStep5Preview.costGold}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-0.5">
+                  <CrystalIcon size={11} />
+                  <span
+                    className={`sc-pill-stroke ${
+                      paragonStep5Preview.affordableSteps > 0
+                        ? 'text-fuchsia-200'
+                        : 'text-rose-300'
+                    }`}
+                  >
+                    {paragonStep5Preview.costCrystals}
+                  </span>
+                </span>
+              </span>
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );

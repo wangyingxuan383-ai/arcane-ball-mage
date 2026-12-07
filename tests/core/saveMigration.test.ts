@@ -14,21 +14,30 @@ vi.mock('@capacitor/preferences', () => ({
   },
 }));
 
+import { strToU8, zlibSync } from 'fflate';
 import {
   CURRENT_SAVE_VERSION,
   GEAR_TIER_MAX_LEVEL,
+  MAX_PET_LEVEL,
   TOTAL_CAMPAIGN_CHAPTERS,
 } from '../../src/core/contracts';
 import {
   CORRUPT_BACKUP_KEY,
+  LEGACY_SAVE_CODE_PREFIX,
   SAVE_CODE_PREFIX,
+  SAVE_PERSIST_DEBOUNCE_MS,
   SAVE_STORAGE_KEY,
+  buildDefaultMagesRecord,
+  computeFnv1aHex,
   createDefaultStarterSave,
   detectRawSaveVersion,
   exportSaveCode,
+  flushPendingSave,
   hydrateSaveFromNativePreferences,
   loadSaveSyncFromLocalStorage,
   migrateSaveToLatest,
+  migrateV4ToV5,
+  migrateV5ToV6,
   persistSaveDualLayer,
   previewSaveCode,
 } from '../../src/store/savePersistence';
@@ -80,11 +89,12 @@ function mutateSingleChar(source: string, index: number): string {
   return `${source.slice(0, index)}${replacement}${source.slice(index + 1)}`;
 }
 
-describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup Codes & Dual-Layer Persistence', () => {
+describe('Save Architecture v6 — Versioned Migration Chain, ABM6-/ABM5- Backup Codes & 150ms Debounced Dual-Layer Persistence', () => {
   let mockStorage: MemoryLocalStorage;
   const activeTimers = new Set<ReturnType<typeof setInterval>>();
 
   beforeEach(() => {
+    flushPendingSave();
     mockStorage = new MemoryLocalStorage();
     vi.stubGlobal('window', {
       localStorage: mockStorage,
@@ -103,32 +113,39 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
   });
 
   afterEach(() => {
+    flushPendingSave();
     for (const id of activeTimers) {
       globalThis.clearInterval(id);
     }
     activeTimers.clear();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  it('detects raw save versions accurately across v2, v3, v4, and explicit schemaVersion clamps', () => {
+  it('detects raw save versions accurately across v2, v3, v4, v5, v6, and explicit schemaVersion clamps', () => {
+    expect(CURRENT_SAVE_VERSION).toBe(6);
     expect(detectRawSaveVersion(v2LegacyFixture as Record<string, unknown>)).toBe(2);
     expect(detectRawSaveVersion(v3ServantFixture as Record<string, unknown>)).toBe(3);
     expect(detectRawSaveVersion(v4MageFixture as Record<string, unknown>)).toBe(4);
+    expect(detectRawSaveVersion({ seenTabUnlocks: ['mages'] })).toBe(5);
     expect(detectRawSaveVersion({ schemaVersion: 5 })).toBe(5);
-    expect(detectRawSaveVersion({ schemaVersion: 99 })).toBe(5);
+    expect(detectRawSaveVersion({ schemaVersion: 6 })).toBe(6);
+    expect(detectRawSaveVersion({ schemaVersion: 99 })).toBe(6);
     expect(detectRawSaveVersion({ schemaVersion: 0 })).toBe(1);
   });
 
-  it('migrates v2_legacy -> v5 sequentially: preserves currencies, clamps chapter 145 -> 100, enriches Tier 2+ sets/affixes, and backfills seenTabUnlocks', () => {
+  it('migrates v2_legacy -> v6 sequentially: preserves currencies, clamps chapter 145 -> 100, enriches Tier 2+ sets/affixes, and backfills seenTabUnlocks', () => {
     const result = migrateSaveToLatest(v2LegacyFixture);
     expect(result.ok).toBe(true);
     expect(result.fromVersion).toBe(2);
 
     const { save } = result;
     expect(save.schemaVersion).toBe(CURRENT_SAVE_VERSION);
-    expect(save.schemaVersion).toBe(5);
+    expect(save.schemaVersion).toBe(6);
     expect(typeof save.updatedAt).toBe('number');
+    expect(typeof save.metaRngState).toBe('number');
+    expect(save.metaRngState).not.toBe(0);
 
     expect(save.gold).toBe(4850);
     expect(save.gems).toBe(920);
@@ -160,13 +177,13 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
     expect(save.mages?.arcane_apprentice?.unlocked).toBe(true);
   });
 
-  it('migrates v3_servant -> v5 sequentially: converts summonTickets -> wishScrolls and starlight -> astralEmbers cleanly', () => {
+  it('migrates v3_servant -> v6 sequentially: converts summonTickets -> wishScrolls and starlight -> astralEmbers cleanly', () => {
     const result = migrateSaveToLatest(v3ServantFixture);
     expect(result.ok).toBe(true);
     expect(result.fromVersion).toBe(3);
 
     const { save } = result;
-    expect(save.schemaVersion).toBe(5);
+    expect(save.schemaVersion).toBe(6);
     expect(save.gold).toBe(12400);
     expect(save.gems).toBe(1580);
     expect(save.crystals).toBe(42);
@@ -191,13 +208,13 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
     expect(save.seenTabUnlocks).toEqual(['mages', 'summon', 'talents']);
   });
 
-  it('migrates v4_mage -> v5: clamps chapter 168 -> 100, preserves frost_archmage, and never nerfs over-cap legacy gear levels (Lv.16 Tier-1)', () => {
+  it('migrates v4_mage -> v6 and migrateV5ToV6: clamps chapter 168 -> 100, preserves over-cap legacy gear, clamps pets > 15 (+12 Embers/lv), and converts ★5 mage leftover shards -> astralEmbers', () => {
     const result = migrateSaveToLatest(v4MageFixture);
     expect(result.ok).toBe(true);
     expect(result.fromVersion).toBe(4);
 
     const { save } = result;
-    expect(save.schemaVersion).toBe(5);
+    expect(save.schemaVersion).toBe(6);
     expect(save.activeMageId).toBe('frost_archmage');
     expect(save.mages?.frost_archmage).toEqual({
       id: 'frost_archmage',
@@ -229,13 +246,57 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
     expect(save.discoveredCodexIds).toContain('mage:frost_archmage');
     expect(save.discoveredCodexIds).toContain('relic_gear:relic_robe_astral');
     expect(save.discoveredCodexIds).toContain('keystone:keystone_overdrive');
+
+    // Explicit migrateV5ToV6 overflow compensation:
+    // - unlockedPets > 15 clamped to 15 (+12 astralEmbers per excess level)
+    // - ★5 mage leftover shards converted 1:1 to astralEmbers (★4 mage shards preserved)
+    const v5Base = migrateV4ToV5(v4MageFixture as Record<string, unknown>);
+    const customMages = buildDefaultMagesRecord();
+    customMages.frost_archmage = {
+      id: 'frost_archmage',
+      unlocked: true,
+      level: 50,
+      stars: 5,
+      shards: 35,
+    };
+    customMages.ember_pyromancer = {
+      id: 'ember_pyromancer',
+      unlocked: true,
+      level: 30,
+      stars: 4,
+      shards: 22,
+    };
+    const v5WithOverflows = {
+      ...v5Base,
+      astralEmbers: 10,
+      unlockedPets: {
+        ...v5Base.unlockedPets,
+        ice_dragon: 18, // +3 excess -> +36 Embers
+        flame_fox: 16,  // +1 excess -> +12 Embers
+        thunder_owl: 15,
+      },
+      mages: customMages,
+    };
+    const migratedV6 = migrateV5ToV6(v5WithOverflows);
+    expect(migratedV6.schemaVersion).toBe(6);
+    expect(migratedV6.unlockedPets.ice_dragon).toBe(MAX_PET_LEVEL);
+    expect(migratedV6.unlockedPets.flame_fox).toBe(MAX_PET_LEVEL);
+    expect(migratedV6.unlockedPets.thunder_owl).toBe(15);
+    expect(migratedV6.mages?.frost_archmage?.stars).toBe(5);
+    expect(migratedV6.mages?.frost_archmage?.shards).toBe(0);
+    expect(migratedV6.mages?.ember_pyromancer?.shards).toBe(22);
+    // 10 base + (3 + 1) * 12 pet overflow (48) + 35 ★5 shard overflow = 93
+    expect(migratedV6.astralEmbers).toBe(10 + 48 + 35);
   });
 
-  it('round-trips exportSaveCode -> previewSaveCode 100% losslessly for both starter and rich endgame saves', () => {
+  it('round-trips ABM6- exportSaveCode -> previewSaveCode 100% losslessly and imports legacy ABM5- codes backward-compatibly', () => {
+    expect(SAVE_CODE_PREFIX).toBe('ABM6-');
+    expect(LEGACY_SAVE_CODE_PREFIX).toBe('ABM5-');
+
     const starter = createDefaultStarterSave();
     const starterCode = exportSaveCode(starter);
     expect(starterCode.startsWith(SAVE_CODE_PREFIX)).toBe(true);
-    expect(starterCode).toMatch(/^ABM5-[0-9a-f]{8}\.[A-Za-z0-9\-_]+$/);
+    expect(starterCode).toMatch(/^ABM6-[0-9a-f]{8}\.[A-Za-z0-9\-_]+$/);
 
     const starterPreview = previewSaveCode(`  \n${starterCode}\t `);
     expect(starterPreview.ok).toBe(true);
@@ -252,6 +313,7 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
 
     const richSave = migrateSaveToLatest(v4MageFixture).save;
     const richCode = exportSaveCode(richSave);
+    expect(richCode).toMatch(/^ABM6-[0-9a-f]{8}\.[A-Za-z0-9\-_]+$/);
     const richPreview = previewSaveCode(richCode);
     expect(richPreview.ok).toBe(true);
     if (richPreview.ok) {
@@ -263,6 +325,32 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
         gems: 2840,
         totalStars: 14, // 3 + 3 + 3 + 3 + 2 across chapters 1..100
       });
+    }
+
+    // Backward-compatible import of a genuine legacy ABM5- backup code (v5 schema + overflow fields)
+    const legacyV5Payload = {
+      ...migrateV4ToV5(v4MageFixture as Record<string, unknown>),
+      astralEmbers: 20,
+      unlockedPets: {
+        ice_dragon: 17, // +2 excess -> +24 Embers on v6 import
+        flame_fox: 5,
+        thunder_owl: 0,
+        gold_slime: 0,
+      },
+    };
+    const compressedV5 = zlibSync(strToU8(JSON.stringify(legacyV5Payload)), { level: 9 });
+    const checksumV5 = computeFnv1aHex(compressedV5);
+    const legacyAbm5Code = `${LEGACY_SAVE_CODE_PREFIX}${checksumV5}.${Buffer.from(compressedV5).toString('base64url')}`;
+    expect(legacyAbm5Code).toMatch(/^ABM5-[0-9a-f]{8}\.[A-Za-z0-9\-_]+$/);
+
+    const abm5Preview = previewSaveCode(legacyAbm5Code);
+    expect(abm5Preview.ok).toBe(true);
+    if (abm5Preview.ok) {
+      expect(abm5Preview.save.schemaVersion).toBe(6);
+      expect(abm5Preview.save.unlockedChapter).toBe(100);
+      expect(abm5Preview.save.activeMageId).toBe('frost_archmage');
+      expect(abm5Preview.save.unlockedPets.ice_dragon).toBe(15);
+      expect(abm5Preview.save.astralEmbers).toBe(20 + 24);
     }
   });
 
@@ -298,6 +386,7 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
     expect(previewSaveCode('')).toMatchObject({ ok: false });
     expect(previewSaveCode('ABM4-12345678.AAAA')).toMatchObject({ ok: false });
     expect(previewSaveCode('ABM5-nothex!!.AAAA')).toMatchObject({ ok: false });
+    expect(previewSaveCode('ABM6-nothex!!.AAAA')).toMatchObject({ ok: false });
   });
 
   it('backs up corrupt JSON or malformed save objects to CORRUPT_BACKUP_KEY and safely returns starter save', () => {
@@ -306,7 +395,7 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
 
     const recovered1 = loadSaveSyncFromLocalStorage();
     expect(mockStorage.getItem(CORRUPT_BACKUP_KEY)).toBe(malformedJson);
-    expect(recovered1.schemaVersion).toBe(5);
+    expect(recovered1.schemaVersion).toBe(6);
     expect(recovered1.gold).toBe(600);
     expect(recovered1.unlockedChapter).toBe(1);
 
@@ -315,22 +404,54 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
 
     const recovered2 = loadSaveSyncFromLocalStorage();
     expect(mockStorage.getItem(CORRUPT_BACKUP_KEY)).toBe(invalidShapeJson);
-    expect(recovered2.schemaVersion).toBe(5);
+    expect(recovered2.schemaVersion).toBe(6);
     expect(recovered2.gold).toBe(600);
   });
 
-  it('syncs dual-layer storage with Capacitor Preferences and hydrates only newer or higher-chapter native saves', async () => {
+  it('coalesces rapid persistSaveDualLayer calls via 150ms trailing debounce + flushPendingSave and hydrates only newer/higher-chapter native saves', async () => {
+    expect(SAVE_PERSIST_DEBOUNCE_MS).toBe(150);
     mockPrefsSet.mockResolvedValue();
+
+    // 1. Rapid mutations coalesce before 150ms trailing timer / flushPendingSave
+    vi.useFakeTimers();
+    const baseSave = createDefaultStarterSave();
+    persistSaveDualLayer({ ...baseSave, gold: 1100 });
+    persistSaveDualLayer({ ...baseSave, gold: 1300 });
     const localSave = {
-      ...createDefaultStarterSave(),
+      ...baseSave,
       gold: 1500,
       unlockedChapter: 5,
       updatedAt: 1_700_000_000_000,
     };
-
     persistSaveDualLayer(localSave);
+
+    // Zero storage writes before 150ms elapses
+    expect(mockStorage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+    expect(mockPrefsSet).toHaveBeenCalledTimes(0);
+
+    vi.advanceTimersByTime(SAVE_PERSIST_DEBOUNCE_MS - 1);
+    expect(mockStorage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+    expect(mockPrefsSet).toHaveBeenCalledTimes(0);
+
+    vi.advanceTimersByTime(1);
     expect(mockStorage.getItem(SAVE_STORAGE_KEY)).not.toBeNull();
     expect(mockPrefsSet).toHaveBeenCalledTimes(1);
+    const debouncedPersisted = JSON.parse(mockStorage.getItem(SAVE_STORAGE_KEY) ?? '{}') as {
+      gold?: number;
+      unlockedChapter?: number;
+    };
+    expect(debouncedPersisted.gold).toBe(1500);
+    expect(debouncedPersisted.unlockedChapter).toBe(5);
+
+    // Explicit flushPendingSave writes immediately and cancels the trailing timer
+    persistSaveDualLayer({ ...localSave, gold: 1650 });
+    persistSaveDualLayer(localSave);
+    expect(mockPrefsSet).toHaveBeenCalledTimes(1);
+    flushPendingSave();
+    expect(mockPrefsSet).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(SAVE_PERSIST_DEBOUNCE_MS * 2);
+    expect(mockPrefsSet).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
 
     // Older native save with lower chapter -> ignored (returns null)
     const olderNative = {
@@ -422,6 +543,7 @@ describe('Save Architecture v5 — Versioned Migration Chain, Checksummed Backup
     expect(useGameStore.getState().save.unlockedChapter).toBe(1);
     expect(useGameStore.getState().save.tutorialStep).toBe('completed');
 
+    flushPendingSave();
     const persistedAfterRace = JSON.parse(mockStorage.getItem(SAVE_STORAGE_KEY) ?? '{}') as {
       unlockedChapter?: number;
       tutorialStep?: string;

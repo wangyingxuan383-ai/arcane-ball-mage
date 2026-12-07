@@ -1,11 +1,12 @@
 // ============================================================================
-// 《秘术弹珠法师》PixiJS v8 九层工作室战斗舞台渲染器 (DungeonStageRenderer)
+// 《秘术弹珠法师》PixiJS v8 九层工作室战斗舞台渲染器 (DungeonStageRenderer v6.0)
 // 严格落实：
-// 1. 9层解耦渲染栈 (背景 -> 地面永久焦痕 -> 四大无字预警层 -> 全局独立阴影 RenderLayer
+// 1. 9层解耦渲染栈 (背景 -> 地面永久焦痕 -> 四大无字预警+机关AoE层 -> 全局独立阴影 RenderLayer
 //    -> Y轴脚底排序木偶层 -> MeshRope彗星拖尾弹道层 -> 加法混合爆裂VFX层
-//    -> 预烘焙BitmapFont跳字池 -> 四段双翼贝塞尔战利品磁吸层)
+//    -> 预烘焙BitmapFont 120ms聚合跳字池 -> 四段双翼贝塞尔战利品磁吸层)
 // 2. 15ms局部 / 60ms全局(100ms不应期保护) / 140ms首领慢镜顿帧 + 二次方创伤震屏 (shake = trauma^2)
-// 3. 拇指防遮挡 -32px 偏移瞄准准星 + y > BOARD.heroY + 48 红色松手取消区
+// 3. >=14px 拖拽武装零误触状态机 + -32px 偏移准星 + y > BOARD.heroY + 16 宽裕松手取消区
+// 4. 60FPS 静置 0Hz HUD 签名同步 + 零分配持久化 Set + >12球/低特效防过曝自适应衰减
 // ============================================================================
 
 import {
@@ -23,7 +24,9 @@ import {
 } from 'pixi.js';
 import { soundDirector } from '../audio/SoundDirector';
 import {
+  type AimAoeHighlightCell,
   type AimLinePreview,
+  type AimSecondaryRay,
   type BallKind,
   BOARD,
   type CombatRunState,
@@ -93,6 +96,9 @@ const BALL_THEME_COLORS: Record<BallKind, { core: number; glow: number; accent: 
   cross_laser: { core: 0xffffff, glow: 0xf472b6, accent: 0x2dd4bf },
   god_lance: { core: 0xfef9c3, glow: 0xfbbf24, accent: 0xef4444 },
   supernova: { core: 0xffffff, glow: 0xa855f7, accent: 0xf97316 },
+  frostfire_orb: { core: 0xe0f2fe, glow: 0x38bdf8, accent: 0xf97316 },
+  railgun_pulse: { core: 0xffffff, glow: 0x22d3ee, accent: 0xa855f7 },
+  magma_drill: { core: 0xfef08a, glow: 0xf97316, accent: 0xdc2626 },
 };
 
 const PET_THEME_COLORS: Record<PetId, number> = {
@@ -119,11 +125,13 @@ interface BallVisualSlot {
   points: Point[];
   head: Graphics;
   spinRad: number;
+  baseRopeAlpha: number;
   lastKind: BallKind | null;
   lastMini: boolean;
   lastDragon: boolean;
   lastFrostEnchant: boolean;
   lastFireEnchant: boolean;
+  lastReturning: boolean;
 }
 
 interface DyingPuppetEntry {
@@ -322,6 +330,7 @@ export class DungeonStageRenderer {
 
   // 第 6 层：弹珠与 MeshRope 拖尾对象池 + 敌方投射物画布
   private cometTrailTexture: Texture = Texture.WHITE;
+  private cometTrailSlimTexture: Texture = Texture.WHITE;
   private readonly activeBallVisuals = new Map<number, BallVisualSlot>();
   private readonly freeBallVisualPool: BallVisualSlot[] = [];
   private readonly enemyProjectileGraphics = new Graphics();
@@ -355,26 +364,34 @@ export class DungeonStageRenderer {
   // 纹理缓存
   private readonly textureCache = new Map<string, Texture>();
 
-  // 视觉偏好设置与棋盘实体轻点检视回调
+  // 视觉偏好设置、低特效防白盲模式与棋盘实体轻点检视回调
   private visualPrefs = {
     showDamageNumbers: true,
     reducedScreenShake: false,
   };
+  private lowVfxMode = false;
   private inspectCallback: ((entryId: string) => void) | null = null;
 
-  // 瞄准指针交互与“轻点检视 / 拖拽瞄准”零误触分流状态
+  // 零分配持久化每帧临时集合（杜绝 60FPS new Set() GC 抖动）
+  private readonly scratchAlivePropIds = new Set<string>();
+  private readonly scratchAliveBallIds = new Set<number>();
+  private readonly scratchSeenMonsterIds = new Set<string>();
+  private readonly scratchAoeKeys = new Set<number>();
+  private readonly scratchStarMirrorRows = new Set<number>();
+  private readonly scratchGravityCenters = new Set<number>();
+
+  // 瞄准指针交互与“轻点检视 / 拖拽 >= 14px 武装瞄准”零误触分流状态机
   private isDraggingAim = false;
+  private aimArmedByDrag = false;
   private activePointerId: number | null = null;
   private isAimInCancelZone = false;
   private currentAimDir: Vec2 = { x: 0, y: -1 };
   private currentAimPreview: AimLinePreview | null = null;
-  private pointerDownClientX = 0;
-  private pointerDownClientY = 0;
+  private pointerDownScreenX = 0;
+  private pointerDownScreenY = 0;
   private pointerDownBoardPt: Vec2 | null = null;
-  private pointerDownAtMs = 0;
   private pointerMaxDragCssPx = 0;
   private pointerStartedOnEntityId: string | null = null;
-  private aimPreviewDeferredForTap = false;
   private inspectOnlyPointerId: number | null = null;
 
   // 顿帧 (Hit-Stop)、首领击杀慢镜与二次方创伤震屏 (Trauma^2)
@@ -388,7 +405,7 @@ export class DungeonStageRenderer {
   private visualClockSec = 0;
   private lastSyncedWave = -1;
   private lastSyncedChapter = -1;
-  private hudSyncAccumMs = 0;
+  private lastHudSignature = '';
 
   public constructor(
     hostEl: HTMLElement,
@@ -417,10 +434,10 @@ export class DungeonStageRenderer {
   public setState(state: CombatRunState | null): void {
     const isNewRun = this.state !== state;
     this.state = state;
+    this.lastHudSignature = '';
 
     if (!state) {
-      this.isDraggingAim = false;
-      this.currentAimPreview = null;
+      this.resetAimDrag();
       return;
     }
 
@@ -458,11 +475,19 @@ export class DungeonStageRenderer {
   public setVisualPreferences(prefs: {
     showDamageNumbers: boolean;
     reducedScreenShake: boolean;
+    lowVfxMode?: boolean;
   }): void {
     this.visualPrefs = {
       showDamageNumbers: prefs.showDamageNumbers,
       reducedScreenShake: prefs.reducedScreenShake,
     };
+    if (typeof prefs.lowVfxMode === 'boolean') {
+      this.lowVfxMode = prefs.lowVfxMode;
+    }
+  }
+
+  public setLowVfxMode(enabled: boolean): void {
+    this.lowVfxMode = Boolean(enabled);
   }
 
   public setInspectCallback(cb: ((entryId: string) => void) | null): void {
@@ -510,6 +535,14 @@ export class DungeonStageRenderer {
         // 忽略重复销毁
       }
       this.cometTrailTexture = Texture.WHITE;
+    }
+    if (this.cometTrailSlimTexture && this.cometTrailSlimTexture !== Texture.WHITE) {
+      try {
+        this.cometTrailSlimTexture.destroy(true);
+      } catch {
+        // 忽略重复销毁
+      }
+      this.cometTrailSlimTexture = Texture.WHITE;
     }
 
     if (this.heroPuppet) {
@@ -581,7 +614,8 @@ export class DungeonStageRenderer {
     }
 
     this.app = app;
-    this.cometTrailTexture = this.buildCometRibbonTexture();
+    this.cometTrailTexture = this.buildCometRibbonTexture(28);
+    this.cometTrailSlimTexture = this.buildCometRibbonTexture(13);
 
     // 配置画布居中自适应与禁滚动触控属性
     const canvas = app.canvas;
@@ -727,12 +761,12 @@ export class DungeonStageRenderer {
 
   private setupLayer3Telegraphs(): void {
     this.cancelZoneBg
-      .roundRect(-128, -20, 256, 40, 20)
-      .fill({ color: 0x450a14, alpha: 0.92 })
-      .stroke({ color: 0xff2d55, width: 2.5 });
+      .roundRect(-132, -20, 264, 40, 20)
+      .fill({ color: 0x450a14, alpha: 0.94 })
+      .stroke({ color: 0xff2d55, width: 2.6 });
 
     this.cancelZoneLabel = new Text({
-      text: '✕ 松手取消发射',
+      text: '⬇ 松手取消发射',
       style: {
         fontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
         fontSize: 19,
@@ -744,7 +778,7 @@ export class DungeonStageRenderer {
     this.cancelZoneLabel.anchor.set(0.5, 0.5);
 
     this.cancelZoneContainer.addChild(this.cancelZoneBg, this.cancelZoneLabel);
-    this.cancelZoneContainer.position.set(BOARD.width * 0.5, BOARD.heroY + 38);
+    this.cancelZoneContainer.position.set(BOARD.width * 0.5, 898);
     this.cancelZoneContainer.visible = false;
 
     this.groundTelegraphLayer.addChild(
@@ -937,10 +971,9 @@ export class DungeonStageRenderer {
         const hitNonAim = this.findInspectableEntityAtBoardPoint(pt.x, pt.y);
         if (hitNonAim) {
           this.inspectOnlyPointerId = ev.pointerId;
-          this.pointerDownClientX = ev.clientX;
-          this.pointerDownClientY = ev.clientY;
+          this.pointerDownScreenX = ev.clientX;
+          this.pointerDownScreenY = ev.clientY;
           this.pointerDownBoardPt = pt;
-          this.pointerDownAtMs = performance.now();
           this.pointerMaxDragCssPx = 0;
           this.pointerStartedOnEntityId = hitNonAim;
         }
@@ -951,28 +984,20 @@ export class DungeonStageRenderer {
     if (this.isDraggingAim) return;
 
     const hitEntity = this.findInspectableEntityAtBoardPoint(pt.x, pt.y);
-    const hasInspectHandler = Boolean(
-      this.inspectCallback || this.bridge.onInspectBoardEntity,
-    );
 
+    // 零误触状态机：原地按下绝不武装发射！仅当拖拽位移 >= 14 CSS px 才唤醒瞄准线
     this.isDraggingAim = true;
+    this.aimArmedByDrag = false;
     this.activePointerId = ev.pointerId;
     this.inspectOnlyPointerId = null;
-    this.pointerDownClientX = ev.clientX;
-    this.pointerDownClientY = ev.clientY;
+    this.pointerDownScreenX = ev.clientX;
+    this.pointerDownScreenY = ev.clientY;
     this.pointerDownBoardPt = pt;
-    this.pointerDownAtMs = performance.now();
     this.pointerMaxDragCssPx = 0;
     this.pointerStartedOnEntityId = hitEntity;
-
-    if (hitEntity && hasInspectHandler) {
-      // 落点位于怪物/机关上时暂缓显示瞄准线，待拖拽 >= 10px 或长按 >= 240ms 再丝滑唤醒瞄准
-      this.aimPreviewDeferredForTap = true;
-    } else {
-      this.aimPreviewDeferredForTap = false;
-      this.bridge.onAimStateChange?.(true);
-      this.updateAimFromBoardPoint(pt.x, pt.y);
-    }
+    this.currentAimPreview = null;
+    this.isAimInCancelZone = false;
+    this.cancelZoneContainer.visible = false;
   };
 
   private readonly handlePointerMove = (ev: PointerEvent): void => {
@@ -981,8 +1006,8 @@ export class DungeonStageRenderer {
       ev.pointerId === this.inspectOnlyPointerId
     ) {
       const disp = Math.hypot(
-        ev.clientX - this.pointerDownClientX,
-        ev.clientY - this.pointerDownClientY,
+        ev.clientX - this.pointerDownScreenX,
+        ev.clientY - this.pointerDownScreenY,
       );
       if (disp > this.pointerMaxDragCssPx) {
         this.pointerMaxDragCssPx = disp;
@@ -998,29 +1023,22 @@ export class DungeonStageRenderer {
     }
 
     const dispCss = Math.hypot(
-      ev.clientX - this.pointerDownClientX,
-      ev.clientY - this.pointerDownClientY,
+      ev.clientX - this.pointerDownScreenX,
+      ev.clientY - this.pointerDownScreenY,
     );
     if (dispCss > this.pointerMaxDragCssPx) {
       this.pointerMaxDragCssPx = dispCss;
     }
 
-    const pt = this.clientToBoard(ev.clientX, ev.clientY);
-    if (!pt) return;
-
-    if (this.aimPreviewDeferredForTap) {
-      if (
-        this.pointerMaxDragCssPx >= 10 ||
-        performance.now() - this.pointerDownAtMs >= 240
-      ) {
-        this.aimPreviewDeferredForTap = false;
-        this.bridge.onAimStateChange?.(true);
-      } else {
+    if (!this.aimArmedByDrag) {
+      if (dispCss < 14) {
         return;
       }
+      this.aimArmedByDrag = true;
+      this.bridge.onAimStateChange?.(true);
     }
 
-    this.updateAimFromBoardPoint(pt.x, pt.y);
+    this.updateAimFromPointer(ev.clientX, ev.clientY);
   };
 
   private readonly handlePointerUp = (ev: PointerEvent): void => {
@@ -1034,11 +1052,10 @@ export class DungeonStageRenderer {
       const totalDisp = Math.max(
         this.pointerMaxDragCssPx,
         Math.hypot(
-          ev.clientX - this.pointerDownClientX,
-          ev.clientY - this.pointerDownClientY,
+          ev.clientX - this.pointerDownScreenX,
+          ev.clientY - this.pointerDownScreenY,
         ),
       );
-      const elapsedMs = performance.now() - this.pointerDownAtMs;
       const releasePt =
         this.clientToBoard(ev.clientX, ev.clientY) ?? this.pointerDownBoardPt;
       const hitEntity =
@@ -1048,7 +1065,7 @@ export class DungeonStageRenderer {
       this.inspectOnlyPointerId = null;
       this.pointerStartedOnEntityId = null;
       this.pointerDownBoardPt = null;
-      if (totalDisp < 10 && elapsedMs < 240 && hitEntity && inspectHandler) {
+      if (totalDisp < 14 && hitEntity && inspectHandler) {
         inspectHandler(hitEntity);
       }
       return;
@@ -1060,43 +1077,44 @@ export class DungeonStageRenderer {
     const totalDispCss = Math.max(
       this.pointerMaxDragCssPx,
       Math.hypot(
-        ev.clientX - this.pointerDownClientX,
-        ev.clientY - this.pointerDownClientY,
+        ev.clientX - this.pointerDownScreenX,
+        ev.clientY - this.pointerDownScreenY,
       ),
     );
-    const elapsedMs = performance.now() - this.pointerDownAtMs;
 
-    // 零误触快检：位移 < 10 CSS px 且耗时 < 240ms 命中怪物或机关 -> 呼出图鉴微卡并取消本次发射！
-    if (totalDispCss < 10 && elapsedMs < 240 && inspectHandler) {
+    if (
+      !this.aimArmedByDrag &&
+      totalDispCss >= 14 &&
+      this.state &&
+      this.state.phase === 'aiming'
+    ) {
+      this.aimArmedByDrag = true;
+      this.bridge.onAimStateChange?.(true);
+      this.updateAimFromPointer(ev.clientX, ev.clientY);
+    }
+
+    // 未达到 14px 拖拽武装阈值（轻点空格、轻点怪物/机关、或原地长按）：绝不误射！
+    if (!this.aimArmedByDrag) {
       const releasePt =
         this.clientToBoard(ev.clientX, ev.clientY) ?? this.pointerDownBoardPt;
       const hitEntity =
         (releasePt
           ? this.findInspectableEntityAtBoardPoint(releasePt.x, releasePt.y)
           : null) ?? this.pointerStartedOnEntityId;
-      if (hitEntity) {
-        this.resetAimDrag();
+      this.resetAimDrag();
+      if (hitEntity && inspectHandler) {
         inspectHandler(hitEntity);
-        return;
       }
+      return;
     }
 
-    // 若用户在怪物身上按住不动超过 240ms 后松手（未触发 move），补算瞄准方向以正常发射
-    if (
-      this.aimPreviewDeferredForTap &&
-      this.pointerDownBoardPt &&
-      this.state &&
-      this.state.phase === 'aiming'
-    ) {
-      this.aimPreviewDeferredForTap = false;
-      this.updateAimFromBoardPoint(
-        this.pointerDownBoardPt.x,
-        this.pointerDownBoardPt.y,
-      );
+    if (this.state && this.state.phase === 'aiming') {
+      this.updateAimFromPointer(ev.clientX, ev.clientY);
     }
 
     const shouldFire =
       Boolean(this.state && this.state.phase === 'aiming') &&
+      this.aimArmedByDrag &&
       !this.isAimInCancelZone &&
       this.currentAimPreview !== null;
     const fireDir: Vec2 = { x: this.currentAimDir.x, y: this.currentAimDir.y };
@@ -1105,6 +1123,7 @@ export class DungeonStageRenderer {
 
     if (shouldFire) {
       this.bridge.onFireAim(fireDir);
+      this.lastHudSignature = '';
       this.bridge.onHudSync();
     }
   };
@@ -1147,15 +1166,14 @@ export class DungeonStageRenderer {
   }
 
   private resetAimDrag(): void {
-    const wasAimingNotified =
-      this.isDraggingAim && !this.aimPreviewDeferredForTap;
+    const wasAimingNotified = this.isDraggingAim && this.aimArmedByDrag;
     this.isDraggingAim = false;
+    this.aimArmedByDrag = false;
     this.activePointerId = null;
     this.isAimInCancelZone = false;
     this.currentAimPreview = null;
     this.pointerDownBoardPt = null;
     this.pointerStartedOnEntityId = null;
-    this.aimPreviewDeferredForTap = false;
     this.cancelZoneContainer.visible = false;
     if (wasAimingNotified) {
       this.bridge.onAimStateChange?.(false);
@@ -1173,12 +1191,18 @@ export class DungeonStageRenderer {
     };
   }
 
-  private updateAimFromBoardPoint(boardX: number, boardY: number): void {
-    if (!this.state) return;
+  private updateAimFromPointer(clientX: number, clientY: number): void {
+    if (!this.state || !this.app) return;
+    const rect = this.app.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
 
-    // 滑入 y > BOARD.heroY + 48 触发红色“松手取消发射”禁区
-    if (boardY > BOARD.heroY + 48) {
+    const boardX = VIEW_CROP_X + ((clientX - rect.left) / rect.width) * VIEW_WIDTH;
+    const boardY = VIEW_CROP_Y + ((clientY - rect.top) / rect.height) * VIEW_HEIGHT;
+
+    // 宽裕底部取消发射禁区：boardY > BOARD.heroY + 16 (878，56px 逻辑高度) 或手指滑出画布底边 (clientY >= rect.bottom - 8)
+    if (boardY > BOARD.heroY + 16 || clientY >= rect.bottom - 8) {
       this.isAimInCancelZone = true;
+      this.currentAimPreview = null;
       this.cancelZoneContainer.visible = true;
       return;
     }
@@ -1209,6 +1233,24 @@ export class DungeonStageRenderer {
     const preview = this.bridge.computeAim(this.state, rawDir);
     this.currentAimPreview = preview;
     this.currentAimDir = preview.aimDir;
+  }
+
+  private computeHudSignature(state: CombatRunState): string {
+    let monsterSig = state.monsters.length;
+    for (let i = 0; i < state.monsters.length; i++) {
+      const m = state.monsters[i];
+      if (!m) continue;
+      monsterSig =
+        (monsterSig * 31 +
+          m.hp +
+          m.actionCd * 17 +
+          m.row * 43 +
+          m.frozenTurns * 89 +
+          Math.floor(m.breakGauge ?? 0) * 7 +
+          (m.bossStunnedTurns ?? 0) * 59) |
+        0;
+    }
+    return `${state.phase}|${state.wave}|${state.chapterId}|${state.modifierId}|${state.heroHp}|${state.heroMaxHp}|${state.heroShield}|${Math.floor(state.manaCharge)}|${state.combo}|${state.level}|${Math.floor(state.xp)}|${state.balls.length}|${state.ballDeck.length}|${state.chilledBallPenalty}|${state.tacticalStepsLeft ?? 0}|${state.pendingLevelUps}|${state.pendingArcaneEvent?.eventId ?? ''}|${state.goldCollected}|${state.crystalsCollected}|${state.evadeCharges ?? 0}|${state.runRelics.length}|${monsterSig}`;
   }
 
   // ==========================================================================
@@ -1270,15 +1312,15 @@ export class DungeonStageRenderer {
         this.bridge.onFrameStep(simDtSec);
       }
 
-      // 消费本帧产生的全部战斗视觉与音效事件，并在 HUD 同步后清空
+      // 消费本帧产生的全部战斗视觉与音效事件，并仅在 HUD 状态签名变更时触发 React 同步（瞄准静置 0Hz 重绘！）
       const hadEvents = state.events.length > 0;
       if (hadEvents) {
         this.consumeVisualEvents(state.events, state);
       }
 
-      this.hudSyncAccumMs += rawDtMs;
-      if (hadEvents || this.hudSyncAccumMs >= 33) {
-        this.hudSyncAccumMs = 0;
+      const nextHudSig = this.computeHudSignature(state);
+      if (hadEvents || nextHudSig !== this.lastHudSignature) {
+        this.lastHudSignature = nextHudSig;
         this.bridge.onHudSync();
       }
 
@@ -1288,19 +1330,6 @@ export class DungeonStageRenderer {
 
       if (state.phase !== 'aiming' && this.isDraggingAim) {
         this.resetAimDrag();
-      } else if (
-        state.phase === 'aiming' &&
-        this.isDraggingAim &&
-        this.aimPreviewDeferredForTap &&
-        this.pointerDownBoardPt &&
-        performance.now() - this.pointerDownAtMs >= 240
-      ) {
-        this.aimPreviewDeferredForTap = false;
-        this.bridge.onAimStateChange?.(true);
-        this.updateAimFromBoardPoint(
-          this.pointerDownBoardPt.x,
-          this.pointerDownBoardPt.y,
-        );
       }
 
       // 关底魔王死亡高潮连环庆典烟花
@@ -1559,32 +1588,35 @@ export class DungeonStageRenderer {
             this.spawnShockwaveRing(ev.x, ev.y, 44, sparkColor, 175, false);
           }
 
-          // 弹出预烘焙高分描边位图跳字（普通数字受 showDamageNumbers 控制；关键机制提示常驻保留）
-          const fontName = ev.isShieldBlocked
-            ? 'CombatBlockedFont'
-            : ev.isCrit || ev.isFlankCrit
-              ? 'CombatCritFont'
-              : 'CombatDamageFont';
-          const label =
-            ev.isCrit || ev.isFlankCrit ? `${Math.round(ev.damage)}!` : `${Math.round(ev.damage)}`;
-          const scale = ev.isShieldBlocked
-            ? 0.8
-            : ev.isCrit || ev.isFlankCrit
-              ? 1.18
-              : 0.94;
-          this.spawnCombatText(ev.x, ev.y - 26, label, fontName, scale);
+          // 同怪 120ms 窗口伤害累加跳字 + 首领血条高度防遮挡保护
+          const hitMonster = state.monsters.find((m) => m.id === ev.monsterId);
+          const bossHpSafeCeilingY =
+            hitMonster && hitMonster.gridW === 2
+              ? gridCellFeetPos(hitMonster.col, hitMonster.row, 2, 2).y - 132
+              : undefined;
+          this.combatTextPool.spawnDamageNumber({
+            x: ev.x,
+            y: ev.y - 16,
+            damage: ev.damage,
+            isCrit: ev.isCrit || ev.isFlankCrit,
+            isShieldBlocked: ev.isShieldBlocked,
+            showDamageNumbers: this.visualPrefs.showDamageNumbers,
+            batchKey: ev.monsterId,
+            isCrimsonCrit: ev.hitStopTier === 'boss_kill',
+            minCeilingY: bossHpSafeCeilingY,
+          });
 
           if (ev.isFlankCrit) {
-            this.spawnCombatText(ev.x, ev.y - 54, 'FLANK!', 'CombatCritFont', 0.9, true);
+            this.spawnCombatText(ev.x, ev.y - 52, 'FLANK!', 'CombatCritFont', 0.9, true);
           } else if (ev.isShieldBlocked) {
-            this.spawnCombatText(ev.x, ev.y - 50, 'BLOCK', 'CombatBlockedFont', 0.88, true);
+            this.spawnCombatText(ev.x, ev.y - 48, 'BLOCK', 'CombatBlockedFont', 0.88, true);
           } else if (ev.isStoneReduced) {
-            this.spawnCombatText(ev.x, ev.y - 50, '石化', 'CombatBlockedFont', 0.88, true);
+            this.spawnCombatText(ev.x, ev.y - 48, '石化', 'CombatBlockedFont', 0.88, true);
           }
           if (ev.isSchoolCounter) {
             this.spawnCombatText(
-              ev.x + 18,
-              ev.y - (ev.isFlankCrit ? 76 : 54),
+              ev.x + 20,
+              ev.y - (ev.isFlankCrit ? 74 : 52),
               '克制!',
               'CombatCritFont',
               0.86,
@@ -1592,8 +1624,8 @@ export class DungeonStageRenderer {
             );
           } else if (ev.isBreakBonus) {
             this.spawnCombatText(
-              ev.x - 16,
-              ev.y - (ev.isFlankCrit ? 76 : 54),
+              ev.x - 18,
+              ev.y - (ev.isFlankCrit ? 74 : 52),
               '破防!',
               'CombatCritFont',
               0.86,
@@ -1867,10 +1899,10 @@ export class DungeonStageRenderer {
           this.spawnDirectionalSparks(ev.x, ev.y, 0, -1, 24, 0xfef08a, Math.PI);
           this.spawnCombatText(
             ev.x,
-            ev.y - 68,
+            ev.y - 48,
             '💥破防瘫痪!',
             'CombatCritFont',
-            1.22,
+            1.18,
             true,
           );
           break;
@@ -1885,10 +1917,10 @@ export class DungeonStageRenderer {
           this.stampFloorScorch(ev.x, ev.y + 24, 92, 0xff2d55);
           this.spawnCombatText(
             ev.x,
-            ev.y - 72,
+            ev.y - 50,
             '🔥二阶狂怒!',
             'CombatHurtFont',
-            1.18,
+            1.15,
             true,
           );
           break;
@@ -1919,10 +1951,10 @@ export class DungeonStageRenderer {
             this.triggerScreenShake(0.28);
             this.spawnCombatText(
               ev.x,
-              ev.y - 48,
+              ev.y - 56,
               '💥融化!',
               'CombatReactionFont',
-              1.08,
+              1.06,
               true,
             );
           } else if (ev.reaction === 'superconduct') {
@@ -1933,10 +1965,10 @@ export class DungeonStageRenderer {
             this.triggerScreenShake(0.26);
             this.spawnCombatText(
               ev.x,
-              ev.y - 48,
+              ev.y - 56,
               '⚡超导碎甲!',
               'CombatArcaneFont',
-              1.02,
+              1.0,
               true,
             );
           } else {
@@ -1947,10 +1979,10 @@ export class DungeonStageRenderer {
             this.triggerScreenShake(0.24);
             this.spawnCombatText(
               ev.x,
-              ev.y - 48,
+              ev.y - 56,
               '🌪️烈焰扩散!',
               'CombatReactionFont',
-              1.0,
+              0.98,
               true,
             );
           }
@@ -2302,15 +2334,24 @@ export class DungeonStageRenderer {
         .stroke({ color: 0xffffff, width: 2, alpha: 0.92 });
     }
 
-    // 5. 玩家按住拖拽时的流光点阵多段反射瞄准线
-    if (this.isDraggingAim && state.phase === 'aiming') {
+    // 5. 玩家拖拽武装后的流光点阵多段反射瞄准线 + 机关联动分支射线 + 地面 AoE 覆盖高亮
+    if (this.isDraggingAim && this.aimArmedByDrag && state.phase === 'aiming') {
       if (this.isAimInCancelZone) {
         this.aimLineGraphics
-          .circle(state.heroX, BOARD.heroY - 26, 30 + pulseFast * 4)
-          .fill({ color: 0xff2d55, alpha: 0.18 })
-          .stroke({ color: 0xff2d55, width: 3, alpha: 0.9 });
+          .circle(state.heroX, BOARD.heroY - 26, 32 + pulseFast * 4)
+          .fill({ color: 0xff2d55, alpha: 0.22 })
+          .stroke({ color: 0xff2d55, width: 3.2, alpha: 0.94 });
       } else if (this.currentAimPreview && this.currentAimPreview.segments.length >= 2) {
+        if (this.currentAimPreview.aoeCells && this.currentAimPreview.aoeCells.length > 0) {
+          this.drawAimAoeTelegraphs(g, this.currentAimPreview.aoeCells, state, pulseFast);
+        }
         this.drawGlowingAimTrajectory(this.currentAimPreview.segments);
+        if (
+          this.currentAimPreview.secondaryRays &&
+          this.currentAimPreview.secondaryRays.length > 0
+        ) {
+          this.drawSecondaryAimRays(this.currentAimPreview.secondaryRays);
+        }
       }
     }
   }
@@ -2361,6 +2402,190 @@ export class DungeonStageRenderer {
     }
   }
 
+  private drawAimAoeTelegraphs(
+    g: Graphics,
+    aoeCells: AimAoeHighlightCell[],
+    state: CombatRunState,
+    pulse: number,
+  ): void {
+    this.scratchAoeKeys.clear();
+    this.scratchStarMirrorRows.clear();
+    this.scratchGravityCenters.clear();
+
+    let kegCellCount = 0;
+    let firstKegCell: AimAoeHighlightCell | null = null;
+    for (let i = 0; i < aoeCells.length; i++) {
+      const cell = aoeCells[i];
+      if (!cell) continue;
+      if (cell.kind === 'powder_keg') {
+        kegCellCount++;
+        if (!firstKegCell) firstKegCell = cell;
+      } else if (cell.kind === 'star_mirror') {
+        if (cell.row >= 0 && cell.row < BOARD.rows) {
+          this.scratchStarMirrorRows.add(cell.row);
+        }
+      }
+    }
+
+    // 1. 炼金炸药桶 (powder_keg)：脉冲炽橙半透明 3×3 网格精确轰炸格高亮
+    const drawKegTile = (col: number, row: number): void => {
+      if (col < 0 || col >= BOARD.cols || row < 0 || row >= BOARD.rows) return;
+      const key = 1000 + row * 16 + col;
+      if (this.scratchAoeKeys.has(key)) return;
+      this.scratchAoeKeys.add(key);
+
+      const tx = BOARD.left + col * BOARD.tileSize;
+      const ty = BOARD.top + row * BOARD.tileSize;
+      const s = BOARD.tileSize;
+
+      g.roundRect(tx + 2, ty + 2, s - 4, s - 4, 8)
+        .fill({ color: 0xf97316, alpha: lerp(0.16, 0.3, pulse) })
+        .stroke({ color: 0xfbbf24, width: 2.2, alpha: lerp(0.58, 0.94, pulse) });
+
+      // 四角战术爆破瞄准折角
+      const bLen = 12;
+      g.moveTo(tx + 5, ty + 5 + bLen)
+        .lineTo(tx + 5, ty + 5)
+        .lineTo(tx + 5 + bLen, ty + 5)
+        .moveTo(tx + s - 5 - bLen, ty + 5)
+        .lineTo(tx + s - 5, ty + 5)
+        .lineTo(tx + s - 5, ty + 5 + bLen)
+        .moveTo(tx + 5, ty + s - 5 - bLen)
+        .lineTo(tx + 5, ty + s - 5)
+        .lineTo(tx + 5 + bLen, ty + s - 5)
+        .moveTo(tx + s - 5 - bLen, ty + s - 5)
+        .lineTo(tx + s - 5, ty + s - 5)
+        .lineTo(tx + s - 5, ty + s - 5 - bLen)
+        .stroke({ color: 0xfef08a, width: 1.8, alpha: lerp(0.55, 0.92, pulse) });
+    };
+
+    if (kegCellCount === 1 && firstKegCell) {
+      const hasCenterKegProp = state.props.some(
+        (p) =>
+          p.hp > 0 &&
+          p.kind === 'powder_keg' &&
+          p.col === firstKegCell!.col &&
+          p.row === firstKegCell!.row,
+      );
+      if (hasCenterKegProp) {
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            drawKegTile(firstKegCell.col + dc, firstKegCell.row + dr);
+          }
+        }
+      } else {
+        drawKegTile(firstKegCell.col, firstKegCell.row);
+      }
+    } else if (kegCellCount > 1) {
+      for (let i = 0; i < aoeCells.length; i++) {
+        const cell = aoeCells[i];
+        if (cell && cell.kind === 'powder_keg') {
+          drawKegTile(cell.col, cell.row);
+        }
+      }
+    }
+
+    // 2. 分光星镜 (star_mirror)：贯穿整行的星辉青蓝激光预判光带
+    const boardW = BOARD.cols * BOARD.tileSize;
+    for (const row of this.scratchStarMirrorRows) {
+      const rowTop = BOARD.top + row * BOARD.tileSize;
+      const rowMidY = rowTop + BOARD.tileSize * 0.5;
+
+      g.roundRect(BOARD.left + 2, rowTop + 8, boardW - 4, BOARD.tileSize - 16, 10)
+        .fill({ color: 0x38bdf8, alpha: lerp(0.13, 0.24, pulse) })
+        .stroke({ color: 0x7dd3fc, width: 2, alpha: lerp(0.52, 0.88, pulse) });
+
+      g.rect(BOARD.left + 4, rowMidY - 7, boardW - 8, 14).fill({
+        color: 0xe0f2fe,
+        alpha: lerp(0.18, 0.34, pulse),
+      });
+      g.moveTo(BOARD.left + 6, rowMidY)
+        .lineTo(BOARD.right - 6, rowMidY)
+        .stroke({ color: 0xffffff, width: 2.4, alpha: lerp(0.62, 0.96, pulse) });
+
+      // 流光星芒刻度
+      const glintShift = (this.visualClockSec * 120) % BOARD.tileSize;
+      for (let gx = BOARD.left + glintShift; gx < BOARD.right - 8; gx += BOARD.tileSize) {
+        const sr = 5.5 + pulse * 2;
+        g.poly([
+          gx,
+          rowMidY - sr,
+          gx + sr * 0.3,
+          rowMidY - sr * 0.3,
+          gx + sr,
+          rowMidY,
+          gx + sr * 0.3,
+          rowMidY + sr * 0.3,
+          gx,
+          rowMidY + sr,
+          gx - sr * 0.3,
+          rowMidY + sr * 0.3,
+          gx - sr,
+          rowMidY,
+          gx - sr * 0.3,
+          rowMidY - sr * 0.3,
+        ]).fill({ color: 0xfef08a, alpha: 0.9 });
+      }
+    }
+
+    // 3. 坍缩奇点井 (gravity_well)：柔和紫晶星轨牵引环高亮
+    for (let i = 0; i < aoeCells.length; i++) {
+      const cell = aoeCells[i];
+      if (!cell || cell.kind !== 'gravity_well') continue;
+      if (cell.col >= 0 && cell.col < BOARD.cols && cell.row >= 0 && cell.row < BOARD.rows) {
+        const key = 2000 + cell.row * 16 + cell.col;
+        if (!this.scratchAoeKeys.has(key)) {
+          this.scratchAoeKeys.add(key);
+          const tx = BOARD.left + cell.col * BOARD.tileSize;
+          const ty = BOARD.top + cell.row * BOARD.tileSize;
+          g.roundRect(tx + 4, ty + 4, BOARD.tileSize - 8, BOARD.tileSize - 8, 10).fill({
+            color: 0x9333ea,
+            alpha: lerp(0.08, 0.15, pulse),
+          });
+        }
+      }
+
+      const matchedWell = state.props.find(
+        (p) =>
+          p.hp > 0 &&
+          p.kind === 'gravity_well' &&
+          Math.abs(p.col - cell.col) <= 1 &&
+          Math.abs(p.row - cell.row) <= 1,
+      );
+      const cxCol = matchedWell ? matchedWell.col : cell.col;
+      const cxRow = matchedWell ? matchedWell.row : cell.row;
+      const centerKey = cxRow * 16 + cxCol;
+      if (!this.scratchGravityCenters.has(centerKey)) {
+        this.scratchGravityCenters.add(centerKey);
+        const wellCenter = gridCellCenter(cxCol, cxRow, 1, 1);
+        const orbitR = BOARD.tileSize * 1.18;
+        const innerR = BOARD.tileSize * 0.72;
+        const spin = -this.visualClockSec * 2.2;
+
+        g.circle(wellCenter.x, wellCenter.y, orbitR).fill({
+          color: 0xa855f7,
+          alpha: lerp(0.06, 0.12, pulse),
+        });
+        for (let k = 0; k < 6; k++) {
+          const a0 = spin + (k * Math.PI) / 3;
+          g.arc(wellCenter.x, wellCenter.y, orbitR, a0, a0 + 0.68).stroke({
+            color: 0xc084fc,
+            width: 2.4,
+            alpha: lerp(0.42, 0.74, pulse),
+            cap: 'round',
+          });
+          const a1 = -spin * 1.3 + (k * Math.PI) / 3;
+          g.arc(wellCenter.x, wellCenter.y, innerR, a1, a1 + 0.62).stroke({
+            color: 0xe879f9,
+            width: 1.8,
+            alpha: lerp(0.36, 0.64, pulse),
+            cap: 'round',
+          });
+        }
+      }
+    }
+  }
+
   private drawGlowingAimTrajectory(segments: Vec2[]): void {
     const g = this.aimLineGraphics;
     const first = segments[0];
@@ -2383,35 +2608,42 @@ export class DungeonStageRenderer {
       }
     }
 
-    // 柔和青蓝弹道底衬光带 + 深色描边底线提升对比度
-    g.moveTo(first.x, first.y);
-    for (let i = 1; i < segments.length; i++) {
-      const pt = segments[i];
-      if (pt) g.lineTo(pt.x, pt.y);
-    }
-    g.stroke({ color: 0x090d1b, width: 10, alpha: 0.42, cap: 'round', join: 'round' });
+    const bounceRadiusScales = [1.0, 0.84, 0.7, 0.58] as const;
+    const bounceAlphaScales = [1.0, 0.82, 0.64, 0.48] as const;
 
-    g.moveTo(first.x, first.y);
-    for (let i = 1; i < segments.length; i++) {
-      const pt = segments[i];
-      if (pt) g.lineTo(pt.x, pt.y);
-    }
-    g.stroke({ color: 0x38bdf8, width: 6, alpha: 0.34, cap: 'round', join: 'round' });
-
-    // 沿多段折线匀速向前流动的高对比度宝珠串（外光晕 + 深黑描边圈 + 亮青内圈 + 纯白核心）
-    const dotSpacing = 24;
-    const scroll = (this.visualClockSec * 145) % dotSpacing;
-    let accumDist = scroll;
-    let totalMeasured = 0;
-
+    // 按反弹段阶梯递减绘制深色描边衬底与青蓝光带（第1、2、3跳主次层次分明）
     for (let i = 0; i < segments.length - 1; i++) {
       const a = segments[i];
       const b = segments[i + 1];
       if (!a || !b) continue;
-      totalMeasured += Math.hypot(b.x - a.x, b.y - a.y);
+      const tier = Math.min(i, 3);
+      const rScale = bounceRadiusScales[tier] ?? 0.58;
+      const aScale = bounceAlphaScales[tier] ?? 0.48;
+
+      g.moveTo(a.x, a.y)
+        .lineTo(b.x, b.y)
+        .stroke({
+          color: 0x090d1b,
+          width: 10 * rScale,
+          alpha: 0.44 * aScale,
+          cap: 'round',
+        });
+      g.moveTo(a.x, a.y)
+        .lineTo(b.x, b.y)
+        .stroke({
+          color: i === 0 ? 0x38bdf8 : i === 1 ? 0x7dd3fc : 0xc084fc,
+          width: 6 * rScale,
+          alpha: 0.36 * aScale,
+          cap: 'round',
+        });
     }
 
-    let walked = 0;
+    // 沿多段折线匀速向前流动的高对比度宝珠串（第1/2/3次反弹珠径与透明度逐跳递减）
+    const dotSpacing = 24;
+    const scroll = (this.visualClockSec * 145) % dotSpacing;
+    let accumDist = scroll;
+    const impactPulse = 0.5 + 0.5 * Math.sin(this.visualClockSec * 10);
+
     for (let i = 0; i < segments.length - 1; i++) {
       const a = segments[i];
       const b = segments[i + 1];
@@ -2424,54 +2656,221 @@ export class DungeonStageRenderer {
 
       const ux = segDx / segLen;
       const uy = segDy / segLen;
+      const tier = Math.min(i, 3);
+      const baseRScale = bounceRadiusScales[tier] ?? 0.58;
+      const baseAScale = bounceAlphaScales[tier] ?? 0.48;
+      const pearlColor = i === 0 ? 0x38bdf8 : i === 1 ? 0x7dd3fc : 0xd8b4fe;
 
       while (accumDist <= segLen) {
         const px = a.x + ux * accumDist;
         const py = a.y + uy * accumDist;
-        const fade = clamp(
-          1 - (walked + accumDist) / Math.max(460, totalMeasured * 1.18),
-          0.48,
-          1,
-        );
+        const intraFade = 1 - 0.14 * clamp01(accumDist / Math.max(180, segLen));
+        const rFade = baseRScale * intraFade;
+        const aFade = baseAScale * intraFade;
 
-        g.circle(px, py, 9.5 * fade).fill({ color: 0x38bdf8, alpha: 0.38 * fade });
-        g.circle(px, py, 6.4 * fade).fill({ color: 0x090d1b, alpha: 0.88 * fade });
-        g.circle(px, py, 5.2 * fade).fill({ color: 0x38bdf8, alpha: 0.96 * fade });
-        g.circle(px, py, 3.5 * fade).fill({ color: 0xffffff, alpha: 1 * fade });
+        g.circle(px, py, 9.4 * rFade).fill({ color: pearlColor, alpha: 0.36 * aFade });
+        g.circle(px, py, 6.4 * rFade).fill({ color: 0x090d1b, alpha: 0.9 * aFade });
+        g.circle(px, py, 5.1 * rFade).fill({ color: pearlColor, alpha: 0.96 * aFade });
+        g.circle(px, py, 3.4 * rFade).fill({ color: 0xffffff, alpha: aFade });
         accumDist += dotSpacing;
       }
 
       accumDist -= segLen;
-      walked += segLen;
 
-      // 墙壁反射拐点高亮双环
+      // 每一处反弹顶点绘制高对比度撞击双环 (Crisp Bounce Impact Rings)
       if (i < segments.length - 2) {
-        g.circle(b.x, b.y, 11)
-          .fill({ color: 0xfde047, alpha: 0.25 })
-          .stroke({ color: 0xfef08a, width: 2.6, alpha: 0.92 });
+        const ringScale = bounceRadiusScales[Math.min(i, 2)] ?? 0.72;
+        const baseRingR = 11.5 * ringScale;
+        const ringColor = i === 0 ? 0xfef08a : i === 1 ? 0x7dd3fc : 0xe9d5ff;
+
+        g.circle(b.x, b.y, baseRingR + 4 + impactPulse * 3).stroke({
+          color: ringColor,
+          width: 1.6,
+          alpha: 0.42 * baseAScale,
+        });
+        g.circle(b.x, b.y, baseRingR + 1.5).stroke({
+          color: 0x090d1b,
+          width: 3.6,
+          alpha: 0.82 * baseAScale,
+        });
+        g.circle(b.x, b.y, baseRingR)
+          .fill({ color: ringColor, alpha: 0.24 * baseAScale })
+          .stroke({ color: ringColor, width: 2.6, alpha: 0.95 * baseAScale });
+        g.circle(b.x, b.y, 3.4 * ringScale).fill({
+          color: 0xffffff,
+          alpha: 0.96 * baseAScale,
+        });
       }
     }
 
-    // 终点高精度旋转秘术准星（位于拇指上方 -32px，视野 100% 无遮挡！）
+    // 末段终点高精度旋转秘术准星
     const endPt = segments[segments.length - 1];
     if (endPt) {
       const spin = this.visualClockSec * 3.2;
-      const r = 18;
+      const lastTier = Math.min(Math.max(0, segments.length - 2), 3);
+      const endAlpha = bounceAlphaScales[lastTier] ?? 0.55;
+      const r = lastTier === 0 ? 18 : 15;
       g.circle(endPt.x, endPt.y, r + 2).stroke({
         color: 0x090d1b,
-        width: 4,
-        alpha: 0.78,
+        width: 3.6,
+        alpha: 0.76 * endAlpha,
       });
       g.circle(endPt.x, endPt.y, r)
-        .fill({ color: 0x38bdf8, alpha: 0.24 })
-        .stroke({ color: 0x7dd3fc, width: 3, alpha: 0.98 });
-      g.circle(endPt.x, endPt.y, 4.8).fill({ color: 0xffffff, alpha: 1 });
+        .fill({ color: 0x38bdf8, alpha: 0.22 * endAlpha })
+        .stroke({ color: 0x7dd3fc, width: 2.8, alpha: 0.96 * endAlpha });
+      g.circle(endPt.x, endPt.y, 4.4).fill({ color: 0xffffff, alpha: endAlpha });
 
       for (let k = 0; k < 4; k++) {
         const ang = spin + (k * Math.PI) / 2;
         g.moveTo(endPt.x + Math.cos(ang) * (r - 5), endPt.y + Math.sin(ang) * (r - 5))
-          .lineTo(endPt.x + Math.cos(ang) * (r + 7), endPt.y + Math.sin(ang) * (r + 7))
-          .stroke({ color: 0xfef08a, width: 2.8, alpha: 0.98 });
+          .lineTo(endPt.x + Math.cos(ang) * (r + 6), endPt.y + Math.sin(ang) * (r + 6))
+          .stroke({ color: 0xfef08a, width: 2.6, alpha: 0.95 * endAlpha });
+      }
+    }
+  }
+
+  private drawSecondaryAimRays(secondaryRays: AimSecondaryRay[]): void {
+    const g = this.aimLineGraphics;
+    const pulse = 0.5 + 0.5 * Math.sin(this.visualClockSec * 9);
+
+    for (let i = 0; i < secondaryRays.length; i++) {
+      const ray = secondaryRays[i];
+      if (!ray) continue;
+
+      const dx = ray.to.x - ray.from.x;
+      const dy = ray.to.y - ray.from.y;
+      const totalLen = Math.hypot(dx, dy);
+      if (totalLen < 6) continue;
+
+      const ux = dx / totalLen;
+      const uy = dy / totalLen;
+      const nx = -uy;
+      const ny = ux;
+
+      if (ray.kind === 'portal_exit') {
+        // 空间虫洞出口预判射线：青紫双色流光虚线宝珠 + 虫洞涌出环 + 鲜明方向箭头
+        g.moveTo(ray.from.x, ray.from.y)
+          .lineTo(ray.to.x, ray.to.y)
+          .stroke({ color: 0x090d1b, width: 8, alpha: 0.45, cap: 'round' });
+        g.moveTo(ray.from.x, ray.from.y)
+          .lineTo(ray.to.x, ray.to.y)
+          .stroke({ color: 0xa855f7, width: 4.8, alpha: 0.36, cap: 'round' });
+
+        g.circle(ray.from.x, ray.from.y, 12 + pulse * 2)
+          .fill({ color: 0x22d3ee, alpha: 0.24 })
+          .stroke({ color: 0xc084fc, width: 2.4, alpha: 0.92 });
+
+        const dashLen = 14;
+        const gapLen = 10;
+        const period = dashLen + gapLen;
+        const scroll = (this.visualClockSec * 125) % period;
+        let segIdx = 0;
+
+        for (let d = -scroll; d < totalLen - 8; d += period) {
+          segIdx++;
+          const s = Math.max(4, d);
+          const e = Math.min(totalLen - 10, d + dashLen);
+          if (e <= s + 1) continue;
+
+          const sx = ray.from.x + ux * s;
+          const sy = ray.from.y + uy * s;
+          const ex = ray.from.x + ux * e;
+          const ey = ray.from.y + uy * e;
+          const dashColor = segIdx % 2 === 0 ? 0x22d3ee : 0xc084fc;
+
+          g.moveTo(sx, sy)
+            .lineTo(ex, ey)
+            .stroke({ color: dashColor, width: 3.4, alpha: 0.92, cap: 'round' });
+
+          const mx = (sx + ex) * 0.5;
+          const my = (sy + ey) * 0.5;
+          g.circle(mx, my, 4.4).fill({ color: 0x22d3ee, alpha: 0.92 });
+          g.circle(mx, my, 2.3).fill({ color: 0xffffff, alpha: 0.98 });
+        }
+
+        // 终点高对比度青紫方向枪头箭头
+        const tipX = ray.to.x;
+        const tipY = ray.to.y;
+        const arrowPts = [
+          tipX + ux * 4,
+          tipY + uy * 4,
+          tipX - ux * 15 + nx * 9,
+          tipY - uy * 15 + ny * 9,
+          tipX - ux * 10,
+          tipY - uy * 10,
+          tipX - ux * 15 - nx * 9,
+          tipY - uy * 15 - ny * 9,
+        ];
+        g.poly(arrowPts)
+          .fill({ color: 0x22d3ee, alpha: 0.98 })
+          .stroke({ color: 0x090d1b, width: 2.6, join: 'round' });
+        g.poly([
+          tipX + ux * 2,
+          tipY + uy * 2,
+          tipX - ux * 9 + nx * 4,
+          tipY - uy * 9 + ny * 4,
+          tipX - ux * 9 - nx * 4,
+          tipY - uy * 9 - ny * 4,
+        ]).fill({ color: 0xffffff, alpha: 0.96 });
+      } else {
+        // 秘术倍增门 (clone_split)：±10° 双子黄金分叉虚线射线 + 分裂星点与金矢头
+        g.moveTo(ray.from.x, ray.from.y)
+          .lineTo(ray.to.x, ray.to.y)
+          .stroke({ color: 0x090d1b, width: 6.5, alpha: 0.42, cap: 'round' });
+        g.moveTo(ray.from.x, ray.from.y)
+          .lineTo(ray.to.x, ray.to.y)
+          .stroke({ color: 0xf59e0b, width: 3.6, alpha: 0.28, cap: 'round' });
+
+        g.poly([
+          ray.from.x,
+          ray.from.y - 7,
+          ray.from.x + 7,
+          ray.from.y,
+          ray.from.x,
+          ray.from.y + 7,
+          ray.from.x - 7,
+          ray.from.y,
+        ])
+          .fill({ color: 0xfef08a, alpha: 0.86 })
+          .stroke({ color: 0x78350f, width: 1.5 });
+
+        const dashLen = 12;
+        const gapLen = 9;
+        const period = dashLen + gapLen;
+        const scroll = (this.visualClockSec * 118) % period;
+
+        for (let d = -scroll; d < totalLen - 8; d += period) {
+          const s = Math.max(6, d);
+          const e = Math.min(totalLen - 8, d + dashLen);
+          if (e <= s + 1) continue;
+
+          const sx = ray.from.x + ux * s;
+          const sy = ray.from.y + uy * s;
+          const ex = ray.from.x + ux * e;
+          const ey = ray.from.y + uy * e;
+
+          g.moveTo(sx, sy)
+            .lineTo(ex, ey)
+            .stroke({ color: 0xfacc15, width: 3, alpha: 0.92, cap: 'round' });
+          g.moveTo(sx, sy)
+            .lineTo(ex, ey)
+            .stroke({ color: 0xfef9c3, width: 1.3, alpha: 0.94, cap: 'round' });
+        }
+
+        const tipX = ray.to.x;
+        const tipY = ray.to.y;
+        g.poly([
+          tipX + ux * 3,
+          tipY + uy * 3,
+          tipX - ux * 12 + nx * 7,
+          tipY - uy * 12 + ny * 7,
+          tipX - ux * 8,
+          tipY - uy * 8,
+          tipX - ux * 12 - nx * 7,
+          tipY - uy * 12 - ny * 7,
+        ])
+          .fill({ color: 0xfef08a, alpha: 0.96 })
+          .stroke({ color: 0x451a03, width: 2.2, join: 'round' });
       }
     }
   }
@@ -2483,7 +2882,8 @@ export class DungeonStageRenderer {
   private updateBoardProps(rawDtSec: number): void {
     const state = this.state;
     const rawMs = rawDtSec * 1000;
-    const alivePropIds = new Set<string>();
+    const alivePropIds = this.scratchAlivePropIds;
+    alivePropIds.clear();
 
     if (state && state.props && state.props.length > 0) {
       for (let i = 0; i < state.props.length; i++) {
@@ -2618,7 +3018,7 @@ export class DungeonStageRenderer {
       this.heroPuppet.syncHeroAura(
         aimAngle,
         this.isDraggingAim &&
-          !this.aimPreviewDeferredForTap &&
+          this.aimArmedByDrag &&
           !this.isAimInCancelZone &&
           state.phase === 'aiming',
         state.manaCharge / 100,
@@ -2634,8 +3034,9 @@ export class DungeonStageRenderer {
     // 1B. 更新左后侧伴飞元素魔宠木偶 (heroRenderX - 54, BOARD.heroY - 12)
     this.syncCompanionPet(simDtSec, rawDtSec, heroRenderX);
 
-    // 2. 同步存活怪物木偶池
-    const aliveIds = new Set<string>();
+    // 2. 同步存活怪物木偶池（复用持久化 Set 杜绝每帧分配）
+    const aliveIds = this.scratchSeenMonsterIds;
+    aliveIds.clear();
     if (state) {
       for (let i = 0; i < state.monsters.length; i++) {
         const m = state.monsters[i];
@@ -2699,6 +3100,8 @@ export class DungeonStageRenderer {
           berserkTriggered: m.berserkTriggered,
           superconductTurns: m.superconductTurns,
           arcaneVulnTurns: m.arcaneVulnTurns,
+          paralyzedTurns: m.paralyzedTurns,
+          bossFreezeResistTurns: m.bossFreezeResistTurns,
           breakGauge: m.breakGauge,
           breakMax: m.breakMax,
           bossStunnedTurns: m.bossStunnedTurns,
@@ -2739,10 +3142,10 @@ export class DungeonStageRenderer {
   // Layer 6: 10 类特效魔球 + MeshRope 彗星丝带拖尾池 + 敌方远程箭矢/治疗波
   // ==========================================================================
 
-  private buildCometRibbonTexture(): Texture {
+  private buildCometRibbonTexture(heightPx = 28): Texture {
     if (typeof document === 'undefined') return Texture.WHITE;
     const w = 128;
-    const h = 32;
+    const h = Math.max(6, Math.round(heightPx));
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -2777,7 +3180,7 @@ export class DungeonStageRenderer {
         scaleMode: 'linear',
         transparent: true,
       }),
-      label: 'comet_ribbon_trail',
+      label: `comet_ribbon_trail_${h}`,
     });
   }
 
@@ -2805,11 +3208,13 @@ export class DungeonStageRenderer {
         points,
         head,
         spinRad: Math.random() * Math.PI * 2,
+        baseRopeAlpha: 0.9,
         lastKind: null,
         lastMini: false,
         lastDragon: false,
         lastFrostEnchant: false,
         lastFireEnchant: false,
+        lastReturning: false,
       };
     } else {
       for (const pt of slot.points) {
@@ -2837,12 +3242,14 @@ export class DungeonStageRenderer {
         : hasFrost
           ? 0x7dd3fc
           : theme.glow;
-    slot.rope.alpha = ball.returning ? 0.45 : isDragon ? 0.98 : 0.9;
+    slot.baseRopeAlpha = ball.returning ? 0.45 : isDragon ? 0.98 : 0.9;
+    slot.rope.alpha = slot.baseRopeAlpha;
     slot.lastKind = ball.kind;
     slot.lastMini = ball.isMiniClone;
     slot.lastDragon = isDragon;
     slot.lastFrostEnchant = hasFrost;
     slot.lastFireEnchant = hasFire;
+    slot.lastReturning = ball.returning;
   }
 
   private drawBallHead(
@@ -3050,6 +3457,78 @@ export class DungeonStageRenderer {
         break;
       }
 
+      case 'frostfire_orb': {
+        // 霜火融爆球：冰青+熔橙太极双生异色魔核 + 冰焰交织棱芒
+        g.circle(0, 0, r * 1.32).stroke({ color: 0xfef08a, width: 2.2, alpha: 0.9 });
+        for (let i = 0; i < 6; i++) {
+          const ang = (i * Math.PI) / 3;
+          g.moveTo(0, 0)
+            .lineTo(Math.cos(ang) * r * 1.48, Math.sin(ang) * r * 1.48)
+            .stroke({
+              color: i % 2 === 0 ? 0x38bdf8 : 0xf97316,
+              width: 2.6,
+              cap: 'round',
+            });
+        }
+        g.arc(0, 0, r * 1.04, -Math.PI * 0.5, Math.PI * 0.5)
+          .lineTo(0, 0)
+          .closePath()
+          .fill({ color: 0xf97316 });
+        g.arc(0, 0, r * 1.04, Math.PI * 0.5, Math.PI * 1.5)
+          .lineTo(0, 0)
+          .closePath()
+          .fill({ color: 0x38bdf8 });
+        g.circle(0, 0, r * 1.04).stroke({ color: 0x0f172a, width: 2 });
+        g.circle(-r * 0.34, -r * 0.2, r * 0.34).fill({ color: 0xe0f2fe });
+        g.circle(r * 0.34, r * 0.2, r * 0.34).fill({ color: 0xfef08a });
+        g.poly([0, -r * 0.52, r * 0.24, 0, 0, r * 0.52, -r * 0.24, 0]).fill({
+          color: 0xffffff,
+        });
+        break;
+      }
+
+      case 'railgun_pulse': {
+        // 磁轨脉冲球：朝 +X 超导双磁轨翼 + 电弧青紫等离子梭核
+        g.roundRect(-r * 1.25, -r * 1.05, r * 2.2, r * 0.36, 3)
+          .fill({ color: 0xa855f7 })
+          .stroke({ color: 0x1e1b4b, width: 1.5 });
+        g.roundRect(-r * 1.25, r * 0.69, r * 2.2, r * 0.36, 3)
+          .fill({ color: 0xa855f7 })
+          .stroke({ color: 0x1e1b4b, width: 1.5 });
+        g.poly([r * 1.72, 0, -r * 0.55, -r * 0.62, -r * 1.1, 0, -r * 0.55, r * 0.62])
+          .fill({ color: 0x22d3ee })
+          .stroke({ color: 0xc084fc, width: 2 });
+        g.poly([r * 1.38, 0, -r * 0.35, -r * 0.32, -r * 0.35, r * 0.32]).fill({
+          color: 0xffffff,
+        });
+        break;
+      }
+
+      case 'magma_drill': {
+        // 熔芯破城钻：朝 +X 锯齿赤金破甲钻头 + 熔岩尾翼与白炽钻尖
+        g.poly([
+          r * 1.72, 0,
+          r * 0.35, -r * 0.82,
+          -r * 1.05, -r * 1.02,
+          -r * 0.68, 0,
+          -r * 1.05, r * 1.02,
+          r * 0.35, r * 0.82,
+        ])
+          .fill({ color: 0xdc2626 })
+          .stroke({ color: 0x450a0a, width: 2.2, join: 'round' });
+        g.poly([r * 1.58, 0, -r * 0.42, -r * 0.58, -r * 0.18, 0, -r * 0.42, r * 0.58])
+          .fill({ color: 0xf97316 })
+          .stroke({ color: 0x7c2d12, width: 1.5 });
+        g.moveTo(-r * 0.3, -r * 0.48)
+          .lineTo(r * 0.45, 0)
+          .lineTo(-r * 0.3, r * 0.48)
+          .stroke({ color: 0xfbbf24, width: 2.4, cap: 'round', join: 'round' });
+        g.poly([r * 1.42, 0, r * 0.25, -r * 0.24, r * 0.25, r * 0.24]).fill({
+          color: 0xfef08a,
+        });
+        break;
+      }
+
       case 'normal':
       default: {
         g.circle(0, 0, r)
@@ -3063,9 +3542,13 @@ export class DungeonStageRenderer {
 
   private updateBallsAndMeshRopes(simDtSec: number): void {
     const state = this.state;
-    const seenIds = new Set<number>();
+    const seenIds = this.scratchAliveBallIds;
+    seenIds.clear();
 
     if (state) {
+      const attenuateDensity = this.lowVfxMode || state.balls.length > 12;
+      let activeRank = 0;
+
       for (let i = 0; i < state.balls.length; i++) {
         const b = state.balls[i];
         if (!b || !b.active) continue;
@@ -3085,9 +3568,26 @@ export class DungeonStageRenderer {
           slot.lastMini !== b.isMiniClone ||
           slot.lastDragon !== isDragon ||
           slot.lastFrostEnchant !== hasFrost ||
-          slot.lastFireEnchant !== hasFire
+          slot.lastFireEnchant !== hasFire ||
+          slot.lastReturning !== b.returning
         ) {
           this.decorateBallHead(slot, b);
+        }
+
+        // 高密度齐射 (>12球) 或低特效模式下：次级弹珠彗尾宽度与透明度自动衰减 ×0.48，杜绝全屏加法过曝白盲！
+        const isSecondaryBall =
+          activeRank > 0 || Boolean(b.isMiniClone) || Boolean(b.isCloneGateCopy);
+        activeRank++;
+        if (attenuateDensity && isSecondaryBall) {
+          if (slot.rope.texture !== this.cometTrailSlimTexture) {
+            slot.rope.texture = this.cometTrailSlimTexture;
+          }
+          slot.rope.alpha = slot.baseRopeAlpha * 0.48;
+        } else {
+          if (slot.rope.texture !== this.cometTrailTexture) {
+            slot.rope.texture = this.cometTrailTexture;
+          }
+          slot.rope.alpha = slot.baseRopeAlpha;
         }
 
         // 更新 MeshRope 10 节点丝滑彗星轨迹
@@ -3107,7 +3607,13 @@ export class DungeonStageRenderer {
         }
 
         slot.head.position.set(b.x, b.y);
-        if (b.kind === 'drill' || b.kind === 'sniper' || b.kind === 'god_lance') {
+        if (
+          b.kind === 'drill' ||
+          b.kind === 'sniper' ||
+          b.kind === 'god_lance' ||
+          b.kind === 'railgun_pulse' ||
+          b.kind === 'magma_drill'
+        ) {
           slot.head.rotation = Math.atan2(b.vy, b.vx);
         } else if (
           b.kind === 'ice' ||
@@ -3115,7 +3621,8 @@ export class DungeonStageRenderer {
           b.kind === 'split' ||
           b.kind === 'blizzard' ||
           b.kind === 'meteor' ||
-          b.kind === 'supernova'
+          b.kind === 'supernova' ||
+          b.kind === 'frostfire_orb'
         ) {
           slot.spinRad += simDtSec * 9.5;
           slot.head.rotation = slot.spinRad;
@@ -3259,9 +3766,14 @@ export class DungeonStageRenderer {
     color: number,
     coneHalfAngleRad: number,
   ): void {
+    const highBallDensity = (this.state?.balls.length ?? 0) > 12;
+    const sparkScale = this.lowVfxMode ? 0.25 : highBallDensity ? 0.5 : 1;
+    const effectiveCount = Math.max(1, Math.round(count * sparkScale));
+    const maxCap = this.lowVfxMode ? 64 : highBallDensity ? 120 : 220;
+
     const baseAng = Math.atan2(dirY, dirX);
-    for (let i = 0; i < count; i++) {
-      if (this.sparkParticles.length >= 220) break;
+    for (let i = 0; i < effectiveCount; i++) {
+      if (this.sparkParticles.length >= maxCap) break;
       const ang = baseAng + (Math.random() * 2 - 1) * coneHalfAngleRad;
       const spd = 160 + Math.random() * 320;
       this.sparkParticles.push({
@@ -3415,7 +3927,9 @@ export class DungeonStageRenderer {
     addG.clear();
     smokeG.clear();
 
-    // 1. 冲击波环与核心白光爆闪
+    const capAdditiveGlare = this.lowVfxMode || (this.state?.balls.length ?? 0) > 12;
+
+    // 1. 冲击波环与核心白光爆闪（高密度 >12 球或低特效模式下钳制加法混合 alpha <= 0.38 防白盲！）
     for (let i = this.shockwaveRings.length - 1; i >= 0; i--) {
       const ring = this.shockwaveRings[i];
       if (!ring) continue;
@@ -3430,14 +3944,19 @@ export class DungeonStageRenderer {
 
       if (ring.filledFlash && p < 0.36) {
         const flashA = 1 - p / 0.36;
+        const rawFlashAlpha = flashA * 0.85;
         addG
           .circle(ring.x, ring.y, ring.maxRadius * 0.52 * (0.6 + p))
-          .fill({ color: 0xffffff, alpha: flashA * 0.85 });
+          .fill({
+            color: 0xffffff,
+            alpha: capAdditiveGlare ? Math.min(0.38, rawFlashAlpha) : rawFlashAlpha,
+          });
       }
+      const rawRingAlpha = alpha * 0.92;
       addG.circle(ring.x, ring.y, Math.max(2, radius)).stroke({
         color: ring.color,
         width: Math.max(1.5, 8 * (1 - p)),
-        alpha: alpha * 0.92,
+        alpha: capAdditiveGlare ? Math.min(0.38, rawRingAlpha) : rawRingAlpha,
       });
     }
 

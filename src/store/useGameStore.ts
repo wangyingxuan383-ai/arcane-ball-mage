@@ -10,14 +10,20 @@ import {
   CODEX_ENTRY_MAP,
   getUnclaimedCodexIds,
 } from '../core/codexCatalog';
-import { createCombatRun } from '../core/combatEngine';
+import {
+  createCombatRun,
+  createDailyBountyCombatRun,
+  performTacticalStep,
+} from '../core/combatEngine';
 import {
   type CodexCategoryId,
   type CombatRunState,
+  type DailyBountyTier,
   type GearItemData,
   type GearSetId,
   type GearSlotId,
   type MageHeroId,
+  type PendingReforgePreview,
   type PersistentSave,
   type PetId,
   type SummonBannerId,
@@ -27,23 +33,36 @@ import {
   type TutorialStepId,
 } from '../core/contracts';
 import {
+  getDailyBountyByDayKey,
+  getLocalDayKey,
+} from '../core/mageArsenalCatalog';
+import {
   AUTOSAVE_RUN_KEY,
   type SerializedBall,
   type SerializedRunState,
+  hydrateCheckpointFromNativePreferences,
   loadAutoSavedRun,
   persistAutoSavedRun,
 } from './checkpointPersistence';
 import {
+  type FlexibleGearTarget,
   type GearTargetLocation,
+  ascendRelicGearState,
   batchSmeltInventoryState,
   claimStarMilestoneState,
+  confirmReforgePreviewState,
   convertGearSetState,
   equipInventoryItemState,
+  getMergeFodderPreview,
   mergeThreeInOneState,
   openTreasureChestState,
   reforgeGearAffixesState,
+  rollChestGearTier,
+  rollScaledDropTier,
+  smartBatchMergeState,
   smeltInventoryItemState,
   sortInventoryState,
+  startReforgePreviewState,
   toggleLockInventoryItemState,
   upgradeEquippedSlotState,
 } from './gearVaultLogic';
@@ -51,26 +70,43 @@ import {
   type SettlementSummary,
   type SummonBatchResult,
   awakenMageStarState,
+  claimOfflinePatrolState,
+  claimQuickPatrolState,
+  claimWaveMilestoneChestState,
   collectDiscoveredIdsFromRun,
   computeBattleSettlement,
+  exchangeEmberShopItemState,
   exchangeEmberShopState,
+  getRemainingShardsForFiveStars,
+  grantMageShardsWithOverflow,
+  isMageAtFiveStarShardCap,
   levelUpMageState,
   performSummonPull,
+  performSummonPullState,
   rollSingleSummon,
   salvageUnsettledRunIntoSave,
   selectMageState,
   selectPetState,
+  sweepChapterState,
   unlockMageWithShardsState,
   unlockOrUpgradePetState,
   unlockTalentKeystoneState,
+  upgradeParagonState,
   upgradeTalentState,
 } from './mageSummonLogic';
 import {
+  LEGACY_SAVE_CODE_PREFIX,
+  SAVE_CODE_PREFIX,
+  SAVE_PERSIST_DEBOUNCE_MS,
   SAVE_STORAGE_KEY,
   buildDefaultMagesRecord,
   createDefaultStarterSave,
+  drawGachaRandom,
+  drawMetaRandom,
   enrichGearItemIfNeeded,
+  flushPendingSave,
   loadSaveSyncFromLocalStorage,
+  nextMetaRandom,
   persistSaveDualLayer,
   readNativePreferencesSave,
   syncSaveToLocalStorage,
@@ -78,68 +114,133 @@ import {
 import {
   ALL_GEAR_SLOTS,
   CHEST_GEM_COST,
+  DAILY_BOUNTY_EXTRA_GEM_COST,
+  DAILY_BOUNTY_FREE_TICKETS,
   HARD_PITY_CAP,
+  PATROL_MAX_MINUTES,
+  PATROL_MIN_CLAIM_MINUTES,
+  type PatrolRewardPreview,
+  QUICK_PATROL_DAILY_LIMIT,
+  QUICK_PATROL_FREE_DAILY,
+  QUICK_PATROL_GEM_COST,
+  QUICK_PATROL_MINUTES,
   REFORGE_CRYSTAL_COST,
   REFORGE_GOLD_COST,
   SET_CONVERT_CRYSTAL_COST,
   SET_CONVERT_GOLD_COST,
   SINGLE_SUMMON_GEM_COST,
+  SWEEP_DAILY_LIMIT,
+  SWEEP_FREE_DAILY,
+  SWEEP_GEM_COST,
   TEN_SUMMON_GEM_COST,
   canAffordAnyGearUpgrade,
+  computePatrolRewardPreview,
+  computePatrolRewardsForMinutes,
   countAffordableUpgrades,
   countMergeableTriplets,
   getBatchSmeltableItems,
   getBranchTotalLevels,
   getClaimableStarMilestones,
+  getClaimableWaveChestsCount,
   getCodexNotificationCount,
   getGearNotificationCount,
   getGearSmeltReward,
   getGearUpgradeCost,
   getMageNotificationCount,
+  getParagonUpgradeCost,
   getPetUpgradeCost,
   getSummonNotificationCount,
   getTalentAndPetNotificationCount,
   getTalentUpgradeCost,
   getTotalEarnedStars,
+  isDailyFreeChestAvailable,
+  isParagonUnlocked,
+  isWaveMilestoneChestClaimable,
 } from './storeSelectorsAndBadges';
 
 export {
   ALL_GEAR_SLOTS,
   AUTOSAVE_RUN_KEY,
   CHEST_GEM_COST,
+  DAILY_BOUNTY_EXTRA_GEM_COST,
+  DAILY_BOUNTY_FREE_TICKETS,
   HARD_PITY_CAP,
+  LEGACY_SAVE_CODE_PREFIX,
+  PATROL_MAX_MINUTES,
+  PATROL_MIN_CLAIM_MINUTES,
+  QUICK_PATROL_DAILY_LIMIT,
+  QUICK_PATROL_FREE_DAILY,
+  QUICK_PATROL_GEM_COST,
+  QUICK_PATROL_MINUTES,
   REFORGE_CRYSTAL_COST,
   REFORGE_GOLD_COST,
+  SAVE_CODE_PREFIX,
+  SAVE_PERSIST_DEBOUNCE_MS,
   SAVE_STORAGE_KEY,
   SET_CONVERT_CRYSTAL_COST,
   SET_CONVERT_GOLD_COST,
   SINGLE_SUMMON_GEM_COST,
+  SWEEP_DAILY_LIMIT,
+  SWEEP_FREE_DAILY,
+  SWEEP_GEM_COST,
   TEN_SUMMON_GEM_COST,
+  ascendRelicGearState,
   buildDefaultMagesRecord,
   canAffordAnyGearUpgrade,
+  claimOfflinePatrolState,
+  claimQuickPatrolState,
+  claimWaveMilestoneChestState,
+  computePatrolRewardPreview,
+  computePatrolRewardsForMinutes,
+  confirmReforgePreviewState,
   countAffordableUpgrades,
   countMergeableTriplets,
+  drawGachaRandom,
+  drawMetaRandom,
   enrichGearItemIfNeeded,
+  exchangeEmberShopItemState,
+  exchangeEmberShopState,
+  flushPendingSave,
   getBatchSmeltableItems,
   getBranchTotalLevels,
   getClaimableStarMilestones,
+  getClaimableWaveChestsCount,
   getCodexNotificationCount,
   getGearNotificationCount,
   getGearSmeltReward,
   getGearUpgradeCost,
   getMageNotificationCount,
+  getMergeFodderPreview,
+  getParagonUpgradeCost,
   getPetUpgradeCost,
+  getRemainingShardsForFiveStars,
   getSummonNotificationCount,
   getTalentAndPetNotificationCount,
   getTalentUpgradeCost,
   getTotalEarnedStars,
+  grantMageShardsWithOverflow,
+  hydrateCheckpointFromNativePreferences,
+  isDailyFreeChestAvailable,
+  isMageAtFiveStarShardCap,
+  isParagonUnlocked,
+  isWaveMilestoneChestClaimable,
   loadAutoSavedRun,
+  nextMetaRandom,
   performSummonPull,
+  performSummonPullState,
   persistAutoSavedRun,
+  rollChestGearTier,
+  rollScaledDropTier,
   rollSingleSummon,
+  smartBatchMergeState,
+  startReforgePreviewState,
+  sweepChapterState,
+  upgradeParagonState,
 };
 export type {
+  FlexibleGearTarget,
   GearTargetLocation,
+  PatrolRewardPreview,
   SerializedBall,
   SerializedRunState,
   SettlementSummary,
@@ -161,6 +262,7 @@ export interface GameStoreState {
   settledRunInstanceId: number | null;
   lastSettlement: SettlementSummary | null;
   autoSavedRun: CombatRunState | null;
+  hasSavedRun: boolean;
   freeChestAvailable: boolean;
   settingsOpen: boolean;
   codexOpen: boolean;
@@ -179,11 +281,50 @@ export interface GameStoreState {
   };
   startBattle: (chapterId?: number) => void;
   startEndlessTower: () => void;
+  startDailyBountyBattle: (tier: DailyBountyTier) => {
+    ok: boolean;
+    costGems: number;
+    error?: string;
+  };
   resumeSavedBattle: () => void;
   retryCurrentBattle: () => void;
   returnToHome: (targetTab?: LobbyTabId) => void;
   saveMidRunCheckpoint: (run: CombatRunState) => void;
+  persistVolleyLaunchCheckpoint: (run: CombatRunState) => void;
+  triggerTacticalStep: (dir: -1 | 1) => boolean;
   settleBattleRun: (outcome: 'victory' | 'defeat', run: CombatRunState) => SettlementSummary;
+
+  // Wave Milestone Chests, 3-Star Quick Sweep, and 12h Offline / Quick Patrol
+  claimWaveMilestoneChest: (
+    chapterId: number,
+    slot: 1 | 2 | 3,
+  ) => {
+    ok: boolean;
+    reward: { gold: number; gems: number; crystals: number; wishScrolls: number } | null;
+  };
+  getPatrolRewardPreview: (nowMs?: number) => PatrolRewardPreview;
+  claimOfflinePatrol: (nowMs?: number) => {
+    ok: boolean;
+    elapsedMinutes: number;
+    goldGained: number;
+    crystalsGained: number;
+    gearsDropped: GearItemData[];
+  };
+  claimQuickPatrol: (nowMs?: number) => {
+    ok: boolean;
+    costGems: number;
+    goldGained: number;
+    crystalsGained: number;
+    gearsDropped: GearItemData[];
+  };
+  sweepChapter: (chapterId: number) => {
+    ok: boolean;
+    goldGained: number;
+    shardsGained: number;
+    targetMageId: MageHeroId;
+    gearDropped: GearItemData | null;
+    costGems: number;
+  };
 
   claimStarMilestone: (starsRequired: number) => {
     ok: boolean;
@@ -204,8 +345,15 @@ export interface GameStoreState {
   };
   upgradeTalent: (nodeId: TalentNodeId) => { ok: boolean; newLevel: number };
   unlockTalentKeystone: (keystoneId: TalentKeystoneId) => { ok: boolean; label: string };
+  upgradeParagon: (maxSteps?: number) => {
+    ok: boolean;
+    newLevel: number;
+    steps: number;
+    costGold: number;
+    costCrystals: number;
+  };
 
-  // Gear vault, set conversion, affix reforge, lock protection, and smelting
+  // Gear vault, Safe Forge UX, S-Relic Ascension, set conversion, lock protection, and smelting
   upgradeEquippedSlot: (
     slot: GearSlotId,
     maxSteps?: number,
@@ -219,12 +367,35 @@ export interface GameStoreState {
   ) => { count: number; goldGain: number; crystalGain: number };
   sortInventory: () => void;
   setAutoSmeltTier1: (enabled: boolean) => void;
-  mergeThreeInOne: () => { merged: boolean; resultItem: GearItemData | null };
-  reforgeGearAffixes: (target: GearTargetLocation) => { ok: boolean; updated: GearItemData | null };
+  mergeThreeInOne: (target?: FlexibleGearTarget) => {
+    merged: boolean;
+    resultItem: GearItemData | null;
+  };
+  getMergeFodderPreview: (target?: FlexibleGearTarget) => GearItemData[];
+  smartBatchMerge: () => { mergedCount: number };
+  startReforgePreview: (target: FlexibleGearTarget) => {
+    ok: boolean;
+    preview: PendingReforgePreview | null;
+  };
+  confirmReforgePreview: (useNew: boolean) => {
+    ok: boolean;
+    updated: GearItemData | null;
+  };
+  reforgeGearAffixes: (target: FlexibleGearTarget) => {
+    ok: boolean;
+    updated: GearItemData | null;
+  };
   convertGearSet: (
-    target: GearTargetLocation,
+    target: FlexibleGearTarget,
     desiredSetId?: GearSetId,
   ) => { ok: boolean; updated: GearItemData | null };
+  ascendRelicGear: (target: FlexibleGearTarget) => {
+    ok: boolean;
+    updated: GearItemData | null;
+    consumedCore: boolean;
+    consumedDuplicateUid: string | null;
+    label: string;
+  };
   openTreasureChest: () => {
     ok: boolean;
     item: GearItemData | null;
@@ -259,7 +430,7 @@ export interface GameStoreState {
   claimCodexReward: (entryId: string) => { ok: boolean; gems: number };
   claimAllCodexRewards: () => { count: number; gems: number };
 
-  // Settings, backup import, and tutorial
+  // Settings, backup import, audio/VFX toggles, and tutorial
   importSaveSnapshot: (nextSave: PersistentSave) => void;
   openSettings: () => void;
   closeSettings: () => void;
@@ -267,16 +438,36 @@ export interface GameStoreState {
   skipTutorial: () => void;
   replayTutorial: () => void;
   toggleMute: () => void;
+  toggleBgmMute: () => void;
+  toggleSfxMute: () => void;
+  toggleLowVfxMode: () => void;
   toggleHaptics: () => void;
   toggleDamageNumbers: () => void;
   toggleReducedShake: () => void;
 }
 
+function syncAudioDirectorWithSave(save: PersistentSave): void {
+  const bgmMuted = save.bgmMuted ?? Boolean(save.soundMuted);
+  const sfxMuted = save.sfxMuted ?? Boolean(save.soundMuted);
+  const bothMuted = Boolean(bgmMuted && sfxMuted);
+  soundDirector.setConfig({
+    muted: bothMuted,
+    bgmMuted: Boolean(bgmMuted),
+    sfxMuted: Boolean(sfxMuted),
+    haptics: save.hapticsEnabled,
+  });
+  soundDirector.setBgmMuted(Boolean(bgmMuted));
+  soundDirector.setSfxMuted(Boolean(sfxMuted));
+}
+
+function playBattleMusicForRun(run: CombatRunState): void {
+  const isBossWave =
+    run.mode === 'daily_bounty' || run.monsters.some((m) => m.isBoss);
+  soundDirector.setBattleMusicContext(run.realmId, isBossWave, run.mode);
+}
+
 const initialSave = loadSaveSyncFromLocalStorage();
-soundDirector.setConfig({
-  muted: initialSave.soundMuted,
-  haptics: initialSave.hapticsEnabled,
-});
+syncAudioDirectorWithSave(initialSave);
 const initialAutoSavedRun = loadAutoSavedRun();
 
 const CHECKPOINT_SAFE_PHASES = new Set<CombatRunState['phase']>([
@@ -289,9 +480,12 @@ const CHECKPOINT_SAFE_PHASES = new Set<CombatRunState['phase']>([
 ]);
 
 export const useGameStore = create<GameStoreState>((set, get) => {
-  const commitSave = (nextSave: PersistentSave) => {
-    persistSaveDualLayer(nextSave);
-    set({ save: nextSave });
+  const commitSave = (nextSave: PersistentSave, immediate = false) => {
+    persistSaveDualLayer(nextSave, immediate ? { immediate: true } : undefined);
+    set({
+      save: nextSave,
+      freeChestAvailable: isDailyFreeChestAvailable(nextSave),
+    });
   };
 
   return {
@@ -303,7 +497,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     settledRunInstanceId: null,
     lastSettlement: null,
     autoSavedRun: initialAutoSavedRun,
-    freeChestAvailable: false,
+    hasSavedRun: Boolean(initialAutoSavedRun),
+    freeChestAvailable: isDailyFreeChestAvailable(initialSave),
     settingsOpen: false,
     codexOpen: false,
     codexCategory: 'rules',
@@ -328,7 +523,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const scrollsGranted = firstTimeSkip ? 3 : 0;
 
       persistAutoSavedRun(null);
-      soundDirector.startBgm('lobby');
+      soundDirector.setLobbyMusic();
 
       const nextSave: PersistentSave = {
         ...save,
@@ -350,12 +545,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       };
 
       persistSaveDualLayer(nextSave);
+      flushPendingSave();
       set({
         save: nextSave,
+        freeChestAvailable: isDailyFreeChestAvailable(nextSave),
         screen: 'home',
         activeTab: 'adventure',
         activeRun: null,
         autoSavedRun: null,
+        hasSavedRun: false,
       });
 
       return { skipped: true, goldGranted, gemsGranted, scrollsGranted };
@@ -379,11 +577,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (nextSave !== save) {
         persistSaveDualLayer(nextSave);
       }
-
-      soundDirector.unlock();
-      soundDirector.startBgm('battle');
+      flushPendingSave();
 
       const freshRun = createCombatRun(playableChapter, nextSave);
+      soundDirector.unlock();
+      playBattleMusicForRun(freshRun);
       persistAutoSavedRun(freshRun);
 
       set({
@@ -391,6 +589,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         screen: 'battle',
         activeRun: freshRun,
         autoSavedRun: freshRun,
+        hasSavedRun: true,
         runInstanceId: runInstanceId + 1,
         settledRunInstanceId: null,
         lastSettlement: null,
@@ -412,11 +611,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (nextSave !== save) {
         persistSaveDualLayer(nextSave);
       }
-
-      soundDirector.unlock();
-      soundDirector.startBgm('battle');
+      flushPendingSave();
 
       const freshRun = createCombatRun(0, nextSave, 'endless_tower');
+      soundDirector.unlock();
+      playBattleMusicForRun(freshRun);
       persistAutoSavedRun(freshRun);
 
       set({
@@ -424,6 +623,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         screen: 'battle',
         activeRun: freshRun,
         autoSavedRun: freshRun,
+        hasSavedRun: true,
         runInstanceId: runInstanceId + 1,
         settledRunInstanceId: null,
         lastSettlement: null,
@@ -433,15 +633,88 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
     },
 
+    startDailyBountyBattle: (tier) => {
+      if (tier !== 1 && tier !== 2 && tier !== 3) {
+        return { ok: false, costGems: 0, error: '悬赏难度阶位无效' };
+      }
+      const { save, activeRun, autoSavedRun, runInstanceId, settledRunInstanceId } = get();
+      const unsettled =
+        activeRun && settledRunInstanceId !== runInstanceId
+          ? activeRun
+          : !activeRun
+            ? autoSavedRun
+            : null;
+      const salvagedSave = salvageUnsettledRunIntoSave(save, unsettled);
+
+      const todayKey = getLocalDayKey();
+      const prevBountyState = salvagedSave.dailyBountyState;
+      const sameDay = prevBountyState?.dayKey === todayKey;
+      const ticketsUsed = sameDay ? Math.max(0, prevBountyState?.ticketsUsed ?? 0) : 0;
+      const clearedTiers = sameDay ? [...(prevBountyState?.clearedTiers ?? [])] : [];
+      const costGems =
+        ticketsUsed < DAILY_BOUNTY_FREE_TICKETS ? 0 : DAILY_BOUNTY_EXTRA_GEM_COST;
+
+      if (salvagedSave.gems < costGems) {
+        if (salvagedSave !== save) {
+          persistSaveDualLayer(salvagedSave);
+          flushPendingSave();
+          set({ save: salvagedSave });
+        }
+        return { ok: false, costGems, error: '钻石不足以购买额外悬赏讨伐令' };
+      }
+
+      const nextSave: PersistentSave = {
+        ...salvagedSave,
+        gems: salvagedSave.gems - costGems,
+        dailyBountyState: {
+          dayKey: todayKey,
+          ticketsUsed: ticketsUsed + 1,
+          clearedTiers,
+        },
+      };
+
+      persistSaveDualLayer(nextSave);
+      flushPendingSave();
+
+      const todayBounty = getDailyBountyByDayKey(todayKey);
+      const freshRun = createDailyBountyCombatRun(nextSave, {
+        bountyId: todayBounty.id,
+        bountyTier: tier,
+        dayKey: todayKey,
+      });
+
+      soundDirector.unlock();
+      playBattleMusicForRun(freshRun);
+      persistAutoSavedRun(freshRun);
+
+      set({
+        save: nextSave,
+        screen: 'battle',
+        activeRun: freshRun,
+        autoSavedRun: freshRun,
+        hasSavedRun: true,
+        runInstanceId: runInstanceId + 1,
+        settledRunInstanceId: null,
+        lastSettlement: null,
+        codexOpen: false,
+        quickInspectEntryId: null,
+        settingsOpen: false,
+      });
+
+      return { ok: true, costGems };
+    },
+
     resumeSavedBattle: () => {
       const { autoSavedRun, runInstanceId } = get();
       if (!autoSavedRun) return;
+      flushPendingSave();
       soundDirector.unlock();
-      soundDirector.startBgm('battle');
+      playBattleMusicForRun(autoSavedRun);
 
       set({
         screen: 'battle',
         activeRun: autoSavedRun,
+        hasSavedRun: true,
         runInstanceId: runInstanceId + 1,
         settledRunInstanceId: null,
         lastSettlement: null,
@@ -453,20 +726,29 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     retryCurrentBattle: () => {
       const { activeRun, save, runInstanceId, settledRunInstanceId } = get();
+      if (activeRun?.mode === 'daily_bounty') {
+        const retryRes = get().startDailyBountyBattle(activeRun.dailyBountyTier ?? 1);
+        if (!retryRes.ok) {
+          get().returnToHome('adventure');
+        }
+        return;
+      }
+
       const unsettled = activeRun && settledRunInstanceId !== runInstanceId ? activeRun : null;
       const nextSave = salvageUnsettledRunIntoSave(save, unsettled);
       if (nextSave !== save) {
         persistSaveDualLayer(nextSave);
       }
-
-      soundDirector.unlock();
-      soundDirector.startBgm('battle');
+      flushPendingSave();
 
       const isEndless = activeRun?.mode === 'endless_tower' || activeRun?.chapterId === 0;
       const targetChapter = activeRun ? activeRun.chapterId : nextSave.selectedChapter;
       const freshRun = isEndless
         ? createCombatRun(0, nextSave, 'endless_tower')
         : createCombatRun(targetChapter, nextSave, 'campaign');
+
+      soundDirector.unlock();
+      playBattleMusicForRun(freshRun);
       persistAutoSavedRun(freshRun);
 
       set({
@@ -474,6 +756,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         screen: 'battle',
         activeRun: freshRun,
         autoSavedRun: freshRun,
+        hasSavedRun: true,
         runInstanceId: runInstanceId + 1,
         settledRunInstanceId: null,
         lastSettlement: null,
@@ -481,24 +764,54 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     returnToHome: (targetTab = 'adventure') => {
-      soundDirector.startBgm('lobby');
+      flushPendingSave();
+      soundDirector.setLobbyMusic();
+      const loadedRun = loadAutoSavedRun();
       set({
         screen: 'home',
         activeTab: targetTab,
         activeRun: null,
-        autoSavedRun: loadAutoSavedRun(),
+        autoSavedRun: loadedRun,
+        hasSavedRun: Boolean(loadedRun),
         quickInspectEntryId: null,
       });
     },
 
     saveMidRunCheckpoint: (run) => {
-      if (run.heroHp <= 0 || !CHECKPOINT_SAFE_PHASES.has(run.phase)) return;
+      // Anti-save-scum: immediately wipe checkpoint during 750ms defeat_climax or hero death
+      if (
+        run.heroHp <= 0 ||
+        run.phase === 'defeat_climax' ||
+        run.phase === 'defeat_screen'
+      ) {
+        persistAutoSavedRun(null);
+        if (get().autoSavedRun !== null || get().hasSavedRun) {
+          set({ autoSavedRun: null, hasSavedRun: false });
+        }
+        return;
+      }
+
+      if (!CHECKPOINT_SAFE_PHASES.has(run.phase)) return;
 
       persistAutoSavedRun(run);
       const { save } = get();
       const clearedWave = Math.max(0, run.wave - 1);
       const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
       const hasNewDiscovery = nextDiscovered.length > (save.discoveredCodexIds?.length ?? 0);
+
+      if (run.mode === 'daily_bounty') {
+        if (hasNewDiscovery) {
+          const nextSave: PersistentSave = {
+            ...save,
+            discoveredCodexIds: nextDiscovered,
+          };
+          persistSaveDualLayer(nextSave);
+          set({ save: nextSave, autoSavedRun: run, hasSavedRun: true });
+        } else {
+          set({ autoSavedRun: run, hasSavedRun: true });
+        }
+        return;
+      }
 
       if (run.mode === 'endless_tower') {
         if (clearedWave > save.endlessBestWave || hasNewDiscovery) {
@@ -508,9 +821,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             discoveredCodexIds: nextDiscovered,
           };
           persistSaveDualLayer(nextSave);
-          set({ save: nextSave, autoSavedRun: run });
+          set({ save: nextSave, autoSavedRun: run, hasSavedRun: true });
         } else {
-          set({ autoSavedRun: run });
+          set({ autoSavedRun: run, hasSavedRun: true });
         }
         return;
       }
@@ -526,10 +839,35 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           discoveredCodexIds: nextDiscovered,
         };
         persistSaveDualLayer(nextSave);
-        set({ save: nextSave, autoSavedRun: run });
+        set({ save: nextSave, autoSavedRun: run, hasSavedRun: true });
       } else {
-        set({ autoSavedRun: run });
+        set({ autoSavedRun: run, hasSavedRun: true });
       }
+    },
+
+    persistVolleyLaunchCheckpoint: (run) => {
+      if (
+        run.heroHp <= 0 ||
+        run.phase === 'defeat_climax' ||
+        run.phase === 'defeat_screen'
+      ) {
+        persistAutoSavedRun(null);
+        set({ autoSavedRun: null, hasSavedRun: false });
+        return;
+      }
+      persistAutoSavedRun(run);
+      set({ autoSavedRun: run, hasSavedRun: true });
+    },
+
+    triggerTacticalStep: (dir) => {
+      const { activeRun } = get();
+      if (!activeRun) return false;
+      const moved = performTacticalStep(activeRun, dir);
+      if (moved) {
+        persistAutoSavedRun(activeRun);
+        set({ autoSavedRun: activeRun, hasSavedRun: true });
+      }
+      return moved;
     },
 
     settleBattleRun: (outcome, run) => {
@@ -541,15 +879,94 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       persistAutoSavedRun(null);
       const { summary, nextSave } = computeBattleSettlement(save, outcome, run);
       persistSaveDualLayer(nextSave);
+      flushPendingSave();
 
       set({
         save: nextSave,
+        freeChestAvailable: isDailyFreeChestAvailable(nextSave),
         autoSavedRun: null,
+        hasSavedRun: false,
         settledRunInstanceId: runInstanceId,
         lastSettlement: summary,
       });
 
       return summary;
+    },
+
+    claimWaveMilestoneChest: (chapterId, slot) => {
+      const res = claimWaveMilestoneChestState(get().save, chapterId, slot);
+      if (!res.ok) {
+        return { ok: false, reward: null };
+      }
+      commitSave(res.nextSave);
+      return { ok: true, reward: res.reward };
+    },
+
+    getPatrolRewardPreview: (nowMs) => computePatrolRewardPreview(get().save, nowMs),
+
+    claimOfflinePatrol: (nowMs) => {
+      const res = claimOfflinePatrolState(get().save, nowMs);
+      if (!res.ok) {
+        return {
+          ok: false,
+          elapsedMinutes: res.elapsedMinutes,
+          goldGained: 0,
+          crystalsGained: 0,
+          gearsDropped: [],
+        };
+      }
+      commitSave(res.nextSave);
+      return {
+        ok: true,
+        elapsedMinutes: res.elapsedMinutes,
+        goldGained: res.goldGained,
+        crystalsGained: res.crystalsGained,
+        gearsDropped: res.gearsDropped,
+      };
+    },
+
+    claimQuickPatrol: (nowMs) => {
+      const res = claimQuickPatrolState(get().save, nowMs);
+      if (!res.ok) {
+        return {
+          ok: false,
+          costGems: res.costGems,
+          goldGained: 0,
+          crystalsGained: 0,
+          gearsDropped: [],
+        };
+      }
+      commitSave(res.nextSave);
+      return {
+        ok: true,
+        costGems: res.costGems,
+        goldGained: res.goldGained,
+        crystalsGained: res.crystalsGained,
+        gearsDropped: res.gearsDropped,
+      };
+    },
+
+    sweepChapter: (chapterId) => {
+      const res = sweepChapterState(get().save, chapterId);
+      if (!res.ok) {
+        return {
+          ok: false,
+          goldGained: 0,
+          shardsGained: 0,
+          targetMageId: res.targetMageId,
+          gearDropped: null,
+          costGems: res.costGems,
+        };
+      }
+      commitSave(res.nextSave);
+      return {
+        ok: true,
+        goldGained: res.goldGained,
+        shardsGained: res.shardsGained,
+        targetMageId: res.targetMageId,
+        gearDropped: res.gearDropped,
+        costGems: res.costGems,
+      };
     },
 
     claimStarMilestone: (starsRequired) => {
@@ -612,6 +1029,27 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       return { ok: res.ok, label: res.label };
     },
 
+    upgradeParagon: (maxSteps = 1) => {
+      const res = upgradeParagonState(get().save, maxSteps);
+      if (!res.ok) {
+        return {
+          ok: false,
+          newLevel: res.newLevel,
+          steps: 0,
+          costGold: res.costGold,
+          costCrystals: res.costCrystals,
+        };
+      }
+      commitSave(res.nextSave);
+      return {
+        ok: true,
+        newLevel: res.newLevel,
+        steps: res.steps,
+        costGold: res.costGold,
+        costCrystals: res.costCrystals,
+      };
+    },
+
     upgradeEquippedSlot: (slot, maxSteps = 1) => {
       const res = upgradeEquippedSlotState(get().save, slot, maxSteps);
       if (!res.ok) {
@@ -660,11 +1098,36 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       commitSave({ ...get().save, autoSmeltTier1WhenFull: enabled });
     },
 
-    mergeThreeInOne: () => {
-      const res = mergeThreeInOneState(get().save);
+    mergeThreeInOne: (target) => {
+      const res = mergeThreeInOneState(get().save, target);
       if (!res.merged) return { merged: false, resultItem: null };
       commitSave(res.nextSave);
       return { merged: true, resultItem: res.resultItem };
+    },
+
+    getMergeFodderPreview: (target) => getMergeFodderPreview(get().save, target),
+
+    smartBatchMerge: () => {
+      const res = smartBatchMergeState(get().save);
+      if (res.mergedCount === 0) return { mergedCount: 0 };
+      commitSave(res.nextSave);
+      return { mergedCount: res.mergedCount };
+    },
+
+    startReforgePreview: (target) => {
+      const res = startReforgePreviewState(get().save, target);
+      if (!res.ok) return { ok: false, preview: null };
+      commitSave(res.nextSave);
+      return { ok: true, preview: res.preview };
+    },
+
+    confirmReforgePreview: (useNew) => {
+      const res = confirmReforgePreviewState(get().save, useNew);
+      if (res.nextSave !== get().save) {
+        commitSave(res.nextSave);
+      }
+      if (!res.ok) return { ok: false, updated: null };
+      return { ok: true, updated: res.updated };
     },
 
     reforgeGearAffixes: (target) => {
@@ -681,12 +1144,39 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       return { ok: true, updated: res.updated };
     },
 
+    ascendRelicGear: (target) => {
+      const res = ascendRelicGearState(get().save, target);
+      if (!res.ok) {
+        return {
+          ok: false,
+          updated: null,
+          consumedCore: false,
+          consumedDuplicateUid: null,
+          label: res.label,
+        };
+      }
+      commitSave(res.nextSave);
+      return {
+        ok: true,
+        updated: res.updated,
+        consumedCore: res.consumedCore,
+        consumedDuplicateUid: res.consumedDuplicateUid,
+        label: res.label,
+      };
+    },
+
     openTreasureChest: () => {
       const { save, freeChestAvailable } = get();
-      const { nextSave, ...result } = openTreasureChestState(save, freeChestAvailable);
+      const canUseFreeChest =
+        isDailyFreeChestAvailable(save) &&
+        (freeChestAvailable || Boolean(save.dailyChestDayKey));
+      const { nextSave, ...result } = openTreasureChestState(save, canUseFreeChest);
       if (!result.ok) return result;
       persistSaveDualLayer(nextSave);
-      set({ save: nextSave, freeChestAvailable: false });
+      set({
+        save: nextSave,
+        freeChestAvailable: isDailyFreeChestAvailable(nextSave),
+      });
       return result;
     },
 
@@ -806,16 +1296,16 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     importSaveSnapshot: (nextSave) => {
       persistAutoSavedRun(null);
       persistSaveDualLayer(nextSave);
-      soundDirector.setConfig({
-        muted: nextSave.soundMuted,
-        haptics: nextSave.hapticsEnabled,
-      });
+      flushPendingSave();
+      syncAudioDirectorWithSave(nextSave);
       if (get().screen === 'battle') {
-        soundDirector.startBgm('lobby');
+        soundDirector.setLobbyMusic();
       }
       set({
         save: nextSave,
+        freeChestAvailable: isDailyFreeChestAvailable(nextSave),
         autoSavedRun: null,
+        hasSavedRun: false,
         activeRun: null,
         settledRunInstanceId: null,
         lastSettlement: null,
@@ -849,6 +1339,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         tutorialStep: 'step1_drag_aim',
       };
       persistSaveDualLayer(nextSave);
+      flushPendingSave();
       set({ save: nextSave, settingsOpen: false });
       if (screen === 'battle') {
         get().startBattle(1);
@@ -858,15 +1349,60 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     toggleMute: () => {
       const { save } = get();
       const nextMuted = !save.soundMuted;
-      soundDirector.setConfig({ muted: nextMuted, haptics: save.hapticsEnabled });
-      commitSave({ ...save, soundMuted: nextMuted });
+      const nextSave: PersistentSave = {
+        ...save,
+        soundMuted: nextMuted,
+        bgmMuted: nextMuted,
+        sfxMuted: nextMuted,
+      };
+      syncAudioDirectorWithSave(nextSave);
+      commitSave(nextSave);
+    },
+
+    toggleBgmMute: () => {
+      const { save } = get();
+      const curBgm = save.bgmMuted ?? Boolean(save.soundMuted);
+      const curSfx = save.sfxMuted ?? Boolean(save.soundMuted);
+      const nextBgm = !curBgm;
+      const nextSave: PersistentSave = {
+        ...save,
+        bgmMuted: nextBgm,
+        sfxMuted: curSfx,
+        soundMuted: Boolean(nextBgm && curSfx),
+      };
+      syncAudioDirectorWithSave(nextSave);
+      commitSave(nextSave);
+    },
+
+    toggleSfxMute: () => {
+      const { save } = get();
+      const curBgm = save.bgmMuted ?? Boolean(save.soundMuted);
+      const curSfx = save.sfxMuted ?? Boolean(save.soundMuted);
+      const nextSfx = !curSfx;
+      const nextSave: PersistentSave = {
+        ...save,
+        bgmMuted: curBgm,
+        sfxMuted: nextSfx,
+        soundMuted: Boolean(curBgm && nextSfx),
+      };
+      syncAudioDirectorWithSave(nextSave);
+      commitSave(nextSave);
+    },
+
+    toggleLowVfxMode: () => {
+      const { save } = get();
+      commitSave({ ...save, lowVfxMode: !save.lowVfxMode });
     },
 
     toggleHaptics: () => {
       const { save } = get();
       const nextHaptics = !save.hapticsEnabled;
-      soundDirector.setConfig({ muted: save.soundMuted, haptics: nextHaptics });
-      commitSave({ ...save, hapticsEnabled: nextHaptics });
+      const nextSave: PersistentSave = {
+        ...save,
+        hapticsEnabled: nextHaptics,
+      };
+      syncAudioDirectorWithSave(nextSave);
+      commitSave(nextSave);
     },
 
     toggleDamageNumbers: () => {
@@ -902,15 +1438,29 @@ export async function hydrateStoreFromNativePreferences(
       ? nativeSave
       : { ...nativeSave, updatedAt: Date.now() };
   syncSaveToLocalStorage(hydratedSave);
-  soundDirector.setConfig({
-    muted: hydratedSave.soundMuted,
-    haptics: hydratedSave.hapticsEnabled,
+  syncAudioDirectorWithSave(hydratedSave);
+  useGameStore.setState({
+    save: hydratedSave,
+    freeChestAvailable: isDailyFreeChestAvailable(hydratedSave),
   });
-  useGameStore.setState({ save: hydratedSave });
   return true;
 }
 
 if (typeof window !== 'undefined') {
   const bootSaveRef = initialSave;
   void hydrateStoreFromNativePreferences(bootSaveRef);
+  if (!initialAutoSavedRun) {
+    void hydrateCheckpointFromNativePreferences().then((restoredRun) => {
+      if (
+        restoredRun &&
+        !useGameStore.getState().activeRun &&
+        !useGameStore.getState().autoSavedRun
+      ) {
+        useGameStore.setState({
+          autoSavedRun: restoredRun,
+          hasSavedRun: true,
+        });
+      }
+    });
+  }
 }

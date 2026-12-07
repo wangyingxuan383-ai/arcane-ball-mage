@@ -4,17 +4,25 @@ import { ALL_PET_IDS, TALENT_META } from '../core/catalog';
 import { getStarterDiscoveredCodexIds } from '../core/codexCatalog';
 import {
   CURRENT_SAVE_VERSION,
+  type DailyBountyPersistenceState,
+  type DailyBountyTier,
   type GearAffix,
   type GearAffixKind,
   type GearItemData,
   type GearSetId,
   type GearSlotId,
   type GearTier,
+  MAX_INVENTORY_CAPACITY,
+  MAX_PARAGON_LEVEL,
+  MAX_PET_LEVEL,
   type MageHeroId,
   type OwnedMageState,
+  type PatrolPersistenceState,
+  type PendingReforgePreview,
   type PersistentSave,
   type PetId,
   type RelicGearId,
+  type SweepPersistenceState,
   TOTAL_CAMPAIGN_CHAPTERS,
   type TalentKeystoneId,
   type TalentNodeId,
@@ -33,9 +41,13 @@ import {
 
 export const SAVE_STORAGE_KEY = 'arcane_ball_mage_save_v1';
 export const CORRUPT_BACKUP_KEY = 'arcane_ball_mage_corrupt_backup';
-export const SAVE_CODE_PREFIX = 'ABM5-';
+export const SAVE_CODE_PREFIX = 'ABM6-';
+export const LEGACY_SAVE_CODE_PREFIX = 'ABM5-';
+export const SAVE_PERSIST_DEBOUNCE_MS = 150;
+export const DEFAULT_META_RNG_SEED = 0x6d2b79f5;
 
 const HARD_PITY_CAP = 50;
+const INITIAL_PATROL_BACKDATE_MS = 2 * 3600 * 1000;
 
 const ALL_GEAR_SLOTS: readonly GearSlotId[] = [
   'staff',
@@ -54,6 +66,8 @@ const VALID_TUTORIAL_STEPS: readonly TutorialStepId[] = [
   'step5_gear_upgrade',
   'completed',
 ];
+
+const VALID_BOUNTY_TIERS: readonly DailyBountyTier[] = [1, 2, 3];
 
 type SeenTabUnlockId = 'mages' | 'summon' | 'talents';
 
@@ -79,13 +93,78 @@ function getSafeLocalStorage(): Storage | null {
   return null;
 }
 
-function hashUidString(str: string): number {
+export function hashUidString(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i += 1) {
     h ^= str.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
+}
+
+export function normalizeMetaRngState(raw?: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const u32 = Math.floor(raw) >>> 0;
+    if (u32 !== 0) return u32;
+  }
+  return DEFAULT_META_RNG_SEED;
+}
+
+export function deriveDeterministicMetaRngSeed(prev: Partial<PersistentSave>): number {
+  const payload = [
+    prev.updatedAt ?? 0,
+    prev.gold ?? 0,
+    prev.gems ?? 0,
+    prev.crystals ?? 0,
+    prev.unlockedChapter ?? 1,
+    prev.totalSummons ?? 0,
+    prev.pityCounter ?? 0,
+  ].join(':');
+  const hashed = hashUidString(payload) >>> 0;
+  return hashed !== 0 ? hashed : DEFAULT_META_RNG_SEED;
+}
+
+/**
+ * Pure Mulberry32 PRNG for anti-save-scum meta progression (Reforge, Merge, Patrol, Sweep, Milestones, Shop).
+ */
+export function drawMetaRandom(stateValue?: number): { u: number; nextState: number } {
+  const base = normalizeMetaRngState(stateValue);
+  const stepped = (base + 0x6d2b79f5) >>> 0;
+  const nextState = stepped !== 0 ? stepped : DEFAULT_META_RNG_SEED;
+  let t = nextState;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  const u = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  return { u, nextState };
+}
+
+export const nextMetaRandom = drawMetaRandom;
+
+export function deriveDefaultGachaRngSeed(rawMetaRng?: number): number {
+  const baseMeta = normalizeMetaRngState(rawMetaRng);
+  return ((baseMeta ^ 0x9e3779b9) >>> 0) || 0x85ebca6b;
+}
+
+export function normalizeGachaRngState(raw?: number, fallbackMetaRng?: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const u32 = Math.floor(raw) >>> 0;
+    if (u32 !== 0) return u32;
+  }
+  return deriveDefaultGachaRngSeed(fallbackMetaRng);
+}
+
+/**
+ * Isolated PRNG stream exclusively for Gacha Summons & Gem Treasure Chests so free/gold actions
+ * (sweeps, patrols, merges, reforges) can never perturb gacha outcomes after save-code import.
+ */
+export function drawGachaRandom(save: {
+  gachaRngState?: number;
+  metaRngState?: number;
+}): number {
+  const cur = normalizeGachaRngState(save.gachaRngState, save.metaRngState);
+  const { u, nextState } = drawMetaRandom(cur);
+  save.gachaRngState = nextState;
+  return u;
 }
 
 export function computeFnv1aHex(bytes: Uint8Array): string {
@@ -311,10 +390,139 @@ function sanitizeGearPiece(
   return enrichGearItemIfNeeded(piece);
 }
 
+function sanitizePendingReforgePreview(raw: unknown): PendingReforgePreview | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (
+    typeof rec.targetUid !== 'string' ||
+    rec.targetUid.length === 0 ||
+    typeof rec.slot !== 'string' ||
+    !ALL_GEAR_SLOTS.includes(rec.slot as GearSlotId)
+  ) {
+    return null;
+  }
+  const oldAffixes = sanitizeAffixes(rec.oldAffixes);
+  const newAffixes = sanitizeAffixes(rec.newAffixes);
+  if (!newAffixes || newAffixes.length === 0) return null;
+  return {
+    targetUid: rec.targetUid,
+    slot: rec.slot as GearSlotId,
+    oldAffixes: oldAffixes ?? [],
+    newAffixes,
+  };
+}
+
+function sanitizeClaimedWaveChests(raw: unknown): Record<number, number[]> {
+  const out: Record<number, number[]> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const ch = Number(key);
+    if (
+      !Number.isInteger(ch) ||
+      ch < 1 ||
+      ch > TOTAL_CAMPAIGN_CHAPTERS ||
+      !Array.isArray(val)
+    ) {
+      continue;
+    }
+    const slots = Array.from(
+      new Set(
+        val.filter(
+          (s): s is number =>
+            typeof s === 'number' && Number.isInteger(s) && s >= 1 && s <= 3,
+        ),
+      ),
+    ).sort((a, b) => a - b);
+    if (slots.length > 0) {
+      out[ch] = slots;
+    }
+  }
+  return out;
+}
+
+function sanitizePatrolState(raw: unknown, fallbackNowMs: number): PatrolPersistenceState {
+  const defaultLastClaim = fallbackNowMs - INITIAL_PATROL_BACKDATE_MS;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      lastClaimAtMs: defaultLastClaim,
+      quickPatrolDayKey: '',
+      quickPatrolsUsed: 0,
+    };
+  }
+  const rec = raw as Record<string, unknown>;
+  const lastClaimAtMs =
+    typeof rec.lastClaimAtMs === 'number' &&
+    Number.isFinite(rec.lastClaimAtMs) &&
+    rec.lastClaimAtMs > 0
+      ? Math.floor(rec.lastClaimAtMs)
+      : defaultLastClaim;
+  const quickPatrolDayKey =
+    typeof rec.quickPatrolDayKey === 'string' ? rec.quickPatrolDayKey : '';
+  const quickPatrolsUsed =
+    typeof rec.quickPatrolsUsed === 'number' && Number.isFinite(rec.quickPatrolsUsed)
+      ? Math.max(0, Math.floor(rec.quickPatrolsUsed))
+      : 0;
+  return {
+    lastClaimAtMs,
+    quickPatrolDayKey,
+    quickPatrolsUsed,
+  };
+}
+
+function sanitizeSweepState(raw: unknown): SweepPersistenceState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { dayKey: '', sweepsUsed: 0 };
+  }
+  const rec = raw as Record<string, unknown>;
+  return {
+    dayKey: typeof rec.dayKey === 'string' ? rec.dayKey : '',
+    sweepsUsed:
+      typeof rec.sweepsUsed === 'number' && Number.isFinite(rec.sweepsUsed)
+        ? Math.max(0, Math.floor(rec.sweepsUsed))
+        : 0,
+  };
+}
+
+function sanitizeDailyBountyState(raw: unknown): DailyBountyPersistenceState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { dayKey: '', ticketsUsed: 0, clearedTiers: [] };
+  }
+  const rec = raw as Record<string, unknown>;
+  const clearedTiers: DailyBountyTier[] = Array.isArray(rec.clearedTiers)
+    ? Array.from(
+        new Set(
+          rec.clearedTiers.filter((t): t is DailyBountyTier =>
+            VALID_BOUNTY_TIERS.includes(t as DailyBountyTier),
+          ),
+        ),
+      ).sort((a, b) => a - b)
+    : [];
+  return {
+    dayKey: typeof rec.dayKey === 'string' ? rec.dayKey : '',
+    ticketsUsed:
+      typeof rec.ticketsUsed === 'number' && Number.isFinite(rec.ticketsUsed)
+        ? Math.max(0, Math.floor(rec.ticketsUsed))
+        : 0,
+    clearedTiers,
+  };
+}
+
 export function createDefaultStarterSave(): PersistentSave {
+  const now = Date.now();
+  const initialMetaRng = deriveDeterministicMetaRngSeed({
+    updatedAt: now,
+    gold: 600,
+    gems: 260,
+    crystals: 6,
+    unlockedChapter: 1,
+    totalSummons: 0,
+    pityCounter: 0,
+  });
   const starter: PersistentSave = {
     schemaVersion: CURRENT_SAVE_VERSION,
-    updatedAt: Date.now(),
+    updatedAt: now,
+    metaRngState: initialMetaRng,
+    gachaRngState: deriveDefaultGachaRngSeed(initialMetaRng),
     gold: 600,
     gems: 260,
     crystals: 6,
@@ -323,6 +531,7 @@ export function createDefaultStarterSave(): PersistentSave {
     bestWaves: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
     chapterStars: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
     claimedStarMilestones: [],
+    claimedWaveChests: {},
     endlessBestWave: 0,
     equipped: {
       staff: { uid: 'starter_eq_staff', slot: 'staff', tier: 1, level: 1 },
@@ -337,6 +546,8 @@ export function createDefaultStarterSave(): PersistentSave {
       { uid: 'starter_bag_staff_2', slot: 'staff', tier: 1, level: 1 },
     ],
     autoSmeltTier1WhenFull: false,
+    relicAscendCores: 0,
+    pendingReforgePreview: null,
     activePetId: 'ice_dragon',
     unlockedPets: {
       ice_dragon: 1,
@@ -356,18 +567,37 @@ export function createDefaultStarterSave(): PersistentSave {
       giant_slayer: 0,
     },
     unlockedKeystones: [],
+    paragonLevel: 0,
     activeMageId: 'arcane_apprentice',
     mages: buildDefaultMagesRecord(),
     wishScrolls: 10,
     astralEmbers: 0,
     pityCounter: 0,
     totalSummons: 0,
+    patrolState: {
+      lastClaimAtMs: now - INITIAL_PATROL_BACKDATE_MS,
+      quickPatrolDayKey: '',
+      quickPatrolsUsed: 0,
+    },
+    sweepState: {
+      dayKey: '',
+      sweepsUsed: 0,
+    },
+    dailyChestDayKey: '',
+    dailyBountyState: {
+      dayKey: '',
+      ticketsUsed: 0,
+      clearedTiers: [],
+    },
     discoveredCodexIds: [],
     claimedCodexIds: [],
     seenTabUnlocks: [],
     ch1MasteryShown: false,
     tutorialStep: 'step1_drag_aim',
     soundMuted: false,
+    bgmMuted: false,
+    sfxMuted: false,
+    lowVfxMode: false,
     hapticsEnabled: true,
     showDamageNumbers: true,
     reducedScreenShake: false,
@@ -376,9 +606,23 @@ export function createDefaultStarterSave(): PersistentSave {
   return starter;
 }
 
-export function detectRawSaveVersion(rawObj: Record<string, unknown>): 1 | 2 | 3 | 4 | 5 {
+export function detectRawSaveVersion(rawObj: Record<string, unknown>): 1 | 2 | 3 | 4 | 5 | 6 {
   if (typeof rawObj.schemaVersion === 'number' && Number.isFinite(rawObj.schemaVersion)) {
-    return Math.max(1, Math.min(5, Math.floor(rawObj.schemaVersion))) as 1 | 2 | 3 | 4 | 5;
+    return Math.max(
+      1,
+      Math.min(CURRENT_SAVE_VERSION, Math.floor(rawObj.schemaVersion)),
+    ) as 1 | 2 | 3 | 4 | 5 | 6;
+  }
+  if (
+    'metaRngState' in rawObj ||
+    'patrolState' in rawObj ||
+    'paragonLevel' in rawObj ||
+    'dailyBountyState' in rawObj
+  ) {
+    return 6;
+  }
+  if ('seenTabUnlocks' in rawObj || 'ch1MasteryShown' in rawObj) {
+    return 5;
   }
   if ('activeMageId' in rawObj || 'wishScrolls' in rawObj || 'astralEmbers' in rawObj) {
     return 4;
@@ -715,7 +959,7 @@ export function migrateV4ToV5(raw: Record<string, unknown>): PersistentSave {
       : 'arcane_apprentice';
 
   // Backfill seenTabUnlocks automatically for returning players (unlockedChapter >= 2)
-  // while preserving explicit seenTabUnlocks arrays on v5 round-trips.
+  // while preserving explicit seenTabUnlocks arrays on v5/v6 round-trips.
   let seenTabUnlocks: SeenTabUnlockId[];
   if (Array.isArray(raw.seenTabUnlocks)) {
     const seenSet = new Set<SeenTabUnlockId>();
@@ -749,7 +993,7 @@ export function migrateV4ToV5(raw: Record<string, unknown>): PersistentSave {
       : Date.now();
 
   const migratedSave: PersistentSave = {
-    schemaVersion: CURRENT_SAVE_VERSION,
+    schemaVersion: 5,
     updatedAt,
     gold:
       typeof raw.gold === 'number' && Number.isFinite(raw.gold)
@@ -821,6 +1065,191 @@ export function migrateV4ToV5(raw: Record<string, unknown>): PersistentSave {
   return migratedSave;
 }
 
+function computeMigrationSmeltReward(item: GearItemData): { gold: number; crystals: number } {
+  const lvBonus = Math.max(0, item.level - 1);
+  const relicBonusCrystals = item.relicId ? 10 : 0;
+  switch (item.tier) {
+    case 1:
+      return { gold: 45 + lvBonus * 35, crystals: 1 + relicBonusCrystals };
+    case 2:
+      return { gold: 110 + lvBonus * 50, crystals: 2 + relicBonusCrystals };
+    case 3:
+      return { gold: 260 + lvBonus * 70, crystals: 5 + relicBonusCrystals };
+    case 4:
+      return { gold: 600 + lvBonus * 95, crystals: 12 + relicBonusCrystals };
+    case 5:
+      return { gold: 1400 + lvBonus * 130, crystals: 28 + relicBonusCrystals };
+  }
+}
+
+export function migrateV5ToV6(
+  prev: PersistentSave,
+  raw?: Record<string, unknown>,
+): PersistentSave {
+  const source = raw ?? (prev as unknown as Record<string, unknown>);
+  let bonusEmbersFromOverflow = 0;
+  let bonusGoldFromOverflow = 0;
+  let bonusCrystalsFromOverflow = 0;
+
+  // 1. Clamp unlockedPets[pid] > MAX_PET_LEVEL (15) to 15, refunding +(excessLevels * 12) astralEmbers
+  const nextPets: Record<PetId, number> = { ...prev.unlockedPets };
+  for (const pid of ALL_PET_IDS) {
+    const lv = nextPets[pid] ?? 0;
+    if (lv > MAX_PET_LEVEL) {
+      const excessLevels = lv - MAX_PET_LEVEL;
+      bonusEmbersFromOverflow += excessLevels * 12;
+      nextPets[pid] = MAX_PET_LEVEL;
+    }
+  }
+
+  // 2. For any mage at stars === 5 with shards > 0, convert leftover shards 1:1 into astralEmbers
+  const baseMages = prev.mages ?? buildDefaultMagesRecord();
+  const nextMages: Record<MageHeroId, OwnedMageState> = buildDefaultMagesRecord();
+  for (const mageId of ALL_MAGE_IDS) {
+    const m = baseMages[mageId] ?? nextMages[mageId];
+    if (m.stars >= 5 && m.shards > 0) {
+      bonusEmbersFromOverflow += m.shards;
+      nextMages[mageId] = {
+        ...m,
+        stars: 5,
+        shards: 0,
+      };
+    } else {
+      nextMages[mageId] = { ...m };
+    }
+  }
+
+  // 3. Deterministic non-zero uint32 metaRngState & isolated gachaRngState
+  let metaRngState: number;
+  if (
+    typeof source.metaRngState === 'number' &&
+    Number.isFinite(source.metaRngState) &&
+    (Math.floor(source.metaRngState) >>> 0) !== 0
+  ) {
+    metaRngState = Math.floor(source.metaRngState) >>> 0;
+  } else {
+    metaRngState = deriveDeterministicMetaRngSeed(prev);
+  }
+
+  const gachaRngState =
+    typeof source.gachaRngState === 'number' &&
+    Number.isFinite(source.gachaRngState) &&
+    (Math.floor(source.gachaRngState) >>> 0) !== 0
+      ? Math.floor(source.gachaRngState) >>> 0
+      : deriveDefaultGachaRngSeed(metaRngState);
+
+  const paragonLevel =
+    typeof source.paragonLevel === 'number' && Number.isFinite(source.paragonLevel)
+      ? Math.max(0, Math.min(MAX_PARAGON_LEVEL, Math.floor(source.paragonLevel)))
+      : 0;
+
+  const relicAscendCores =
+    typeof source.relicAscendCores === 'number' && Number.isFinite(source.relicAscendCores)
+      ? Math.max(0, Math.floor(source.relicAscendCores))
+      : 0;
+
+  const sanitizedPendingReforge = sanitizePendingReforgePreview(source.pendingReforgePreview);
+  const normalizedEquipped: Record<GearSlotId, GearItemData> = {
+    staff: enrichGearItemIfNeeded(prev.equipped.staff),
+    robe: enrichGearItemIfNeeded(prev.equipped.robe),
+    ring: enrichGearItemIfNeeded(prev.equipped.ring),
+    crown: enrichGearItemIfNeeded(prev.equipped.crown),
+    bracer: enrichGearItemIfNeeded(prev.equipped.bracer),
+    boots: enrichGearItemIfNeeded(prev.equipped.boots),
+  };
+
+  let normalizedInventory: GearItemData[] = Array.isArray(prev.inventory)
+    ? prev.inventory.map((it) => enrichGearItemIfNeeded(it))
+    : [];
+
+  if (normalizedInventory.length > MAX_INVENTORY_CAPACITY) {
+    const pendingTargetUid = sanitizedPendingReforge?.targetUid ?? null;
+    const ranked = normalizedInventory
+      .map((item, origIdx) => ({ item, origIdx }))
+      .sort((a, b) => {
+        const aIsPending = pendingTargetUid !== null && a.item.uid === pendingTargetUid;
+        const bIsPending = pendingTargetUid !== null && b.item.uid === pendingTargetUid;
+        if (aIsPending !== bIsPending) return aIsPending ? -1 : 1;
+        if (Boolean(a.item.locked) !== Boolean(b.item.locked)) {
+          return a.item.locked ? -1 : 1;
+        }
+        if (Boolean(a.item.relicId) !== Boolean(b.item.relicId)) {
+          return a.item.relicId ? -1 : 1;
+        }
+        if (b.item.tier !== a.item.tier) return b.item.tier - a.item.tier;
+        if (b.item.level !== a.item.level) return b.item.level - a.item.level;
+        return a.origIdx - b.origIdx;
+      });
+
+    const kept = ranked.slice(0, MAX_INVENTORY_CAPACITY).map((entry) => entry.item);
+    const excess = ranked.slice(MAX_INVENTORY_CAPACITY);
+    for (const entry of excess) {
+      const rw = computeMigrationSmeltReward(entry.item);
+      bonusGoldFromOverflow += rw.gold;
+      bonusCrystalsFromOverflow += rw.crystals;
+    }
+    normalizedInventory = kept;
+  }
+
+  let pendingReforgePreview: PendingReforgePreview | null = sanitizedPendingReforge;
+  if (pendingReforgePreview) {
+    const matchedTarget =
+      Object.values(normalizedEquipped).find(
+        (it) => it.uid === pendingReforgePreview!.targetUid,
+      ) ??
+      normalizedInventory.find((it) => it.uid === pendingReforgePreview!.targetUid);
+    if (!matchedTarget || (matchedTarget.tier < 2 && !matchedTarget.relicId)) {
+      pendingReforgePreview = null;
+    }
+  }
+
+  const claimedWaveChests = sanitizeClaimedWaveChests(source.claimedWaveChests);
+  const patrolState = sanitizePatrolState(source.patrolState, Date.now());
+  const sweepState = sanitizeSweepState(source.sweepState);
+  const dailyChestDayKey =
+    typeof source.dailyChestDayKey === 'string' ? source.dailyChestDayKey : '';
+  const dailyBountyState = sanitizeDailyBountyState(source.dailyBountyState);
+
+  const bgmMuted =
+    typeof source.bgmMuted === 'boolean' ? source.bgmMuted : Boolean(prev.soundMuted);
+  const sfxMuted =
+    typeof source.sfxMuted === 'boolean' ? source.sfxMuted : Boolean(prev.soundMuted);
+  const soundMuted =
+    typeof source.bgmMuted === 'boolean' || typeof source.sfxMuted === 'boolean'
+      ? Boolean(bgmMuted && sfxMuted)
+      : Boolean(prev.soundMuted);
+  const lowVfxMode = typeof source.lowVfxMode === 'boolean' ? source.lowVfxMode : false;
+
+  const v6Save: PersistentSave = {
+    ...prev,
+    schemaVersion: CURRENT_SAVE_VERSION,
+    metaRngState,
+    gachaRngState,
+    gold: prev.gold + bonusGoldFromOverflow,
+    crystals: prev.crystals + bonusCrystalsFromOverflow,
+    equipped: normalizedEquipped,
+    inventory: normalizedInventory,
+    claimedWaveChests,
+    relicAscendCores,
+    pendingReforgePreview,
+    unlockedPets: nextPets,
+    paragonLevel,
+    mages: nextMages,
+    astralEmbers: (prev.astralEmbers ?? 0) + bonusEmbersFromOverflow,
+    patrolState,
+    sweepState,
+    dailyChestDayKey,
+    dailyBountyState,
+    soundMuted,
+    bgmMuted,
+    sfxMuted,
+    lowVfxMode,
+  };
+
+  v6Save.discoveredCodexIds = getStarterDiscoveredCodexIds(v6Save);
+  return v6Save;
+}
+
 export function migrateSaveToLatest(rawInput: unknown): {
   ok: boolean;
   save: PersistentSave;
@@ -862,7 +1291,8 @@ export function migrateSaveToLatest(rawInput: unknown): {
   if (fromVersion <= 3) {
     stage = migrateV3ToV4(stage);
   }
-  const finalSave = migrateV4ToV5(stage);
+  const v5Save = migrateV4ToV5(stage);
+  const finalSave = migrateV5ToV6(v5Save, stage);
 
   return {
     ok: true,
@@ -961,9 +1391,83 @@ export function syncSaveToLocalStorage(save: PersistentSave): void {
   }
 }
 
+let pendingSaveSnapshot: PersistentSave | null = null;
+let saveDebounceTimerId: ReturnType<typeof setTimeout> | null = null;
+let lifecycleFlushBound = false;
+
+function writeSaveToStorageLayersNow(save: PersistentSave): void {
+  const stamped: PersistentSave = {
+    ...save,
+    schemaVersion: CURRENT_SAVE_VERSION,
+    updatedAt: Date.now(),
+  };
+  const serialized = JSON.stringify(stamped);
+
+  const ls = getSafeLocalStorage();
+  if (ls) {
+    try {
+      ls.setItem(SAVE_STORAGE_KEY, serialized);
+    } catch {
+      // Ignore storage quota errors in restricted WebViews
+    }
+  }
+
+  try {
+    if (typeof Preferences?.set === 'function') {
+      void Promise.resolve(
+        Preferences.set({ key: SAVE_STORAGE_KEY, value: serialized }),
+      ).catch(() => {});
+    }
+  } catch {
+    // Ignore synchronous plugin errors in pure Node/test environments
+  }
+}
+
+export function flushPendingSave(): void {
+  if (saveDebounceTimerId !== null) {
+    globalThis.clearTimeout(saveDebounceTimerId);
+    saveDebounceTimerId = null;
+  }
+  if (!pendingSaveSnapshot) {
+    return;
+  }
+  const snapshot = pendingSaveSnapshot;
+  pendingSaveSnapshot = null;
+  writeSaveToStorageLayersNow(snapshot);
+}
+
+function ensureSaveFlushLifecycleListeners(): void {
+  if (lifecycleFlushBound) return;
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    lifecycleFlushBound = true;
+    window.addEventListener('pagehide', () => {
+      flushPendingSave();
+    });
+    window.addEventListener('arcane-app-visibility', (ev: Event) => {
+      const detail = (ev as CustomEvent<boolean>).detail;
+      if (detail === false) {
+        flushPendingSave();
+      }
+    });
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden' || document.hidden) {
+          flushPendingSave();
+        }
+      });
+    }
+  }
+}
+
+ensureSaveFlushLifecycleListeners();
+
 export async function hydrateSaveFromNativePreferences(
   currentSave: PersistentSave | (() => PersistentSave),
 ): Promise<PersistentSave | null> {
+  if (pendingSaveSnapshot !== null) {
+    return null;
+  }
+
   const ls = getSafeLocalStorage();
   let preAwaitRaw: string | null = null;
   if (ls) {
@@ -975,7 +1479,7 @@ export async function hydrateSaveFromNativePreferences(
   }
 
   const nativeSave = await readNativePreferencesSave();
-  if (!nativeSave) {
+  if (!nativeSave || pendingSaveSnapshot !== null) {
     return null;
   }
 
@@ -1006,37 +1510,42 @@ export async function hydrateSaveFromNativePreferences(
   return appliedSave;
 }
 
-export function persistSaveDualLayer(save: PersistentSave): void {
-  const stamped: PersistentSave = {
-    ...save,
-    schemaVersion: CURRENT_SAVE_VERSION,
-    updatedAt: Date.now(),
-  };
-  const serialized = JSON.stringify(stamped);
+export function persistSaveDualLayer(
+  save: PersistentSave,
+  options?: { immediate?: boolean },
+): void {
+  ensureSaveFlushLifecycleListeners();
+  pendingSaveSnapshot = save;
 
-  const ls = getSafeLocalStorage();
-  if (ls) {
-    try {
-      ls.setItem(SAVE_STORAGE_KEY, serialized);
-    } catch {
-      // Ignore storage quota errors in restricted WebViews
-    }
+  if (options?.immediate) {
+    flushPendingSave();
+    return;
   }
 
-  try {
-    void Preferences.set({ key: SAVE_STORAGE_KEY, value: serialized }).catch(() => {});
-  } catch {
-    // Ignore synchronous plugin errors in pure Node/test environments
+  if (saveDebounceTimerId !== null) {
+    globalThis.clearTimeout(saveDebounceTimerId);
   }
+  saveDebounceTimerId = globalThis.setTimeout(() => {
+    saveDebounceTimerId = null;
+    flushPendingSave();
+  }, SAVE_PERSIST_DEBOUNCE_MS);
 }
 
 function stripTransientSaveFields(save: PersistentSave): PersistentSave {
+  const bgmMuted = save.bgmMuted ?? Boolean(save.soundMuted);
+  const sfxMuted = save.sfxMuted ?? Boolean(save.soundMuted);
+  const cleanMetaRng = normalizeMetaRngState(
+    save.metaRngState ?? deriveDeterministicMetaRngSeed(save),
+  );
+  const cleanGachaRng = normalizeGachaRngState(save.gachaRngState, cleanMetaRng);
   return {
     schemaVersion: CURRENT_SAVE_VERSION,
     updatedAt:
       typeof save.updatedAt === 'number' && Number.isFinite(save.updatedAt) && save.updatedAt > 0
         ? Math.floor(save.updatedAt)
         : Date.now(),
+    metaRngState: cleanMetaRng,
+    gachaRngState: cleanGachaRng,
     gold: save.gold,
     gems: save.gems,
     crystals: save.crystals,
@@ -1045,26 +1554,37 @@ function stripTransientSaveFields(save: PersistentSave): PersistentSave {
     bestWaves: save.bestWaves,
     chapterStars: save.chapterStars,
     claimedStarMilestones: save.claimedStarMilestones,
+    claimedWaveChests: sanitizeClaimedWaveChests(save.claimedWaveChests),
     endlessBestWave: save.endlessBestWave,
     equipped: save.equipped,
     inventory: save.inventory,
     autoSmeltTier1WhenFull: Boolean(save.autoSmeltTier1WhenFull),
+    relicAscendCores: Math.max(0, Math.floor(save.relicAscendCores ?? 0)),
+    pendingReforgePreview: sanitizePendingReforgePreview(save.pendingReforgePreview),
     activePetId: save.activePetId,
     unlockedPets: save.unlockedPets,
     talents: save.talents,
     unlockedKeystones: save.unlockedKeystones ?? [],
+    paragonLevel: Math.max(0, Math.min(MAX_PARAGON_LEVEL, Math.floor(save.paragonLevel ?? 0))),
     activeMageId: save.activeMageId ?? 'arcane_apprentice',
     mages: save.mages ?? buildDefaultMagesRecord(),
     wishScrolls: save.wishScrolls ?? 0,
     astralEmbers: save.astralEmbers ?? 0,
     pityCounter: save.pityCounter ?? 0,
     totalSummons: save.totalSummons ?? 0,
+    patrolState: sanitizePatrolState(save.patrolState, Date.now()),
+    sweepState: sanitizeSweepState(save.sweepState),
+    dailyChestDayKey: save.dailyChestDayKey ?? '',
+    dailyBountyState: sanitizeDailyBountyState(save.dailyBountyState),
     discoveredCodexIds: save.discoveredCodexIds ?? [],
     claimedCodexIds: save.claimedCodexIds ?? [],
     seenTabUnlocks: save.seenTabUnlocks ?? [],
     ch1MasteryShown: Boolean(save.ch1MasteryShown),
     tutorialStep: save.tutorialStep,
     soundMuted: Boolean(save.soundMuted),
+    bgmMuted: Boolean(bgmMuted),
+    sfxMuted: Boolean(sfxMuted),
+    lowVfxMode: Boolean(save.lowVfxMode),
     hapticsEnabled: save.hapticsEnabled,
     showDamageNumbers: save.showDamageNumbers ?? true,
     reducedScreenShake: Boolean(save.reducedScreenShake),
@@ -1102,11 +1622,19 @@ export function previewSaveCode(code: string): SaveCodePreviewResult {
   if (!trimmed) {
     return { ok: false, error: '请粘贴存档码后再校验' };
   }
-  if (!trimmed.startsWith(SAVE_CODE_PREFIX)) {
-    return { ok: false, error: '存档码前缀无效（需以 ABM5- 开头）' };
+
+  let matchedPrefix: string | null = null;
+  if (trimmed.startsWith(SAVE_CODE_PREFIX)) {
+    matchedPrefix = SAVE_CODE_PREFIX;
+  } else if (trimmed.startsWith(LEGACY_SAVE_CODE_PREFIX)) {
+    matchedPrefix = LEGACY_SAVE_CODE_PREFIX;
   }
 
-  const body = trimmed.slice(SAVE_CODE_PREFIX.length);
+  if (!matchedPrefix) {
+    return { ok: false, error: '存档码前缀无效（需以 ABM6- 或 ABM5- 开头）' };
+  }
+
+  const body = trimmed.slice(matchedPrefix.length);
   const dotIdx = body.indexOf('.');
   if (dotIdx !== 8 || body.indexOf('.', dotIdx + 1) !== -1) {
     return { ok: false, error: '存档码结构格式损坏' };
@@ -1144,6 +1672,25 @@ export function previewSaveCode(code: string): SaveCodePreviewResult {
     return { ok: false, error: '存档码内部 JSON 解析失败' };
   }
 
+  if (matchedPrefix === SAVE_CODE_PREFIX) {
+    if (!rawParsed || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) {
+      return { ok: false, error: '存档码字段缺失或校验无效' };
+    }
+    const rawRec = rawParsed as Record<string, unknown>;
+    const hasValidSchema = rawRec.schemaVersion === CURRENT_SAVE_VERSION;
+    const hasValidGachaRng =
+      typeof rawRec.gachaRngState === 'number' &&
+      Number.isFinite(rawRec.gachaRngState) &&
+      (rawRec.gachaRngState >>> 0) !== 0;
+    const hasValidMetaRng =
+      typeof rawRec.metaRngState === 'number' &&
+      Number.isFinite(rawRec.metaRngState) &&
+      (rawRec.metaRngState >>> 0) !== 0;
+    if (!hasValidSchema || !hasValidGachaRng || !hasValidMetaRng) {
+      return { ok: false, error: '存档码字段缺失或校验无效' };
+    }
+  }
+
   const migrated = migrateSaveToLatest(rawParsed);
   if (!migrated.ok) {
     return { ok: false, error: migrated.error ?? '存档数据结构无效' };
@@ -1168,3 +1715,5 @@ export function previewSaveCode(code: string): SaveCodePreviewResult {
     },
   };
 }
+
+export const importSaveCode = previewSaveCode;

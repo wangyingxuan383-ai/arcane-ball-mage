@@ -1,8 +1,14 @@
+import { Preferences } from '@capacitor/preferences';
 import { ALL_PET_IDS, getChapterById } from '../core/catalog';
 import type {
+  BattleMode,
   CombatRunState,
+  DailyBountyBossId,
+  DailyBountyTier,
+  DamageSourceKey,
   GearSetId,
   MageHeroId,
+  MonsterEntity,
   PetId,
   RelicGearId,
   SimBall,
@@ -17,6 +23,16 @@ import {
 
 export const AUTOSAVE_RUN_KEY = 'arcane_ball_mage_autosave_run_v1';
 
+const VALID_DAILY_BOUNTY_IDS: readonly DailyBountyBossId[] = [
+  'bounty_frost_dragon',
+  'bounty_ember_minotaur',
+  'bounty_storm_golem',
+  'bounty_shadow_lich',
+  'bounty_astral_pharaoh',
+];
+
+const VALID_DAILY_BOUNTY_TIERS: readonly DailyBountyTier[] = [1, 2, 3];
+
 export interface SerializedBall extends Omit<SimBall, 'piercedIds'> {
   piercedIds: string[];
 }
@@ -25,11 +41,60 @@ export interface SerializedRunState extends Omit<CombatRunState, 'balls'> {
   balls: SerializedBall[];
 }
 
-export function loadAutoSavedRun(): CombatRunState | null {
+function getSafeLocalStorage(): Storage | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(AUTOSAVE_RUN_KEY);
-    if (!raw) return null;
+    const ls = window.localStorage;
+    if (
+      ls &&
+      typeof ls.getItem === 'function' &&
+      typeof ls.setItem === 'function' &&
+      typeof ls.removeItem === 'function'
+    ) {
+      return ls;
+    }
+  } catch {
+    // Ignore SecurityError in restricted WebViews
+  }
+  return null;
+}
+
+function sanitizeDamageBreakdown(
+  raw: unknown,
+): Partial<Record<DamageSourceKey, number>> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const out: Partial<Record<DamageSourceKey, number>> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      out[k as DamageSourceKey] = v;
+    }
+  }
+  return out;
+}
+
+function sanitizeMonsterCheckpoint(m: MonsterEntity): MonsterEntity {
+  const sanitized: MonsterEntity = { ...m };
+  if (typeof m.paralyzedTurns === 'number' && Number.isFinite(m.paralyzedTurns)) {
+    sanitized.paralyzedTurns = Math.max(0, Math.floor(m.paralyzedTurns));
+  } else {
+    delete sanitized.paralyzedTurns;
+  }
+  if (
+    typeof m.bossFreezeResistTurns === 'number' &&
+    Number.isFinite(m.bossFreezeResistTurns)
+  ) {
+    sanitized.bossFreezeResistTurns = Math.max(0, Math.floor(m.bossFreezeResistTurns));
+  } else {
+    delete sanitized.bossFreezeResistTurns;
+  }
+  return sanitized;
+}
+
+export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
+  if (!raw) return null;
+  try {
     const parsed = JSON.parse(raw) as Partial<SerializedRunState>;
     if (
       !parsed ||
@@ -88,6 +153,10 @@ export function loadAutoSavedRun(): CombatRunState | null {
         }))
       : [];
 
+    const hydratedMonsters: MonsterEntity[] = parsed.monsters.map((m) =>
+      sanitizeMonsterCheckpoint(m),
+    );
+
     const resolvedMageId: MageHeroId =
       parsed.activeMageId && ALL_MAGE_IDS.includes(parsed.activeMageId)
         ? parsed.activeMageId
@@ -136,12 +205,65 @@ export function loadAutoSavedRun(): CombatRunState | null {
             ? parsed.activePetId
             : 'ice_dragon';
 
+    const resolvedMode: BattleMode =
+      parsed.mode === 'daily_bounty' ||
+      parsed.mode === 'endless_tower' ||
+      parsed.mode === 'campaign'
+        ? parsed.mode
+        : parsed.chapterId === 0
+          ? 'endless_tower'
+          : 'campaign';
+
+    const dailyBountyId: DailyBountyBossId | undefined =
+      typeof parsed.dailyBountyId === 'string' &&
+      VALID_DAILY_BOUNTY_IDS.includes(parsed.dailyBountyId as DailyBountyBossId)
+        ? (parsed.dailyBountyId as DailyBountyBossId)
+        : undefined;
+
+    const dailyBountyTier: DailyBountyTier | undefined =
+      typeof parsed.dailyBountyTier === 'number' &&
+      VALID_DAILY_BOUNTY_TIERS.includes(parsed.dailyBountyTier as DailyBountyTier)
+        ? (parsed.dailyBountyTier as DailyBountyTier)
+        : undefined;
+
+    const dailyBountyDayKey: string | undefined =
+      typeof parsed.dailyBountyDayKey === 'string' && parsed.dailyBountyDayKey.trim().length > 0
+        ? parsed.dailyBountyDayKey.trim()
+        : undefined;
+
+    const tacticalStepsLeft =
+      typeof parsed.tacticalStepsLeft === 'number' && Number.isFinite(parsed.tacticalStepsLeft)
+        ? Math.max(0, Math.floor(parsed.tacticalStepsLeft))
+        : parsed.phase === 'aiming'
+          ? 1
+          : 0;
+
+    const damageBreakdown = sanitizeDamageBreakdown(parsed.damageBreakdown) ?? {};
+
+    const turnShieldRatio =
+      typeof parsed.turnShieldRatio === 'number' && Number.isFinite(parsed.turnShieldRatio)
+        ? Math.max(0, parsed.turnShieldRatio)
+        : parsed.hasTurnShield
+          ? 0.12
+          : 0;
+
+    const vampireHealStacks =
+      typeof parsed.vampireHealStacks === 'number' && Number.isFinite(parsed.vampireHealStacks)
+        ? Math.max(0, Math.floor(parsed.vampireHealStacks))
+        : parsed.vampireComboHeal
+          ? 1
+          : 0;
+
     return {
       ...(parsed as SerializedRunState),
-      mode: parsed.mode ?? (parsed.chapterId === 0 ? 'endless_tower' : 'campaign'),
+      mode: resolvedMode,
+      dailyBountyId,
+      dailyBountyTier,
+      dailyBountyDayKey,
       realmId: parsed.realmId ?? chapterCfg.realmId,
       modifierId: parsed.modifierId ?? chapterCfg.modifierId,
       maxWaves: parsed.maxWaves ?? chapterCfg.maxWaves,
+      monsters: hydratedMonsters,
       props: Array.isArray(parsed.props)
         ? parsed.props.map((p) => ({
             ...p,
@@ -156,6 +278,7 @@ export function loadAutoSavedRun(): CombatRunState | null {
       wallBounceBonus: typeof parsed.wallBounceBonus === 'number' ? parsed.wallBounceBonus : 0,
       bossDamageBonus: typeof parsed.bossDamageBonus === 'number' ? parsed.bossDamageBonus : 0,
       vampireComboHeal: Boolean(parsed.vampireComboHeal),
+      vampireHealStacks,
       manaOnKillBonus: typeof parsed.manaOnKillBonus === 'number' ? parsed.manaOnKillBonus : 0,
       robeWaveHealRatio:
         typeof parsed.robeWaveHealRatio === 'number' ? parsed.robeWaveHealRatio : 0,
@@ -258,6 +381,9 @@ export function loadAutoSavedRun(): CombatRunState | null {
       userSpeedScale: parsed.userSpeedScale === 2 ? 2 : 1,
       pendingArcaneEvent: parsed.pendingArcaneEvent ?? null,
       lastDamageCause: parsed.lastDamageCause,
+      tacticalStepsLeft,
+      damageBreakdown,
+      turnShieldRatio,
       balls: hydratedBalls,
       events: [],
     };
@@ -266,15 +392,82 @@ export function loadAutoSavedRun(): CombatRunState | null {
   }
 }
 
-export function persistAutoSavedRun(run: CombatRunState | null): void {
-  if (typeof window === 'undefined') return;
+export function loadAutoSavedRun(): CombatRunState | null {
+  const ls = getSafeLocalStorage();
+  if (!ls) return null;
   try {
-    if (!run || run.heroHp <= 0) {
-      window.localStorage.removeItem(AUTOSAVE_RUN_KEY);
-      return;
+    const raw = ls.getItem(AUTOSAVE_RUN_KEY);
+    if (!raw) return null;
+    return parseAutoSavedRunJson(raw);
+  } catch {
+    return null;
+  }
+}
+
+function clearNativeCheckpointMirror(): void {
+  try {
+    if (typeof Preferences?.remove === 'function') {
+      void Promise.resolve(Preferences.remove({ key: AUTOSAVE_RUN_KEY })).catch(() => {});
     }
+  } catch {
+    // Ignore plugin errors in pure Node/test environments
+  }
+}
+
+function writeNativeCheckpointMirror(serialized: string): void {
+  try {
+    if (typeof Preferences?.set === 'function') {
+      void Promise.resolve(
+        Preferences.set({ key: AUTOSAVE_RUN_KEY, value: serialized }),
+      ).catch(() => {});
+    }
+  } catch {
+    // Ignore plugin errors in pure Node/test environments
+  }
+}
+
+export function persistAutoSavedRun(run: CombatRunState | null): void {
+  const ls = getSafeLocalStorage();
+  const isTerminalOrDead =
+    !run ||
+    run.heroHp <= 0 ||
+    run.phase === 'defeat_climax' ||
+    run.phase === 'defeat_screen' ||
+    run.phase === 'victory_ceremony' ||
+    run.phase === 'boss_death_climax';
+
+  if (isTerminalOrDead) {
+    if (ls) {
+      try {
+        ls.removeItem(AUTOSAVE_RUN_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    clearNativeCheckpointMirror();
+    return;
+  }
+
+  try {
     const serializable: SerializedRunState = {
       ...run,
+      dailyBountyId: run.dailyBountyId,
+      dailyBountyTier: run.dailyBountyTier,
+      dailyBountyDayKey: run.dailyBountyDayKey,
+      tacticalStepsLeft:
+        typeof run.tacticalStepsLeft === 'number' && Number.isFinite(run.tacticalStepsLeft)
+          ? Math.max(0, Math.floor(run.tacticalStepsLeft))
+          : undefined,
+      damageBreakdown: sanitizeDamageBreakdown(run.damageBreakdown),
+      turnShieldRatio:
+        typeof run.turnShieldRatio === 'number' && Number.isFinite(run.turnShieldRatio)
+          ? run.turnShieldRatio
+          : undefined,
+      vampireHealStacks:
+        typeof run.vampireHealStacks === 'number' && Number.isFinite(run.vampireHealStacks)
+          ? Math.max(0, Math.floor(run.vampireHealStacks))
+          : undefined,
+      monsters: run.monsters.map((m) => sanitizeMonsterCheckpoint(m)),
       balls: run.balls.map((b) => ({
         ...b,
         piercedIds: Array.from(b.piercedIds),
@@ -296,8 +489,70 @@ export function persistAutoSavedRun(run: CombatRunState | null): void {
       })),
       events: [],
     };
-    window.localStorage.setItem(AUTOSAVE_RUN_KEY, JSON.stringify(serializable));
+    const serialized = JSON.stringify(serializable);
+    if (ls) {
+      try {
+        ls.setItem(AUTOSAVE_RUN_KEY, serialized);
+      } catch {
+        // Ignore quota errors in restricted WebViews
+      }
+    }
+    writeNativeCheckpointMirror(serialized);
   } catch {
-    // Ignore storage errors in restricted contexts
+    // Ignore serialization errors
+  }
+}
+
+export async function hydrateCheckpointFromNativePreferences(): Promise<CombatRunState | null> {
+  const ls = getSafeLocalStorage();
+  let preAwaitLocal: string | null = null;
+  if (ls) {
+    try {
+      preAwaitLocal = ls.getItem(AUTOSAVE_RUN_KEY);
+    } catch {
+      preAwaitLocal = null;
+    }
+  }
+
+  // If localStorage already holds a valid checkpoint, do not overwrite it
+  if (preAwaitLocal && parseAutoSavedRunJson(preAwaitLocal) !== null) {
+    return null;
+  }
+
+  try {
+    if (typeof Preferences?.get !== 'function') {
+      return null;
+    }
+    const { value } = await Preferences.get({ key: AUTOSAVE_RUN_KEY });
+    if (!value) {
+      return null;
+    }
+
+    // Abort if localStorage changed while awaiting native Preferences
+    if (ls) {
+      try {
+        if (ls.getItem(AUTOSAVE_RUN_KEY) !== preAwaitLocal) {
+          return null;
+        }
+      } catch {
+        // Ignore read error
+      }
+    }
+
+    const hydrated = parseAutoSavedRunJson(value);
+    if (!hydrated) {
+      return null;
+    }
+
+    if (ls) {
+      try {
+        ls.setItem(AUTOSAVE_RUN_KEY, value);
+      } catch {
+        // Ignore quota error
+      }
+    }
+    return hydrated;
+  } catch {
+    return null;
   }
 }

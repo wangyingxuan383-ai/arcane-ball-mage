@@ -3,6 +3,8 @@ import {
   BOARD,
   type BoardPropEntity,
   type CombatRunState,
+  type DamageSourceKey,
+  MAX_PET_LEVEL,
   type MonsterEntity,
   type MonsterKind,
   type SimBall,
@@ -10,7 +12,7 @@ import {
   type WorldLootDrop,
   gridCellCenter,
 } from '../contracts';
-import { computeMageSchoolVsBossMultiplier } from '../mageArsenalCatalog';
+import { computeMageSchoolVsBossMultiplier, getDailyBountyById } from '../mageArsenalCatalog';
 import {
   BALL_SPEED,
   BASELINE_HERO_ATK,
@@ -33,6 +35,7 @@ import {
   isWithinTileRadius,
   nextRandom,
   pureHash,
+  recordDamageAttribution,
   rectsOverlap,
   redirectSniperBall,
 } from './engineTypesAndState';
@@ -59,14 +62,44 @@ export function applyFreezeToMonster(
   turns: number,
   bypassFrostArmor = false,
   suppressOverload = false,
+  pierceBossResist = false,
+  resistAttributionSource: DamageSourceKey = 'ice',
 ): boolean {
   if (target.hp <= 0) return false;
   if (target.frostArmorActive && !bypassFrostArmor) {
     target.frostArmorActive = false;
     return false;
   }
-  target.frozenTurns = Math.max(target.frozenTurns, turns);
   const c = gridCellCenter(target.col, target.row, target.gridW, target.gridH);
+  if (target.isBoss && (target.bossFreezeResistTurns ?? 0) > 0) {
+    if (!pierceBossResist || (target.bossFreezeResistTurns ?? 0) >= 2) {
+      shredBossBreakGauge(state, target, 8, 1);
+      const shatterBonusDmg = Math.max(
+        1,
+        Math.round(0.42 * state.baseBallAtk * state.atkMultiplier),
+      );
+      damageMonster(state, target, shatterBonusDmg, {
+        hitX: c.x,
+        hitY: c.y,
+        skipSchoolCounter: true,
+        attributionSource: resistAttributionSource,
+      });
+      return false;
+    }
+    target.frozenTurns = Math.max(target.frozenTurns, 1);
+    target.bossFreezeResistTurns = 3;
+    state.events.push({
+      type: 'monster_frozen',
+      monsterId: target.id,
+      x: c.x,
+      y: c.y,
+    });
+    return true;
+  }
+  target.frozenTurns = Math.max(target.frozenTurns, turns);
+  if (target.isBoss) {
+    target.bossFreezeResistTurns = 2;
+  }
   state.events.push({
     type: 'monster_frozen',
     monsterId: target.id,
@@ -105,10 +138,23 @@ export function shredBossBreakGauge(
       : 1;
   const overdriveMult =
     hasKeystone(state, 'keystone_overdrive') && state.flightElapsedMs >= 3200 ? 2.0 : 1;
+  let bountyBreakMult = 1;
+  if (state.mode === 'daily_bounty' && state.dailyBountyId) {
+    const bounty = getDailyBountyById(state.dailyBountyId);
+    if (state.activeMageId === bounty.featuredMageId) {
+      bountyBreakMult = 1.5;
+    }
+  }
   const effectiveExtraMult = isSpecialShred && extraMult === 1.0 ? 2.0 : extraMult;
 
   const totalShred =
-    baseShred * effectiveExtraMult * statMult * hammerMult * warderMult * overdriveMult;
+    baseShred *
+    effectiveExtraMult *
+    statMult *
+    hammerMult *
+    warderMult *
+    overdriveMult *
+    bountyBreakMult;
   monster.breakGauge = Math.max(0, Number((monster.breakGauge - totalShred).toFixed(2)));
 
   if (monster.breakGauge <= 0) {
@@ -239,7 +285,13 @@ export function recordInfernoBlastAndMaybeFissure(state: CombatRunState): void {
     );
     for (const t of targets) {
       shredBossBreakGauge(state, t, 10, 1);
-      damageMonster(state, t, fissureDmg, { hitX: tc.x, hitY: tc.y, heavyHit: true, isAoE: true });
+      damageMonster(state, t, fissureDmg, {
+        hitX: tc.x,
+        hitY: tc.y,
+        heavyHit: true,
+        isAoE: true,
+        attributionSource: 'relic_proc',
+      });
     }
   } finally {
     counters.infernoMeteorGuard = false;
@@ -308,7 +360,7 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
   const petSide = state.heroX > BOARD.right - 84 ? -1 : 1;
   const startX = state.heroX + petSide * 56;
   const startY = BOARD.heroY - 18;
-  const petLv = Math.max(1, state.petLevel || 1);
+  const petLv = Math.max(1, Math.min(MAX_PET_LEVEL, state.petLevel || 1));
   const petLevelMult = 1 + (petLv - 1) * 0.06;
   const unitAtk = state.baseBallAtk * state.atkMultiplier * petLevelMult;
 
@@ -346,9 +398,15 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
       const dmg = Math.max(1, Math.round(1.8 * unitAtk));
       for (const t of targets) {
         const tc = gridCellCenter(t.col, t.row, t.gridW, t.gridH);
-        damageMonster(state, t, dmg, { hitX: tc.x, hitY: tc.y, dirX: 0, dirY: -1 });
+        damageMonster(state, t, dmg, {
+          hitX: tc.x,
+          hitY: tc.y,
+          dirX: 0,
+          dirY: -1,
+          attributionSource: 'companion_pet',
+        });
         if (t.hp > 0) {
-          applyFreezeToMonster(state, t, 1);
+          applyFreezeToMonster(state, t, 1, false, false, false, 'companion_pet');
         }
       }
       break;
@@ -407,7 +465,12 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
         }
         t.burnTurns = Math.max(t.burnTurns, burnDur);
         t.burnTickDmg = Math.max(t.burnTickDmg, burnDot);
-        damageMonster(state, t, blastDmg, { heavyHit: true, isFireDamage: true, isAoE: true });
+        damageMonster(state, t, blastDmg, {
+          heavyHit: true,
+          isFireDamage: true,
+          isAoE: true,
+          attributionSource: 'companion_pet',
+        });
       }
       if (petLv >= 10) {
         for (const m of state.monsters) {
@@ -474,10 +537,12 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
       if (petLv >= 5) {
         bestTarget.superconductTurns = Math.max(bestTarget.superconductTurns ?? 0, 2);
       }
+      bestTarget.paralyzedTurns = Math.max(bestTarget.paralyzedTurns ?? 0, 2);
       damageMonster(state, bestTarget, strikeDmg, {
         hitX: tc.x,
         hitY: tc.y,
         heavyHit: true,
+        attributionSource: 'companion_pet',
       });
 
       if (petLv >= 5) {
@@ -491,9 +556,11 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
           );
           chainPts.push(sc);
           secondary.superconductTurns = Math.max(secondary.superconductTurns ?? 0, 2);
+          secondary.paralyzedTurns = Math.max(secondary.paralyzedTurns ?? 0, 2);
           damageMonster(state, secondary, Math.max(1, Math.round(1.8 * unitAtk)), {
             hitX: sc.x,
             hitY: sc.y,
+            attributionSource: 'companion_pet',
           });
         }
       }
@@ -564,7 +631,11 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
       }
 
       const zapDmg = Math.max(1, Math.round(1.5 * unitAtk));
-      damageMonster(state, closest, zapDmg, { hitX: tc.x, hitY: tc.y });
+      damageMonster(state, closest, zapDmg, {
+        hitX: tc.x,
+        hitY: tc.y,
+        attributionSource: 'companion_pet',
+      });
       break;
     }
   }
@@ -806,10 +877,12 @@ export function emitClockworkOverloadArc(state: CombatRunState, source: MonsterE
       targetDmg = Math.round(targetDmg * 1.5);
     }
     shredBossBreakGauge(state, other, 4, 1);
+    other.paralyzedTurns = Math.max(other.paralyzedTurns ?? 0, 2);
     damageMonster(state, other, applyFrostCrownIfFrozen(state, other, targetDmg), {
       hitX: oc.x,
       hitY: oc.y,
       skipSchoolCounter: true,
+      attributionSource: 'reaction_superconduct',
     });
   }
   state.events.push({
@@ -842,19 +915,30 @@ export function damageMonster(
     return;
   }
 
-  // Apply mage elemental school multiplier vs bosses (skipped in Ch.1 ★1 arcane_apprentice to preserve baseline damage tests)
+  // Apply mage elemental school multiplier vs bosses (1.45x featured counter in daily_bounty, 1.25x standard counter)
   let schoolMult = 1.0;
   if (!opts.skipSchoolCounter && (monster.isBoss || monster.isMiniBoss)) {
-    const enableSchoolCounter =
-      state.mode === 'endless_tower' ||
-      state.chapterId >= 2 ||
-      (state.mageStars ?? 1) > 1 ||
-      state.activeMageId !== 'arcane_apprentice';
-    if (enableSchoolCounter) {
-      schoolMult = computeMageSchoolVsBossMultiplier(
-        state.activeMageId ?? 'arcane_apprentice',
-        monster.kind,
-      );
+    if (state.mode === 'daily_bounty' && state.dailyBountyId) {
+      const bounty = getDailyBountyById(state.dailyBountyId);
+      schoolMult =
+        state.activeMageId === bounty.featuredMageId
+          ? 1.45
+          : computeMageSchoolVsBossMultiplier(
+              state.activeMageId ?? 'arcane_apprentice',
+              monster.kind,
+            );
+    } else {
+      const enableSchoolCounter =
+        state.mode === 'endless_tower' ||
+        state.chapterId >= 2 ||
+        (state.mageStars ?? 1) > 1 ||
+        state.activeMageId !== 'arcane_apprentice';
+      if (enableSchoolCounter) {
+        schoolMult = computeMageSchoolVsBossMultiplier(
+          state.activeMageId ?? 'arcane_apprentice',
+          monster.kind,
+        );
+      }
     }
   }
   const isSchoolCounter = schoolMult > 1.0;
@@ -893,18 +977,36 @@ export function damageMonster(
         treantFireVulnMult,
     ),
   );
-  const willKill = monster.hp - damage <= 0;
+  const prevMonsterHp = monster.hp;
+  const willKill = prevMonsterHp - damage <= 0;
 
-  monster.hp = Math.max(0, monster.hp - damage);
+  monster.hp = Math.max(0, prevMonsterHp - damage);
+  const positiveHpDealt = Math.max(0, prevMonsterHp - monster.hp);
+  if (positiveHpDealt > 0) {
+    const sourceKey: DamageSourceKey =
+      opts.attributionSource ?? (opts.fromUltimate ? 'mage_ultimate' : 'normal');
+    if (opts.meltReactionShare && opts.meltReactionShare > 0 && opts.meltReactionShare < 1) {
+      const meltAmt = Math.max(1, Math.round(positiveHpDealt * opts.meltReactionShare));
+      const baseAmt = Math.max(0, positiveHpDealt - meltAmt);
+      if (baseAmt > 0) {
+        recordDamageAttribution(state, sourceKey, baseAmt);
+      }
+      recordDamageAttribution(state, 'reaction_melt', meltAmt);
+    } else {
+      recordDamageAttribution(state, sourceKey, positiveHpDealt);
+    }
+  }
+
   state.combo += 1;
   if (state.combo > state.maxCombo) {
     state.maxCombo = state.combo;
   }
   state.lastComboHitMs = state.flightElapsedMs;
 
-  // vampireComboHeal heals 3% max HP every 25 combo hits
-  if (state.vampireComboHeal && state.combo > 0 && state.combo % 25 === 0 && state.heroHp > 0) {
-    const rawHeal = Math.max(1, Math.round(state.heroMaxHp * 0.03));
+  // Stackable vampireHealStacks heals 3% max HP per stack every 16 combo hits
+  const vampStacks = state.vampireHealStacks ?? (state.vampireComboHeal ? 1 : 0);
+  if (vampStacks > 0 && state.combo > 0 && state.combo % 16 === 0 && state.heroHp > 0) {
+    const rawHeal = Math.max(1, Math.round(state.heroMaxHp * 0.03 * vampStacks));
     const actualHeal = Math.min(state.heroMaxHp - state.heroHp, rawHeal);
     if (actualHeal > 0) {
       state.heroHp += actualHeal;
@@ -916,14 +1018,16 @@ export function damageMonster(
     }
   }
 
-  // relic_ring_ouroboros strikes for 110% ATK and grants +6 mana every 15 combo hits
+  // relic_ring_ouroboros strikes for 110% ATK every 15 combo hits and grants +6 mana (up to 4 mana procs/turn)
   if (
     hasRelicGear(state, 'relic_ring_ouroboros') &&
     state.combo > 0 &&
     state.combo % 15 === 0 &&
     !opts.skipSchoolCounter
   ) {
-    addManaCharge(state, 6);
+    if (state.combo <= 60) {
+      addManaCharge(state, 6);
+    }
     const aliveTarget =
       (monster.hp > 0 ? monster : null) ?? state.monsters.find((m) => m.hp > 0) ?? null;
     if (aliveTarget) {
@@ -942,6 +1046,7 @@ export function damageMonster(
         hitX: ac.x,
         hitY: ac.y,
         skipSchoolCounter: true,
+        attributionSource: 'relic_proc',
       });
     }
   }
@@ -977,6 +1082,7 @@ export function damageMonster(
         hitX: tc.x,
         hitY: tc.y,
         skipSchoolCounter: true,
+        attributionSource: 'relic_proc',
       });
     }
   }
@@ -1076,7 +1182,7 @@ function handleMonsterDeath(
   state.monstersKilled += 1;
 
   const mageKillManaAdd =
-    state.activeMageId === 'arcane_apprentice' && (state.mageStars ?? 1) >= 4 ? 4 : 0;
+    state.activeMageId === 'arcane_apprentice' && (state.mageStars ?? 1) >= 4 ? 5 : 0;
   const baseManaDelta =
     (dead.isBoss ? 50 : dead.isMiniBoss ? 30 : 12) +
     (state.manaOnKillBonus || 0) +
@@ -1095,7 +1201,8 @@ function handleMonsterDeath(
   grantMonsterLootAndXp(state, dead);
 
   // Drop unowned run relics on boss/mini-boss kills (guaranteed) or elite kills (45% base, 75% with gold_slime Lv.10)
-  const allowRelicDrops = state.mode === 'endless_tower' || state.chapterId >= 2;
+  const allowRelicDrops =
+    state.mode === 'endless_tower' || state.mode === 'daily_bounty' || state.chapterId >= 2;
   if (allowRelicDrops && (dead.isBoss || dead.isMiniBoss || dead.isElite)) {
     const eliteRelicChance =
       state.activePetId === 'gold_slime' && state.petLevel >= 10 ? 0.75 : 0.45;
@@ -1177,7 +1284,11 @@ function handleMonsterDeath(
       (m) => m.hp > 0 && isWithinTileRadius(dead, m, 1),
     );
     for (const target of frostNeighbors) {
-      damageMonster(state, target, shatterDmg, { heavyHit: true, isAoE: true });
+      damageMonster(state, target, shatterDmg, {
+        heavyHit: true,
+        isAoE: true,
+        attributionSource: 'mage_ultimate',
+      });
     }
   }
 
@@ -1195,7 +1306,12 @@ function handleMonsterDeath(
       (m) => m.hp > 0 && isWithinTileRadius(dead, m, 1),
     );
     for (const target of burnNeighbors) {
-      damageMonster(state, target, tinderDmg, { heavyHit: true, isFireDamage: true, isAoE: true });
+      damageMonster(state, target, tinderDmg, {
+        heavyHit: true,
+        isFireDamage: true,
+        isAoE: true,
+        attributionSource: 'relic_proc',
+      });
     }
     let nearest: MonsterEntity | null = null;
     let bestDist = Infinity;
@@ -1385,6 +1501,7 @@ function handleMonsterDeath(
         isFireDamage: true,
         isAoE: true,
         skipSchoolCounter: true,
+        attributionSource: 'board_prop',
       });
     }
   } else if (state.hasDeathBlast) {
@@ -1398,7 +1515,11 @@ function handleMonsterDeath(
     });
     const neighbors = state.monsters.filter((m) => m.hp > 0 && isWithinTileRadius(dead, m, 1));
     for (const target of neighbors) {
-      damageMonster(state, target, novaDmg, { heavyHit: true, isAoE: true });
+      damageMonster(state, target, novaDmg, {
+        heavyHit: true,
+        isAoE: true,
+        attributionSource: 'relic_proc',
+      });
     }
   }
 }
@@ -1454,6 +1575,7 @@ export function detonatePowderKeg(state: CombatRunState, prop: BoardPropEntity):
       heavyHit: true,
       isFireDamage: true,
       isAoE: true,
+      attributionSource: 'board_prop',
     });
   }
 
@@ -1493,6 +1615,7 @@ export function resolveMonsterFootprintProps(
           dirY: -1,
           heavyHit: true,
           skipSchoolCounter: true,
+          attributionSource: 'board_prop',
         });
       }
       continue;
@@ -1643,6 +1766,7 @@ export function resolvePropCollision(
         hitX: mc.x,
         hitY: mc.y,
         skipSchoolCounter: true,
+        attributionSource: 'board_prop',
       });
     }
 
@@ -1692,6 +1816,7 @@ export function resolvePropCollision(
           dirX: 1,
           dirY: 0,
           skipSchoolCounter: true,
+          attributionSource: 'board_prop',
         },
       );
     }
@@ -1746,6 +1871,7 @@ export function resolvePropCollision(
           dirX: 0,
           dirY: -1,
           skipSchoolCounter: true,
+          attributionSource: 'board_prop',
         });
       }
     }
@@ -1777,10 +1903,12 @@ export function resolvePropCollision(
           targetDmg = Math.round(targetDmg * 1.5);
         }
         shredBossBreakGauge(state, item.m, 6, 1);
+        item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);
         damageMonster(state, item.m, applyFrostCrownIfFrozen(state, item.m, targetDmg), {
           hitX: item.mc.x,
           hitY: item.mc.y,
           skipSchoolCounter: true,
+          attributionSource: 'board_prop',
         });
         if (item.m.hp > 0 && item.m.kind === 'clockwork_automaton') {
           emitClockworkOverloadArc(state, item.m);

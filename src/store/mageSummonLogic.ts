@@ -4,15 +4,20 @@ import {
   PET_META,
   TALENT_META,
   getChapterById,
+  getChapterWaveChestReward,
   getGearIconPath,
 } from '../core/catalog';
 import { CODEX_ENTRY_MAP } from '../core/codexCatalog';
 import {
   type CombatRunState,
+  type DailyBountyPersistenceState,
+  type DailyBountyTier,
   GEAR_TIER_MAX_LEVEL,
   type GearItemData,
   type GearSlotId,
   MAX_INVENTORY_CAPACITY,
+  MAX_PARAGON_LEVEL,
+  MAX_PET_LEVEL,
   type MageHeroId,
   type OwnedMageState,
   type PersistentSave,
@@ -36,18 +41,47 @@ import {
   type SummonBannerDef,
   TALENT_BRANCH_META,
   computeMageLevelUpCost,
+  getDailyBountyByDayKey,
+  getDailyBountyById,
+  getLocalDayKey,
 } from '../core/mageArsenalCatalog';
-import { makeGearUid } from './gearVaultLogic';
-import { buildDefaultMagesRecord, enrichGearItemIfNeeded } from './savePersistence';
+import {
+  insertGearDropIntoInventory,
+  makeGearUid,
+  rollScaledDropTier,
+  rollSeededGearDrop,
+} from './gearVaultLogic';
+import {
+  buildDefaultMagesRecord,
+  drawGachaRandom,
+  drawMetaRandom,
+  enrichGearItemIfNeeded,
+  normalizeGachaRngState,
+  normalizeMetaRngState,
+} from './savePersistence';
 import {
   ALL_GEAR_SLOTS,
   HARD_PITY_CAP,
+  PATROL_MIN_CLAIM_MINUTES,
+  QUICK_PATROL_DAILY_LIMIT,
+  QUICK_PATROL_FREE_DAILY,
+  QUICK_PATROL_GEM_COST,
+  QUICK_PATROL_MINUTES,
   SINGLE_SUMMON_GEM_COST,
+  SWEEP_DAILY_LIMIT,
+  SWEEP_FREE_DAILY,
+  SWEEP_GEM_COST,
+  computePatrolRewardPreview,
+  computePatrolRewardsForMinutes,
   countMergeableTriplets,
   getBranchTotalLevels,
+  getGearSmeltReward,
   getGearUpgradeCost,
+  getParagonUpgradeCost,
   getPetUpgradeCost,
   getTalentUpgradeCost,
+  isParagonUnlocked,
+  isWaveMilestoneChestClaimable,
 } from './storeSelectorsAndBadges';
 
 export interface SettlementSummary {
@@ -57,6 +91,11 @@ export interface SettlementSummary {
   bonusCrystals: number;
   bonusScrolls?: number;
   mageShardsGained?: number;
+  targetShardMageId?: MageHeroId;
+  overflowEmbersGained?: number;
+  droppedGear?: GearItemData;
+  ascendCoresGained?: number;
+  isFirstClear?: boolean;
   totalGoldGain: number;
   totalGemGain: number;
   totalCrystalGain: number;
@@ -79,17 +118,132 @@ export interface SummonMutableContext {
   nextInventory: GearItemData[];
   nextDiscovered: Set<string>;
   pity: number;
+  rngState?: number;
+  gachaRngState?: number;
   hasEpicOrAboveInBatch: boolean;
   bonusGoldFromFullBag: number;
   bonusCrystalsFromFullBag: number;
+  bonusAscendCoresFromFullBag?: number;
+  pendingReforgeUid?: string;
 }
 
-function pickRandomFrom<T>(arr: readonly T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)]!;
+function drawCtxRandom(ctx: SummonMutableContext): number {
+  const holder = {
+    gachaRngState: ctx.gachaRngState,
+    metaRngState: ctx.rngState,
+  };
+  const u = drawGachaRandom(holder);
+  ctx.gachaRngState = holder.gachaRngState;
+  return u;
+}
+
+function pickSeededFrom<T>(ctx: SummonMutableContext, arr: readonly T[]): T {
+  const u = drawCtxRandom(ctx);
+  return arr[Math.floor(u * arr.length)]!;
+}
+
+function drawCtxEnrichSeed(ctx: SummonMutableContext): number {
+  return Math.floor(drawCtxRandom(ctx) * 0x7fffffff) + 1;
 }
 
 function lvOrZero(v: number | undefined): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+export function getRemainingShardsForFiveStars(mage: OwnedMageState): number {
+  if (mage.stars >= 5) {
+    return 0;
+  }
+  const meta = MAGE_HERO_META[mage.id];
+  let totalRequired = mage.unlocked ? 0 : (meta?.unlockShards ?? 0);
+  for (let s = mage.stars; s < 5; s += 1) {
+    totalRequired += MAGE_STAR_SHARD_COSTS[s as 1 | 2 | 3 | 4];
+  }
+  return Math.max(0, totalRequired - Math.max(0, mage.shards));
+}
+
+export function isMageAtFiveStarShardCap(mage: OwnedMageState): boolean {
+  return mage.stars >= 5 || getRemainingShardsForFiveStars(mage) <= 0;
+}
+
+export function grantMageShardsWithOverflow(
+  mages: Partial<Record<MageHeroId, OwnedMageState>>,
+  targetId: MageHeroId,
+  amount: number,
+): {
+  nextMages: Record<MageHeroId, OwnedMageState>;
+  shardsAdded: number;
+  overflowEmbers: number;
+} {
+  const fullMages: Record<MageHeroId, OwnedMageState> = {
+    ...buildDefaultMagesRecord(),
+    ...(mages as Record<MageHeroId, OwnedMageState>),
+  };
+  const safeAmount = Math.max(0, Math.floor(amount));
+  const cur = fullMages[targetId] ?? buildDefaultMagesRecord()[targetId];
+
+  if (cur.stars >= 5) {
+    const preOverflow = Math.max(0, cur.shards);
+    fullMages[targetId] = {
+      ...cur,
+      stars: 5,
+      shards: 0,
+    };
+    return {
+      nextMages: fullMages,
+      shardsAdded: 0,
+      overflowEmbers: preOverflow + safeAmount,
+    };
+  }
+
+  const remainingCapacity = getRemainingShardsForFiveStars(cur);
+  const shardsAdded = Math.min(safeAmount, remainingCapacity);
+  const overflowEmbers = Math.max(0, safeAmount - shardsAdded);
+
+  fullMages[targetId] = {
+    ...cur,
+    shards: Math.max(0, cur.shards) + shardsAdded,
+  };
+
+  return {
+    nextMages: fullMages,
+    shardsAdded,
+    overflowEmbers,
+  };
+}
+
+function selectSmartMageShardRecipient(
+  mages: Record<MageHeroId, OwnedMageState>,
+  preferredMageId: MageHeroId,
+  rngStateInput: number | undefined,
+): { targetMageId: MageHeroId; nextRngState: number } {
+  let rng = normalizeMetaRngState(rngStateInput);
+  const preferred = mages[preferredMageId];
+  if (preferred && !isMageAtFiveStarShardCap(preferred)) {
+    return { targetMageId: preferredMageId, nextRngState: rng };
+  }
+
+  const unlockedNonMax = ALL_MAGE_IDS.filter(
+    (id) => mages[id].unlocked && !isMageAtFiveStarShardCap(mages[id]),
+  );
+  if (unlockedNonMax.length > 0) {
+    const draw = drawMetaRandom(rng);
+    rng = draw.nextState;
+    const picked = unlockedNonMax[Math.floor(draw.u * unlockedNonMax.length)]!;
+    return { targetMageId: picked, nextRngState: rng };
+  }
+
+  const lockedNonMax = ALL_MAGE_IDS.filter(
+    (id) => !mages[id].unlocked && !isMageAtFiveStarShardCap(mages[id]),
+  );
+  if (lockedNonMax.length > 0) {
+    const draw = drawMetaRandom(rng);
+    rng = draw.nextState;
+    const picked = lockedNonMax[Math.floor(draw.u * lockedNonMax.length)]!;
+    return { targetMageId: picked, nextRngState: rng };
+  }
+
+  return { targetMageId: preferredMageId, nextRngState: rng };
 }
 
 const MYTHIC_MAGE_POOL = ALL_MAGE_IDS.filter((id) => MAGE_HERO_META[id].rarity === 5);
@@ -103,7 +257,7 @@ export function rollSingleSummon(
   const mythicChance =
     ctx.pity >= HARD_PITY_CAP ? 1.0 : ctx.pity >= 36 ? 0.045 + (ctx.pity - 35) * 0.055 : 0.045;
 
-  const u = Math.random();
+  const u = drawCtxRandom(ctx);
   let rarity: 3 | 4 | 5 = 3;
   if (u < mythicChance) {
     rarity = 5;
@@ -111,37 +265,45 @@ export function rollSingleSummon(
     rarity = 4;
   }
 
-  const { banner, nextMages, nextPets, nextInventory, nextDiscovered } = ctx;
+  const { banner, nextPets, nextInventory, nextDiscovered } = ctx;
 
   if (rarity === 5) {
     ctx.pity = 0;
     ctx.hasEpicOrAboveInBatch = true;
-    const isSparkFlip = Math.random() < 0.25;
+    const isSparkFlip = drawCtxRandom(ctx) < 0.25;
     const mageWeight =
       banner.id === 'banner_archmages' ? 0.68 : banner.id === 'banner_relics' ? 0.32 : 0.52;
 
-    if (Math.random() < mageWeight) {
+    if (drawCtxRandom(ctx) < mageWeight) {
       const upMages = banner.featuredMages.filter((id) => MAGE_HERO_META[id].rarity === 5);
       const pickedMageId =
-        upMages.length > 0 && Math.random() < 0.75
-          ? pickRandomFrom(upMages)
-          : pickRandomFrom(MYTHIC_MAGE_POOL);
+        upMages.length > 0 && drawCtxRandom(ctx) < 0.75
+          ? pickSeededFrom(ctx, upMages)
+          : pickSeededFrom(ctx, MYTHIC_MAGE_POOL);
       const meta = MAGE_HERO_META[pickedMageId];
-      const cur = nextMages[pickedMageId];
+      const cur = ctx.nextMages[pickedMageId];
       const isRateUp = banner.featuredMages.includes(pickedMageId);
       let isNew = false;
       let shardsGranted: number | undefined;
       let subLabel = `${meta.schoolLabel} · 新法师入队`;
+      let extraOverflowEmbers = 0;
 
       if (!cur.unlocked) {
         isNew = true;
-        nextMages[pickedMageId] = { ...cur, unlocked: true };
+        ctx.nextMages[pickedMageId] = { ...cur, unlocked: true };
       } else {
-        shardsGranted = 30;
-        nextMages[pickedMageId] = { ...cur, shards: cur.shards + 30 };
-        subLabel = '重复转化 · 魂晶 +30';
+        const shardRes = grantMageShardsWithOverflow(ctx.nextMages, pickedMageId, 30);
+        ctx.nextMages = shardRes.nextMages;
+        shardsGranted = shardRes.shardsAdded;
+        extraOverflowEmbers = shardRes.overflowEmbers;
+        subLabel =
+          shardRes.shardsAdded === 0
+            ? `满星转化余烬+${shardRes.overflowEmbers}`
+            : shardRes.overflowEmbers > 0
+              ? `魂晶+${shardRes.shardsAdded}·余烬+${shardRes.overflowEmbers}`
+              : '重复转化 · 魂晶 +30';
       }
-      const embersGranted = isNew ? 8 : 15;
+      const embersGranted = (isNew ? 8 : 15) + extraOverflowEmbers;
       nextDiscovered.add(`mage:${pickedMageId}`);
 
       return {
@@ -160,25 +322,69 @@ export function rollSingleSummon(
     }
 
     const pickedRelicId =
-      banner.featuredRelics.length > 0 && Math.random() < 0.75
-        ? pickRandomFrom(banner.featuredRelics)
-        : pickRandomFrom(ALL_RELIC_GEAR_IDS);
+      banner.featuredRelics.length > 0 && drawCtxRandom(ctx) < 0.75
+        ? pickSeededFrom(ctx, banner.featuredRelics)
+        : pickSeededFrom(ctx, ALL_RELIC_GEAR_IDS);
     const rMeta = RELIC_GEAR_META[pickedRelicId];
     const isRateUp = banner.featuredRelics.includes(pickedRelicId);
     const alreadyOwned =
       ctx.equipped[rMeta.slot]?.relicId === pickedRelicId ||
       nextInventory.some((g) => g.relicId === pickedRelicId);
 
-    const relicPiece = enrichGearItemIfNeeded({
-      uid: makeGearUid(`s_relic_${pickedRelicId}`),
-      slot: rMeta.slot,
-      tier: 4,
-      level: 1,
-      locked: true,
-      relicId: pickedRelicId,
-      setId: rMeta.defaultSetId,
-    });
-    nextInventory.unshift(relicPiece);
+    const relicPiece = enrichGearItemIfNeeded(
+      {
+        uid: makeGearUid(`s_relic_${pickedRelicId}`),
+        slot: rMeta.slot,
+        tier: 4,
+        level: 1,
+        locked: true,
+        relicId: pickedRelicId,
+        setId: rMeta.defaultSetId,
+      },
+      drawCtxEnrichSeed(ctx),
+    );
+
+    let subLabel = rMeta.morphTitle;
+    let canFitRelic = nextInventory.length < MAX_INVENTORY_CAPACITY;
+    while (nextInventory.length >= MAX_INVENTORY_CAPACITY) {
+      let bestSacIdx = -1;
+      for (let idx = 0; idx < nextInventory.length; idx += 1) {
+        const p = nextInventory[idx]!;
+        if (
+          p.locked ||
+          p.relicId ||
+          (ctx.pendingReforgeUid !== undefined && p.uid === ctx.pendingReforgeUid)
+        ) {
+          continue;
+        }
+        if (bestSacIdx < 0) {
+          bestSacIdx = idx;
+        } else {
+          const curBest = nextInventory[bestSacIdx]!;
+          if (p.tier < curBest.tier || (p.tier === curBest.tier && p.level < curBest.level)) {
+            bestSacIdx = idx;
+          }
+        }
+      }
+      if (bestSacIdx < 0) {
+        canFitRelic = false;
+        break;
+      }
+      const sacrificed = nextInventory.splice(bestSacIdx, 1)[0]!;
+      const rw = getGearSmeltReward(sacrificed);
+      ctx.bonusGoldFromFullBag += rw.gold;
+      ctx.bonusCrystalsFromFullBag += rw.crystals;
+      canFitRelic = nextInventory.length < MAX_INVENTORY_CAPACITY;
+    }
+
+    if (canFitRelic) {
+      nextInventory.unshift(relicPiece);
+    } else {
+      ctx.bonusGoldFromFullBag += 1200;
+      ctx.bonusCrystalsFromFullBag += 8;
+      ctx.bonusAscendCoresFromFullBag = (ctx.bonusAscendCoresFromFullBag ?? 0) + 1;
+      subLabel = '满仓转化 · 星核+1';
+    }
     nextDiscovered.add(`relic_gear:${pickedRelicId}`);
 
     return {
@@ -192,32 +398,40 @@ export function rollSingleSummon(
       isSparkFlip,
       embersGranted: 10,
       gearGranted: relicPiece,
-      subLabel: rMeta.morphTitle,
+      subLabel,
     };
   }
 
   if (rarity === 4) {
     ctx.hasEpicOrAboveInBatch = true;
-    const subRoll = Math.random();
+    const subRoll = drawCtxRandom(ctx);
     if (subRoll < 0.42) {
       const upEpics = banner.featuredMages.filter((id) => MAGE_HERO_META[id].rarity === 4);
       const pickedMageId =
-        upEpics.length > 0 && Math.random() < 0.72
-          ? pickRandomFrom(upEpics)
-          : pickRandomFrom(EPIC_MAGE_POOL);
+        upEpics.length > 0 && drawCtxRandom(ctx) < 0.72
+          ? pickSeededFrom(ctx, upEpics)
+          : pickSeededFrom(ctx, EPIC_MAGE_POOL);
       const meta = MAGE_HERO_META[pickedMageId];
-      const cur = nextMages[pickedMageId];
+      const cur = ctx.nextMages[pickedMageId];
       let isNew = false;
       let shardsGranted: number | undefined;
       let subLabel = `${meta.schoolLabel} · 新法师入队`;
+      let extraOverflowEmbers = 0;
 
       if (!cur.unlocked) {
         isNew = true;
-        nextMages[pickedMageId] = { ...cur, unlocked: true };
+        ctx.nextMages[pickedMageId] = { ...cur, unlocked: true };
       } else {
-        shardsGranted = 18;
-        nextMages[pickedMageId] = { ...cur, shards: cur.shards + 18 };
-        subLabel = '重复转化 · 魂晶 +18';
+        const shardRes = grantMageShardsWithOverflow(ctx.nextMages, pickedMageId, 18);
+        ctx.nextMages = shardRes.nextMages;
+        shardsGranted = shardRes.shardsAdded;
+        extraOverflowEmbers = shardRes.overflowEmbers;
+        subLabel =
+          shardRes.shardsAdded === 0
+            ? `满星转化余烬+${shardRes.overflowEmbers}`
+            : shardRes.overflowEmbers > 0
+              ? `魂晶+${shardRes.shardsAdded}·余烬+${shardRes.overflowEmbers}`
+              : '重复转化 · 魂晶 +18';
       }
       nextDiscovered.add(`mage:${pickedMageId}`);
 
@@ -229,22 +443,23 @@ export function rollSingleSummon(
         rarity: 4,
         isNew,
         isRateUp: banner.featuredMages.includes(pickedMageId),
-        isSparkFlip: Math.random() < 0.14,
+        isSparkFlip: drawCtxRandom(ctx) < 0.14,
         shardsGranted,
-        embersGranted: 4,
+        embersGranted: 4 + extraOverflowEmbers,
         subLabel,
       };
     }
 
     if (subRoll < 0.72) {
       const pickedPetId =
-        banner.featuredPets.length > 0 && Math.random() < 0.7
-          ? pickRandomFrom(banner.featuredPets)
-          : pickRandomFrom(ALL_PET_IDS);
+        banner.featuredPets.length > 0 && drawCtxRandom(ctx) < 0.7
+          ? pickSeededFrom(ctx, banner.featuredPets)
+          : pickSeededFrom(ctx, ALL_PET_IDS);
       const pMeta = PET_META[pickedPetId];
       const prevLv = nextPets[pickedPetId] ?? 0;
       const isNew = prevLv <= 0;
-      const nextLv = prevLv <= 0 ? 1 : prevLv + 1;
+      const isAtMaxCap = prevLv >= MAX_PET_LEVEL;
+      const nextLv = isNew ? 1 : isAtMaxCap ? MAX_PET_LEVEL : prevLv + 1;
       nextPets[pickedPetId] = nextLv;
       nextDiscovered.add(`pet:${pickedPetId}`);
 
@@ -258,18 +473,25 @@ export function rollSingleSummon(
         isRateUp: banner.featuredPets.includes(pickedPetId),
         isSparkFlip: false,
         petUpgradedTo: nextLv,
-        embersGranted: 4,
-        subLabel: isNew ? '新契约魔宠解锁' : `灵兽直升 Lv.${nextLv}`,
+        embersGranted: isAtMaxCap ? 4 + 12 : 4,
+        subLabel: isNew
+          ? '新契约魔宠解锁'
+          : isAtMaxCap
+            ? '满级转化余烬+12'
+            : `灵兽直升 Lv.${nextLv}`,
       };
     }
 
-    const slot = pickRandomFrom(ALL_GEAR_SLOTS);
-    const epicGear = enrichGearItemIfNeeded({
-      uid: makeGearUid(`summon_epic_${slot}`),
-      slot,
-      tier: 3,
-      level: 1,
-    });
+    const slot = pickSeededFrom(ctx, ALL_GEAR_SLOTS);
+    const epicGear = enrichGearItemIfNeeded(
+      {
+        uid: makeGearUid(`summon_epic_${slot}`),
+        slot,
+        tier: 3,
+        level: 1,
+      },
+      drawCtxEnrichSeed(ctx),
+    );
     const addedToBag = nextInventory.length < MAX_INVENTORY_CAPACITY;
     if (addedToBag) {
       nextInventory.unshift(epicGear);
@@ -295,15 +517,27 @@ export function rollSingleSummon(
     };
   }
 
-  if (Math.random() < 0.55) {
+  if (drawCtxRandom(ctx) < 0.55) {
     const targetMageId =
-      banner.featuredMages.length > 0 && Math.random() < 0.65
-        ? pickRandomFrom(banner.featuredMages)
-        : pickRandomFrom(ALL_MAGE_IDS);
+      banner.featuredMages.length > 0 && drawCtxRandom(ctx) < 0.65
+        ? pickSeededFrom(ctx, banner.featuredMages)
+        : pickSeededFrom(ctx, ALL_MAGE_IDS);
     const meta = MAGE_HERO_META[targetMageId];
-    const cur = nextMages[targetMageId];
     const shardAmt = 5;
-    nextMages[targetMageId] = { ...cur, shards: cur.shards + shardAmt };
+    const shardRes = grantMageShardsWithOverflow(ctx.nextMages, targetMageId, shardAmt);
+    ctx.nextMages = shardRes.nextMages;
+    const updatedMage = ctx.nextMages[targetMageId];
+
+    const subLabel =
+      shardRes.shardsAdded === 0
+        ? `满星转化余烬+${shardRes.overflowEmbers}`
+        : `当前 ${updatedMage.shards}/${
+            updatedMage.unlocked
+              ? updatedMage.stars < 5
+                ? MAGE_STAR_SHARD_COSTS[updatedMage.stars as 1 | 2 | 3 | 4]
+                : 'MAX'
+              : meta.unlockShards
+          }`;
 
     return {
       kind: 'mage',
@@ -314,19 +548,22 @@ export function rollSingleSummon(
       isNew: false,
       isRateUp: banner.featuredMages.includes(targetMageId),
       isSparkFlip: false,
-      shardsGranted: shardAmt,
-      embersGranted: 1,
-      subLabel: `当前 ${cur.shards + shardAmt}/${cur.unlocked ? (cur.stars < 5 ? MAGE_STAR_SHARD_COSTS[cur.stars as 1 | 2 | 3 | 4] : 'MAX') : meta.unlockShards}`,
+      shardsGranted: shardRes.shardsAdded,
+      embersGranted: 1 + shardRes.overflowEmbers,
+      subLabel,
     };
   }
 
-  const slot = pickRandomFrom(ALL_GEAR_SLOTS);
-  const rareGear = enrichGearItemIfNeeded({
-    uid: makeGearUid(`summon_rare_${slot}`),
-    slot,
-    tier: 2,
-    level: 1,
-  });
+  const slot = pickSeededFrom(ctx, ALL_GEAR_SLOTS);
+  const rareGear = enrichGearItemIfNeeded(
+    {
+      uid: makeGearUid(`summon_rare_${slot}`),
+      slot,
+      tier: 2,
+      level: 1,
+    },
+    drawCtxEnrichSeed(ctx),
+  );
   const addedToBag = nextInventory.length < MAX_INVENTORY_CAPACITY;
   if (addedToBag) {
     nextInventory.unshift(rareGear);
@@ -414,9 +651,13 @@ export function performSummonPull(
     nextInventory: [...save.inventory],
     nextDiscovered: new Set<string>(save.discoveredCodexIds ?? []),
     pity: save.pityCounter ?? 0,
+    rngState: normalizeMetaRngState(save.metaRngState),
+    gachaRngState: normalizeGachaRngState(save.gachaRngState, save.metaRngState),
     hasEpicOrAboveInBatch: false,
     bonusGoldFromFullBag: 0,
     bonusCrystalsFromFullBag: 0,
+    bonusAscendCoresFromFullBag: 0,
+    pendingReforgeUid: save.pendingReforgePreview?.targetUid,
   };
 
   let embersGain = 0;
@@ -439,8 +680,10 @@ export function performSummonPull(
 
   const nextSave: PersistentSave = {
     ...save,
+    gachaRngState: normalizeGachaRngState(ctx.gachaRngState, save.metaRngState),
     gold: save.gold + ctx.bonusGoldFromFullBag,
     crystals: save.crystals + ctx.bonusCrystalsFromFullBag,
+    relicAscendCores: (save.relicAscendCores ?? 0) + (ctx.bonusAscendCoresFromFullBag ?? 0),
     wishScrolls: availScrolls - scrollsSpent,
     gems: save.gems - gemsSpent,
     astralEmbers: (save.astralEmbers ?? 0) + embersGain,
@@ -464,6 +707,8 @@ export function performSummonPull(
     nextSave,
   };
 }
+
+export const performSummonPullState = performSummonPull;
 
 export function exchangeEmberShopState(
   save: PersistentSave,
@@ -495,32 +740,91 @@ export function exchangeEmberShopState(
       crystals: save.crystals + item.amount,
     };
     label = `兑换成功：秘术晶石 +${item.amount}`;
-  } else if (item.rewardKind === 'mage_shards' && item.targetMageId) {
-    const mages = { ...buildDefaultMagesRecord(), ...(save.mages ?? {}) };
-    const cur = mages[item.targetMageId];
-    const meta = MAGE_HERO_META[item.targetMageId];
-    mages[item.targetMageId] = {
-      ...cur,
-      shards: cur.shards + item.amount,
+  } else if (item.rewardKind === 'ascend_core') {
+    nextSave = {
+      ...nextSave,
+      relicAscendCores: (save.relicAscendCores ?? 0) + item.amount,
     };
-    nextSave = { ...nextSave, mages };
-    label = `兑换成功：${meta.shortName}魂晶 +${item.amount}`;
+    label = `兑换成功：神装升阶神石 +${item.amount}`;
+  } else if (item.rewardKind === 'mage_shards' && item.targetMageId) {
+    const baseMages = { ...buildDefaultMagesRecord(), ...(save.mages ?? {}) };
+    const curMage = baseMages[item.targetMageId];
+    const meta = MAGE_HERO_META[item.targetMageId];
+    if (isMageAtFiveStarShardCap(curMage)) {
+      return {
+        ok: false,
+        label: `${meta.shortName}已集齐★5满星所需全部魂晶`,
+        nextSave: save,
+      };
+    }
+    const shardRes = grantMageShardsWithOverflow(baseMages, item.targetMageId, item.amount);
+    nextSave = {
+      ...nextSave,
+      mages: shardRes.nextMages,
+      astralEmbers: (nextSave.astralEmbers ?? 0) + shardRes.overflowEmbers,
+    };
+    label =
+      shardRes.overflowEmbers > 0
+        ? `兑换成功：${meta.shortName}魂晶 +${shardRes.shardsAdded}（溢出返还余烬 +${shardRes.overflowEmbers}）`
+        : `兑换成功：${meta.shortName}魂晶 +${shardRes.shardsAdded}`;
   } else if (item.rewardKind === 'relic_random') {
-    const relicId = pickRandomFrom(ALL_RELIC_GEAR_IDS);
+    const pendingReforgeUid = save.pendingReforgePreview?.targetUid;
+    const workingInventory = [...save.inventory];
+    let smeltGold = 0;
+    let smeltCrystals = 0;
+    if (workingInventory.length >= MAX_INVENTORY_CAPACITY) {
+      if (!save.autoSmeltTier1WhenFull) {
+        return {
+          ok: false,
+          label: '装备背包已满，请先熔炼清理空位',
+          nextSave: save,
+        };
+      }
+      const sacIdx = workingInventory.findIndex(
+        (it) => !it.locked && !it.relicId && it.uid !== pendingReforgeUid && it.tier === 1,
+      );
+      if (sacIdx < 0) {
+        return {
+          ok: false,
+          label: '装备背包已满且无1阶普通装备可自动熔炼',
+          nextSave: save,
+        };
+      }
+      const sacrificed = workingInventory.splice(sacIdx, 1)[0]!;
+      const rw = getGearSmeltReward(sacrificed);
+      smeltGold += rw.gold;
+      smeltCrystals += rw.crystals;
+    }
+
+    let rng = normalizeMetaRngState(save.metaRngState);
+    const relicDraw = drawMetaRandom(rng);
+    rng = relicDraw.nextState;
+    const relicId = ALL_RELIC_GEAR_IDS[Math.floor(relicDraw.u * ALL_RELIC_GEAR_IDS.length)]!;
+
+    const seedDraw = drawMetaRandom(rng);
+    rng = seedDraw.nextState;
+    const enrichSeed = Math.floor(seedDraw.u * 0x7fffffff) + 1;
+
     const rMeta = RELIC_GEAR_META[relicId];
-    const piece = enrichGearItemIfNeeded({
-      uid: makeGearUid(`ember_relic_${relicId}`),
-      slot: rMeta.slot,
-      tier: 4,
-      level: 1,
-      locked: true,
-      relicId,
-      setId: rMeta.defaultSetId,
-    });
+    const piece = enrichGearItemIfNeeded(
+      {
+        uid: makeGearUid(`ember_relic_${relicId}`),
+        slot: rMeta.slot,
+        tier: 4,
+        level: 1,
+        locked: true,
+        relicId,
+        setId: rMeta.defaultSetId,
+      },
+      enrichSeed,
+    );
     nextDiscovered.add(`relic_gear:${relicId}`);
     nextSave = {
       ...nextSave,
-      inventory: [piece, ...save.inventory],
+      metaRngState: rng,
+      gold: save.gold + smeltGold,
+      crystals: save.crystals + smeltCrystals,
+      inventory: [piece, ...workingInventory],
       discoveredCodexIds: Array.from(nextDiscovered),
     };
     label = `开启圣匣获得【${rMeta.name}】！已放入装备阁`;
@@ -528,6 +832,8 @@ export function exchangeEmberShopState(
 
   return { ok: true, label, nextSave };
 }
+
+export const exchangeEmberShopItemState = exchangeEmberShopState;
 
 export function selectMageState(
   save: PersistentSave,
@@ -675,10 +981,13 @@ export function awakenMageStarState(
   }
 
   const nextStars = (cur.stars + 1) as 1 | 2 | 3 | 4 | 5;
+  const remainingShards = cur.shards - reqShards;
+  const overflowEmbers = nextStars === 5 ? Math.max(0, remainingShards) : 0;
+
   mages[mageId] = {
     ...cur,
     stars: nextStars,
-    shards: cur.shards - reqShards,
+    shards: nextStars === 5 ? 0 : remainingShards,
   };
   return {
     ok: true,
@@ -686,6 +995,7 @@ export function awakenMageStarState(
     nextSave: {
       ...save,
       mages,
+      astralEmbers: (save.astralEmbers ?? 0) + overflowEmbers,
     },
   };
 }
@@ -746,12 +1056,16 @@ export function unlockOrUpgradePetState(
     };
   }
 
+  if (curLv >= MAX_PET_LEVEL) {
+    return { ok: false, action: 'none', newLevel: curLv, nextSave: save };
+  }
+
   const { costGold, costCrystals } = getPetUpgradeCost(curLv);
   if (save.gold < costGold || save.crystals < costCrystals) {
     return { ok: false, action: 'none', newLevel: curLv, nextSave: save };
   }
 
-  const nextLv = curLv + 1;
+  const nextLv = Math.min(MAX_PET_LEVEL, curLv + 1);
   return {
     ok: true,
     action: 'upgraded',
@@ -844,6 +1158,422 @@ export function unlockTalentKeystoneState(
   };
 }
 
+export function upgradeParagonState(
+  save: PersistentSave,
+  maxSteps = 1,
+): {
+  ok: boolean;
+  newLevel: number;
+  steps: number;
+  costGold: number;
+  costCrystals: number;
+  nextSave: PersistentSave;
+} {
+  const curLv = Math.max(0, Math.min(MAX_PARAGON_LEVEL, Math.floor(save.paragonLevel ?? 0)));
+  const firstCost = getParagonUpgradeCost(curLv);
+
+  if (!isParagonUnlocked(save) || curLv >= MAX_PARAGON_LEVEL) {
+    return {
+      ok: false,
+      newLevel: curLv,
+      steps: 0,
+      costGold: firstCost.costGold,
+      costCrystals: firstCost.costCrystals,
+      nextSave: save,
+    };
+  }
+
+  const stepCap = Math.max(1, Math.min(10, Math.floor(maxSteps)));
+  let lv = curLv;
+  let goldLeft = save.gold;
+  let crystalsLeft = save.crystals;
+  let totalGold = 0;
+  let totalCrystals = 0;
+  let steps = 0;
+
+  for (let i = 0; i < stepCap && lv < MAX_PARAGON_LEVEL; i += 1) {
+    const cost = getParagonUpgradeCost(lv);
+    if (goldLeft < cost.costGold || crystalsLeft < cost.costCrystals) {
+      break;
+    }
+    goldLeft -= cost.costGold;
+    crystalsLeft -= cost.costCrystals;
+    totalGold += cost.costGold;
+    totalCrystals += cost.costCrystals;
+    lv += 1;
+    steps += 1;
+  }
+
+  if (steps === 0) {
+    return {
+      ok: false,
+      newLevel: curLv,
+      steps: 0,
+      costGold: firstCost.costGold,
+      costCrystals: firstCost.costCrystals,
+      nextSave: save,
+    };
+  }
+
+  return {
+    ok: true,
+    newLevel: lv,
+    steps,
+    costGold: totalGold,
+    costCrystals: totalCrystals,
+    nextSave: {
+      ...save,
+      gold: goldLeft,
+      crystals: crystalsLeft,
+      paragonLevel: lv,
+    },
+  };
+}
+
+export function claimWaveMilestoneChestState(
+  save: PersistentSave,
+  chapterId: number,
+  slot: 1 | 2 | 3,
+): {
+  ok: boolean;
+  reward: { gold: number; gems: number; crystals: number; wishScrolls: number } | null;
+  nextSave: PersistentSave;
+} {
+  if (!isWaveMilestoneChestClaimable(save, chapterId, slot)) {
+    return { ok: false, reward: null, nextSave: save };
+  }
+
+  const reward = getChapterWaveChestReward(chapterId, slot);
+  const existingForChapter = save.claimedWaveChests?.[chapterId] ?? [];
+  const nextForChapter = Array.from(new Set([...existingForChapter, slot])).sort(
+    (a, b) => a - b,
+  );
+
+  return {
+    ok: true,
+    reward,
+    nextSave: {
+      ...save,
+      gold: save.gold + reward.gold,
+      gems: save.gems + reward.gems,
+      crystals: save.crystals + reward.crystals,
+      wishScrolls: (save.wishScrolls ?? 0) + reward.wishScrolls,
+      claimedWaveChests: {
+        ...(save.claimedWaveChests ?? {}),
+        [chapterId]: nextForChapter,
+      },
+    },
+  };
+}
+
+export function claimOfflinePatrolState(
+  save: PersistentSave,
+  nowMs?: number,
+): {
+  ok: boolean;
+  elapsedMinutes: number;
+  goldGained: number;
+  crystalsGained: number;
+  gearsDropped: GearItemData[];
+  nextSave: PersistentSave;
+} {
+  const now = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
+  const preview = computePatrolRewardPreview(save, now);
+  if (preview.elapsedMinutes < PATROL_MIN_CLAIM_MINUTES) {
+    return {
+      ok: false,
+      elapsedMinutes: preview.elapsedMinutes,
+      goldGained: 0,
+      crystalsGained: 0,
+      gearsDropped: [],
+      nextSave: save,
+    };
+  }
+
+  const realmId = getChapterById(save.unlockedChapter).realmId;
+  let rng = normalizeMetaRngState(save.metaRngState);
+  let workingInventory = [...save.inventory];
+  const nextDiscovered = new Set<string>(save.discoveredCodexIds ?? []);
+  const gearsDropped: GearItemData[] = [];
+  let extraSmeltGold = 0;
+  let extraSmeltCrystals = 0;
+
+  for (let i = 0; i < preview.gearDropCount; i += 1) {
+    const tierDraw = drawMetaRandom(rng);
+    rng = tierDraw.nextState;
+    const tier = rollScaledDropTier(realmId, tierDraw.u);
+    const dropRes = rollSeededGearDrop(rng, tier, 'patrol');
+    rng = dropRes.nextRngState;
+    gearsDropped.push(dropRes.item);
+    if (dropRes.item.setId) {
+      nextDiscovered.add(`gear_set:${dropRes.item.setId}`);
+    }
+    const ins = insertGearDropIntoInventory(
+      workingInventory,
+      dropRes.item,
+      Boolean(save.autoSmeltTier1WhenFull),
+    );
+    workingInventory = ins.nextInventory;
+    extraSmeltGold += ins.smeltGold;
+    extraSmeltCrystals += ins.smeltCrystals;
+  }
+
+  const goldGained = preview.gold + extraSmeltGold;
+  const crystalsGained = preview.crystals + extraSmeltCrystals;
+
+  const prevPatrol = save.patrolState ?? {
+    lastClaimAtMs: now,
+    quickPatrolDayKey: '',
+    quickPatrolsUsed: 0,
+  };
+
+  return {
+    ok: true,
+    elapsedMinutes: preview.elapsedMinutes,
+    goldGained,
+    crystalsGained,
+    gearsDropped,
+    nextSave: {
+      ...save,
+      metaRngState: rng,
+      gold: save.gold + goldGained,
+      crystals: save.crystals + crystalsGained,
+      inventory: workingInventory,
+      discoveredCodexIds: Array.from(nextDiscovered),
+      patrolState: {
+        ...prevPatrol,
+        lastClaimAtMs: now,
+      },
+    },
+  };
+}
+
+export function claimQuickPatrolState(
+  save: PersistentSave,
+  nowMs?: number,
+): {
+  ok: boolean;
+  costGems: number;
+  goldGained: number;
+  crystalsGained: number;
+  gearsDropped: GearItemData[];
+  nextSave: PersistentSave;
+} {
+  const now = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
+  const todayKey = getLocalDayKey(now);
+  const prevPatrol = save.patrolState ?? {
+    lastClaimAtMs: now - 2 * 3600 * 1000,
+    quickPatrolDayKey: '',
+    quickPatrolsUsed: 0,
+  };
+  const usedToday =
+    prevPatrol.quickPatrolDayKey === todayKey ? Math.max(0, prevPatrol.quickPatrolsUsed) : 0;
+
+  if (usedToday >= QUICK_PATROL_DAILY_LIMIT) {
+    return {
+      ok: false,
+      costGems: 0,
+      goldGained: 0,
+      crystalsGained: 0,
+      gearsDropped: [],
+      nextSave: save,
+    };
+  }
+
+  const costGems = usedToday < QUICK_PATROL_FREE_DAILY ? 0 : QUICK_PATROL_GEM_COST;
+  if (save.gems < costGems) {
+    return {
+      ok: false,
+      costGems,
+      goldGained: 0,
+      crystalsGained: 0,
+      gearsDropped: [],
+      nextSave: save,
+    };
+  }
+
+  const rewards = computePatrolRewardsForMinutes(save.unlockedChapter, QUICK_PATROL_MINUTES);
+  const realmId = getChapterById(save.unlockedChapter).realmId;
+  let rng = normalizeMetaRngState(save.metaRngState);
+  let workingInventory = [...save.inventory];
+  const nextDiscovered = new Set<string>(save.discoveredCodexIds ?? []);
+  const gearsDropped: GearItemData[] = [];
+  let extraSmeltGold = 0;
+  let extraSmeltCrystals = 0;
+
+  for (let i = 0; i < rewards.gearDropCount; i += 1) {
+    const tierDraw = drawMetaRandom(rng);
+    rng = tierDraw.nextState;
+    const tier = rollScaledDropTier(realmId, tierDraw.u);
+    const dropRes = rollSeededGearDrop(rng, tier, 'qpatrol');
+    rng = dropRes.nextRngState;
+    gearsDropped.push(dropRes.item);
+    if (dropRes.item.setId) {
+      nextDiscovered.add(`gear_set:${dropRes.item.setId}`);
+    }
+    const ins = insertGearDropIntoInventory(
+      workingInventory,
+      dropRes.item,
+      Boolean(save.autoSmeltTier1WhenFull),
+    );
+    workingInventory = ins.nextInventory;
+    extraSmeltGold += ins.smeltGold;
+    extraSmeltCrystals += ins.smeltCrystals;
+  }
+
+  const goldGained = rewards.gold + extraSmeltGold;
+  const crystalsGained = rewards.crystals + extraSmeltCrystals;
+
+  return {
+    ok: true,
+    costGems,
+    goldGained,
+    crystalsGained,
+    gearsDropped,
+    nextSave: {
+      ...save,
+      metaRngState: rng,
+      gems: save.gems - costGems,
+      gold: save.gold + goldGained,
+      crystals: save.crystals + crystalsGained,
+      inventory: workingInventory,
+      discoveredCodexIds: Array.from(nextDiscovered),
+      patrolState: {
+        lastClaimAtMs: prevPatrol.lastClaimAtMs,
+        quickPatrolDayKey: todayKey,
+        quickPatrolsUsed: usedToday + 1,
+      },
+    },
+  };
+}
+
+export function sweepChapterState(
+  save: PersistentSave,
+  chapterId: number,
+  nowMs?: number,
+): {
+  ok: boolean;
+  goldGained: number;
+  shardsGained: number;
+  targetMageId: MageHeroId;
+  gearDropped: GearItemData | null;
+  costGems: number;
+  overflowEmbersGained: number;
+  nextSave: PersistentSave;
+} {
+  const defaultMage: MageHeroId = save.activeMageId ?? 'arcane_apprentice';
+  if (
+    !Number.isInteger(chapterId) ||
+    chapterId < 1 ||
+    chapterId > TOTAL_CAMPAIGN_CHAPTERS ||
+    chapterId > save.unlockedChapter ||
+    (save.chapterStars[chapterId] ?? 0) < 3
+  ) {
+    return {
+      ok: false,
+      goldGained: 0,
+      shardsGained: 0,
+      targetMageId: defaultMage,
+      gearDropped: null,
+      costGems: 0,
+      overflowEmbersGained: 0,
+      nextSave: save,
+    };
+  }
+
+  const todayKey = getLocalDayKey(nowMs);
+  const sweepsUsed =
+    save.sweepState?.dayKey === todayKey ? Math.max(0, save.sweepState?.sweepsUsed ?? 0) : 0;
+  if (sweepsUsed >= SWEEP_DAILY_LIMIT) {
+    return {
+      ok: false,
+      goldGained: 0,
+      shardsGained: 0,
+      targetMageId: defaultMage,
+      gearDropped: null,
+      costGems: 0,
+      overflowEmbersGained: 0,
+      nextSave: save,
+    };
+  }
+
+  const costGems = sweepsUsed < SWEEP_FREE_DAILY ? 0 : SWEEP_GEM_COST;
+  if (save.gems < costGems) {
+    return {
+      ok: false,
+      goldGained: 0,
+      shardsGained: 0,
+      targetMageId: defaultMage,
+      gearDropped: null,
+      costGems,
+      overflowEmbersGained: 0,
+      nextSave: save,
+    };
+  }
+
+  const chapterCfg = getChapterById(chapterId);
+  let rng = normalizeMetaRngState(save.metaRngState);
+
+  const baseMages: Record<MageHeroId, OwnedMageState> = {
+    ...buildDefaultMagesRecord(),
+    ...(save.mages as Record<MageHeroId, OwnedMageState> | undefined),
+  };
+  const recipientRes = selectSmartMageShardRecipient(baseMages, defaultMage, rng);
+  rng = recipientRes.nextRngState;
+  const targetMageId = recipientRes.targetMageId;
+
+  const rawShards = 4 + Math.min(6, Math.floor(chapterId / 4));
+  const shardRes = grantMageShardsWithOverflow(baseMages, targetMageId, rawShards);
+
+  const tierDraw = drawMetaRandom(rng);
+  rng = tierDraw.nextState;
+  const dropTier = rollScaledDropTier(chapterCfg.realmId, tierDraw.u);
+  const dropRes = rollSeededGearDrop(rng, dropTier, `sweep_ch${chapterId}`);
+  rng = dropRes.nextRngState;
+  const gearDropped = dropRes.item;
+
+  const nextDiscovered = new Set<string>(save.discoveredCodexIds ?? []);
+  if (gearDropped.setId) {
+    nextDiscovered.add(`gear_set:${gearDropped.setId}`);
+  }
+
+  const ins = insertGearDropIntoInventory(
+    save.inventory,
+    gearDropped,
+    Boolean(save.autoSmeltTier1WhenFull),
+  );
+
+  const fortuneMult = 1 + (save.talents?.fortune ?? 0) * 0.06;
+  const repeatClearGold = Math.round((180 + chapterId * 90) * 0.45);
+  const waveLootGold = Math.round((130 + chapterId * 36) * fortuneMult);
+  const goldGained = repeatClearGold + waveLootGold + ins.smeltGold;
+
+  return {
+    ok: true,
+    goldGained,
+    shardsGained: shardRes.shardsAdded,
+    targetMageId,
+    gearDropped,
+    costGems,
+    overflowEmbersGained: shardRes.overflowEmbers,
+    nextSave: {
+      ...save,
+      metaRngState: rng,
+      gems: save.gems - costGems,
+      gold: save.gold + goldGained,
+      crystals: save.crystals + ins.smeltCrystals,
+      astralEmbers: (save.astralEmbers ?? 0) + shardRes.overflowEmbers,
+      mages: shardRes.nextMages,
+      inventory: ins.nextInventory,
+      discoveredCodexIds: Array.from(nextDiscovered),
+      sweepState: {
+        dayKey: todayKey,
+        sweepsUsed: sweepsUsed + 1,
+      },
+    },
+  };
+}
+
 export function collectDiscoveredIdsFromRun(save: PersistentSave, run: CombatRunState): string[] {
   const set = new Set<string>(save.discoveredCodexIds ?? []);
   for (const b of run.ballDeck) {
@@ -861,9 +1591,16 @@ export function collectDiscoveredIdsFromRun(save: PersistentSave, run: CombatRun
   if (run.modifierId !== 'none' && CODEX_ENTRY_MAP.has(`modifier:${run.modifierId}`)) {
     set.add(`modifier:${run.modifierId}`);
   }
-  const chapCfg = getChapterById(run.chapterId);
-  if (CODEX_ENTRY_MAP.has(`monster:${chapCfg.bossKind}`)) {
-    set.add(`monster:${chapCfg.bossKind}`);
+  if (run.mode === 'campaign') {
+    const chapCfg = getChapterById(run.chapterId);
+    if (CODEX_ENTRY_MAP.has(`monster:${chapCfg.bossKind}`)) {
+      set.add(`monster:${chapCfg.bossKind}`);
+    }
+  } else if (run.mode === 'daily_bounty' && run.dailyBountyId) {
+    const bounty = getDailyBountyById(run.dailyBountyId);
+    if (CODEX_ENTRY_MAP.has(`monster:${bounty.bossKind}`)) {
+      set.add(`monster:${bounty.bossKind}`);
+    }
   }
   for (const skId of Object.keys(run.ownedSkills)) {
     if (CODEX_ENTRY_MAP.has(`skill:${skId}`)) set.add(`skill:${skId}`);
@@ -879,6 +1616,24 @@ export function salvageUnsettledRunIntoSave(
   run: CombatRunState | null,
 ): PersistentSave {
   if (!run) return save;
+
+  if (run.mode === 'daily_bounty') {
+    const goldGain = Math.max(0, Math.round(run.goldCollected ?? 0));
+    const gemGain = Math.max(0, Math.round(run.gemsCollected ?? 0));
+    const crystalGain = Math.max(0, Math.round(run.crystalsCollected ?? 0));
+    const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
+    const hasDiscoveryDiff = nextDiscovered.length > (save.discoveredCodexIds?.length ?? 0);
+    if (goldGain === 0 && gemGain === 0 && crystalGain === 0 && !hasDiscoveryDiff) {
+      return save;
+    }
+    return {
+      ...save,
+      gold: save.gold + goldGain,
+      gems: save.gems + gemGain,
+      crystals: save.crystals + crystalGain,
+      discoveredCodexIds: nextDiscovered,
+    };
+  }
 
   if (run.mode === 'endless_tower') {
     const clearedFloors = Math.max(0, run.wave - 1);
@@ -942,28 +1697,150 @@ export function computeBattleSettlement(
     run.activeMageId && ALL_MAGE_IDS.includes(run.activeMageId)
       ? run.activeMageId
       : (save.activeMageId ?? 'arcane_apprentice');
-  const baseMages = save.mages ?? buildDefaultMagesRecord();
-  const nextMages: Partial<Record<MageHeroId, OwnedMageState>> = { ...baseMages };
-  const curMage = nextMages[activeMageId] ?? {
-    id: activeMageId,
-    unlocked: true,
-    level: 1,
-    stars: 1,
-    shards: 0,
+  const baseMages: Record<MageHeroId, OwnedMageState> = {
+    ...buildDefaultMagesRecord(),
+    ...(save.mages as Record<MageHeroId, OwnedMageState> | undefined),
   };
-  const mageShardsGained =
+  let rng = normalizeMetaRngState(save.metaRngState);
+  const nextDiscoveredSet = new Set<string>(collectDiscoveredIdsFromRun(save, run));
+
+  // --------------------------------------------------------------------------
+  // Mode 1: Daily Elemental Boss Bounty
+  // --------------------------------------------------------------------------
+  if (run.mode === 'daily_bounty') {
+    const todayKey = getLocalDayKey();
+    const bounty = run.dailyBountyId
+      ? getDailyBountyById(run.dailyBountyId)
+      : getDailyBountyByDayKey(todayKey);
+    const tier: DailyBountyTier = run.dailyBountyTier ?? 1;
+    const tierReward = bounty.tierRewards[tier];
+    const featuredMageId = bounty.featuredMageId;
+
+    const prevBountyState = save.dailyBountyState;
+    const sameDay = prevBountyState?.dayKey === todayKey;
+    const isCrossMidnightRun = Boolean(
+      run.dailyBountyDayKey && run.dailyBountyDayKey !== todayKey,
+    );
+    const todayClearedTiers: DailyBountyTier[] = sameDay
+      ? [...(prevBountyState?.clearedTiers ?? [])]
+      : [];
+    const wasAlreadyClearedOnRunDay = isCrossMidnightRun
+      ? Boolean(
+          prevBountyState &&
+            prevBountyState.dayKey === run.dailyBountyDayKey &&
+            prevBountyState.clearedTiers?.includes(tier),
+        )
+      : todayClearedTiers.includes(tier);
+    const isFirstClearOfTier = outcome === 'victory' && !wasAlreadyClearedOnRunDay;
+
+    let nextMages = baseMages;
+    let mageShardsGained = 0;
+    let overflowEmbersGained = 0;
+    let bonusGold = 0;
+    let bonusGems = 0;
+    let bonusCrystals = 0;
+    let bonusEmbers = 0;
+    let ascendCoresGained = 0;
+    let nextClearedTiers = todayClearedTiers;
+
+    if (outcome === 'victory') {
+      const shardRes = grantMageShardsWithOverflow(
+        baseMages,
+        featuredMageId,
+        tierReward.mageShards,
+      );
+      nextMages = shardRes.nextMages;
+      mageShardsGained = shardRes.shardsAdded;
+      overflowEmbersGained = shardRes.overflowEmbers;
+
+      bonusGold = tierReward.gold;
+      bonusCrystals = tierReward.crystals;
+      bonusEmbers = tierReward.astralEmbers;
+      // Gate gem & ascend-core bonus to first daily clear of each tier on the run's dayKey
+      bonusGems = isFirstClearOfTier ? tierReward.gems : 0;
+      ascendCoresGained = isFirstClearOfTier ? tierReward.ascendCores : 0;
+
+      if (!isCrossMidnightRun && !todayClearedTiers.includes(tier)) {
+        nextClearedTiers = [...todayClearedTiers, tier].sort(
+          (a, b) => a - b,
+        ) as DailyBountyTier[];
+      }
+    }
+
+    const hpRatio = run.heroMaxHp > 0 ? run.heroHp / run.heroMaxHp : 0;
+    const earnedStars: 1 | 2 | 3 =
+      outcome === 'victory' ? (hpRatio >= 0.65 ? 3 : hpRatio >= 0.35 ? 2 : 1) : 1;
+
+    const totalGoldGain = Math.max(0, Math.round((run.goldCollected ?? 0) + bonusGold));
+    const totalGemGain = Math.max(0, Math.round((run.gemsCollected ?? 0) + bonusGems));
+    const totalCrystalGain = Math.max(
+      0,
+      Math.round((run.crystalsCollected ?? 0) + bonusCrystals),
+    );
+
+    const nextDailyBountyState: DailyBountyPersistenceState = isCrossMidnightRun
+      ? {
+          dayKey: todayKey,
+          ticketsUsed: sameDay ? Math.max(0, prevBountyState?.ticketsUsed ?? 0) : 0,
+          clearedTiers: todayClearedTiers,
+        }
+      : {
+          dayKey: todayKey,
+          ticketsUsed: sameDay ? Math.max(1, prevBountyState?.ticketsUsed ?? 1) : 1,
+          clearedTiers: nextClearedTiers,
+        };
+
+    const nextSave: PersistentSave = {
+      ...save,
+      metaRngState: rng,
+      gold: save.gold + totalGoldGain,
+      gems: save.gems + totalGemGain,
+      crystals: save.crystals + totalCrystalGain,
+      astralEmbers: (save.astralEmbers ?? 0) + bonusEmbers + overflowEmbersGained,
+      relicAscendCores: (save.relicAscendCores ?? 0) + ascendCoresGained,
+      mages: nextMages,
+      dailyBountyState: nextDailyBountyState,
+      discoveredCodexIds: Array.from(nextDiscoveredSet),
+    };
+
+    const summary: SettlementSummary = {
+      earnedStars,
+      bonusGold,
+      bonusGems,
+      bonusCrystals,
+      mageShardsGained,
+      targetShardMageId: featuredMageId,
+      ...(overflowEmbersGained > 0 ? { overflowEmbersGained } : {}),
+      ...(ascendCoresGained > 0 ? { ascendCoresGained } : {}),
+      isFirstClear: isFirstClearOfTier,
+      totalGoldGain,
+      totalGemGain,
+      totalCrystalGain,
+    };
+
+    return { summary, nextSave };
+  }
+
+  // --------------------------------------------------------------------------
+  // Smart Mage Shard Target Selection (Endless Tower & Campaign)
+  // --------------------------------------------------------------------------
+  const rawShardsForRun =
     outcome === 'victory'
       ? 4 + Math.min(6, Math.floor(run.chapterId / 4))
       : run.wave >= 8
         ? 2
         : 1;
-  nextMages[activeMageId] = {
-    ...curMage,
-    shards: curMage.shards + mageShardsGained,
-  };
+  const recipientRes = selectSmartMageShardRecipient(baseMages, activeMageId, rng);
+  rng = recipientRes.nextRngState;
+  const targetShardMageId = recipientRes.targetMageId;
+  const shardGrant = grantMageShardsWithOverflow(baseMages, targetShardMageId, rawShardsForRun);
+  const nextMages = shardGrant.nextMages;
+  const mageShardsGained = shardGrant.shardsAdded;
+  const overflowEmbersGained = shardGrant.overflowEmbers;
 
-  const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
-
+  // --------------------------------------------------------------------------
+  // Mode 2: Endless Tower
+  // --------------------------------------------------------------------------
   if (run.mode === 'endless_tower') {
     const clearedFloors = Math.max(0, run.wave - (outcome === 'defeat' ? 1 : 0));
     const nextEndlessBest = Math.max(save.endlessBestWave, clearedFloors);
@@ -983,20 +1860,22 @@ export function computeBattleSettlement(
     const nextUnlockedPets: Record<PetId, number> = { ...save.unlockedPets };
     for (const pid of ALL_PET_IDS) {
       if (PET_META[pid].unlockChapter <= save.unlockedChapter) {
-        nextUnlockedPets[pid] = Math.max(1, nextUnlockedPets[pid] ?? 0);
+        nextUnlockedPets[pid] = Math.min(MAX_PET_LEVEL, Math.max(1, nextUnlockedPets[pid] ?? 0));
       }
     }
 
     const nextSave: PersistentSave = {
       ...save,
+      metaRngState: rng,
       gold: save.gold + totalGoldGain,
       gems: save.gems + totalGemGain,
       crystals: save.crystals + totalCrystalGain,
       wishScrolls: (save.wishScrolls ?? 0) + bonusScrolls,
+      astralEmbers: (save.astralEmbers ?? 0) + overflowEmbersGained,
       endlessBestWave: nextEndlessBest,
       unlockedPets: nextUnlockedPets,
       mages: nextMages,
-      discoveredCodexIds: nextDiscovered,
+      discoveredCodexIds: Array.from(nextDiscoveredSet),
     };
 
     const summary: SettlementSummary = {
@@ -1006,6 +1885,8 @@ export function computeBattleSettlement(
       bonusCrystals,
       bonusScrolls,
       mageShardsGained,
+      targetShardMageId,
+      ...(overflowEmbersGained > 0 ? { overflowEmbersGained } : {}),
       totalGoldGain,
       totalGemGain,
       totalCrystalGain,
@@ -1014,6 +1895,9 @@ export function computeBattleSettlement(
     return { summary, nextSave };
   }
 
+  // --------------------------------------------------------------------------
+  // Mode 3: Campaign (First-Clear vs. Repeat Clear Anti-Exploit Economy)
+  // --------------------------------------------------------------------------
   const chapterCfg = getChapterById(run.chapterId);
   const hpRatio = run.heroMaxHp > 0 ? run.heroHp / run.heroMaxHp : 0;
   const earnedStars: 1 | 2 | 3 =
@@ -1023,15 +1907,60 @@ export function computeBattleSettlement(
   const isFirstClear = outcome === 'victory' && prevStars === 0;
   const bonusScrolls = isFirstClear ? (chapterCfg.stageIndexInRealm % 5 === 0 ? 2 : 1) : 0;
 
-  const bonusGold = outcome === 'victory' ? 180 + run.chapterId * 90 : 0;
-  const bonusGems = outcome === 'victory' ? chapterCfg.clearGems + (earnedStars - 1) * 15 : 0;
-  const bonusCrystals = outcome === 'victory' ? chapterCfg.clearCrystals : 0;
+  const firstClearBonusGold = 180 + run.chapterId * 90;
+  const bonusGold =
+    outcome === 'victory'
+      ? isFirstClear
+        ? firstClearBonusGold
+        : Math.round(firstClearBonusGold * 0.45)
+      : 0;
 
-  const totalGoldGain = Math.max(0, Math.round(run.goldCollected + bonusGold));
+  // First clear awards chapterCfg.clearGems (+15 per star above 1★);
+  // Repeat clears ONLY award +15 per newly earned star above prevStars!
+  const starBaseline = Math.max(1, prevStars);
+  const starImprovementGems =
+    outcome === 'victory' ? Math.max(0, earnedStars - starBaseline) * 15 : 0;
+  const bonusGems =
+    outcome === 'victory'
+      ? (isFirstClear ? chapterCfg.clearGems : 0) + starImprovementGems
+      : 0;
+  const bonusCrystals =
+    outcome === 'victory' && isFirstClear ? chapterCfg.clearCrystals : 0;
+
+  // Repeat campaign victory grants 1 guaranteed random Gear drop (Tier 1-3 scaled by realmId)
+  let droppedGear: GearItemData | undefined;
+  let nextInventory = save.inventory;
+  let repeatDropSmeltGold = 0;
+  let repeatDropSmeltCrystals = 0;
+
+  if (outcome === 'victory' && !isFirstClear) {
+    const tierDraw = drawMetaRandom(rng);
+    rng = tierDraw.nextState;
+    const dropTier = rollScaledDropTier(chapterCfg.realmId, tierDraw.u);
+    const dropRes = rollSeededGearDrop(rng, dropTier, `replay_ch${run.chapterId}`);
+    rng = dropRes.nextRngState;
+    droppedGear = dropRes.item;
+    if (droppedGear.setId) {
+      nextDiscoveredSet.add(`gear_set:${droppedGear.setId}`);
+    }
+    const ins = insertGearDropIntoInventory(
+      save.inventory,
+      droppedGear,
+      Boolean(save.autoSmeltTier1WhenFull),
+    );
+    nextInventory = ins.nextInventory;
+    repeatDropSmeltGold = ins.smeltGold;
+    repeatDropSmeltCrystals = ins.smeltCrystals;
+  }
+
+  const totalGoldGain = Math.max(
+    0,
+    Math.round(run.goldCollected + bonusGold + repeatDropSmeltGold),
+  );
   const totalGemGain = Math.max(0, Math.round((run.gemsCollected ?? 0) + bonusGems));
   const totalCrystalGain = Math.max(
     0,
-    Math.round((run.crystalsCollected ?? 0) + bonusCrystals),
+    Math.round((run.crystalsCollected ?? 0) + bonusCrystals + repeatDropSmeltCrystals),
   );
 
   const achievedWave = outcome === 'victory' ? run.maxWaves : Math.max(1, run.wave);
@@ -1045,11 +1974,13 @@ export function computeBattleSettlement(
   const nextUnlockedPets: Record<PetId, number> = { ...save.unlockedPets };
   for (const pid of ALL_PET_IDS) {
     if (PET_META[pid].unlockChapter <= nextUnlocked) {
-      nextUnlockedPets[pid] = Math.max(1, nextUnlockedPets[pid] ?? 0);
+      nextUnlockedPets[pid] = Math.min(MAX_PET_LEVEL, Math.max(1, nextUnlockedPets[pid] ?? 0));
     }
   }
 
   const previewNextGold = save.gold + totalGoldGain;
+  const previewSaveForMerge =
+    nextInventory !== save.inventory ? { ...save, inventory: nextInventory } : save;
   const canUpgradeAnyAfter = ALL_GEAR_SLOTS.some((slot) => {
     const piece = save.equipped[slot];
     return (
@@ -1060,20 +1991,23 @@ export function computeBattleSettlement(
   const nextTutorial: TutorialStepId =
     save.tutorialStep !== 'completed' &&
     save.tutorialStep !== 'step5_gear_upgrade' &&
-    (countMergeableTriplets(save) > 0 || canUpgradeAnyAfter)
+    (countMergeableTriplets(previewSaveForMerge) > 0 || canUpgradeAnyAfter)
       ? 'step5_gear_upgrade'
       : save.tutorialStep;
 
   const nextSave: PersistentSave = {
     ...save,
+    metaRngState: rng,
     gold: save.gold + totalGoldGain,
     gems: save.gems + totalGemGain,
     crystals: save.crystals + totalCrystalGain,
     wishScrolls: (save.wishScrolls ?? 0) + bonusScrolls,
+    astralEmbers: (save.astralEmbers ?? 0) + overflowEmbersGained,
     unlockedChapter: nextUnlocked,
     unlockedPets: nextUnlockedPets,
     mages: nextMages,
-    discoveredCodexIds: nextDiscovered,
+    inventory: nextInventory,
+    discoveredCodexIds: Array.from(nextDiscoveredSet),
     bestWaves: {
       ...save.bestWaves,
       [run.chapterId]: Math.max(prevBestWave, achievedWave),
@@ -1092,6 +2026,10 @@ export function computeBattleSettlement(
     bonusCrystals,
     bonusScrolls,
     mageShardsGained,
+    targetShardMageId,
+    ...(overflowEmbersGained > 0 ? { overflowEmbersGained } : {}),
+    ...(droppedGear ? { droppedGear } : {}),
+    isFirstClear,
     totalGoldGain,
     totalGemGain,
     totalCrystalGain,

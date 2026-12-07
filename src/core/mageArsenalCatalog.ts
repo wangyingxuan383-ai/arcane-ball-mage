@@ -5,6 +5,9 @@
 
 import type {
   BallKind,
+  ChapterModifierId,
+  DailyBountyBossId,
+  DailyBountyTier,
   EliteAffixId,
   GearAffix,
   GearAffixKind,
@@ -84,26 +87,27 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     unlockShards: 0,
     baseBonusAtkAtUnlock: 0,
     baseBonusHpAtUnlock: 0,
-    atkPerLevel: 9,
-    hpPerLevel: 85,
-    atkPerStar: 24,
-    hpPerStar: 220,
-    launchIntervalMs: 65,
+    atkPerLevel: 5.6,
+    hpPerLevel: 76,
+    atkPerStar: 16,
+    hpPerStar: 210,
+    launchIntervalMs: 62,
     aimExtraBounces: 0,
-    starterBallsDesc: '★2起自带追踪狙击球',
-    getStarterExtraBalls: (stars) => (stars >= 2 ? ['sniper'] : []),
+    starterBallsDesc: '每波2次战术横移·★2携狙击钻头',
+    getStarterExtraBalls: (stars) =>
+      stars >= 4 ? ['sniper', 'drill', 'lightning'] : stars >= 2 ? ['sniper', 'drill'] : [],
     launchStyleTitle: '奥术折跃共鸣',
-    launchStyleDesc: '墙体反弹增伤常驻+8%，升星解锁追踪球、幻影齐射与穿云觉醒',
+    launchStyleDesc: '每波拥有2次战术横移；墙反增伤+8%，★3全弹奥术共鸣增伤+18%',
     ultName: '星辉禁锢新星',
     ultIcon: '✨',
-    ultNormalDesc: '爆发星辉冲击全场（240%+星级加成），时停禁锢全体魔物 1 回合',
-    ultOverchargeDesc: '200%超载：伤害升至 380%，并在棋盘中央开启 1 扇【秘术倍增门】',
+    ultNormalDesc: '爆发星辉冲击全场（255%+星级加成），时停禁锢全体魔物 1 回合',
+    ultOverchargeDesc: '200%超载：伤害升至 400%（无视首领抗冻），并在场中开启【秘术倍增门】',
     starNodes: [
-      '★1 折跃本能：墙体反弹增伤 +8%',
-      '★2 鹰眼星轨：开局自带 +1 颗【追踪狙击球】',
-      '★3 幻影齐射：每次齐射第 5 颗球自动分裂 1 颗奥术幻影球',
-      '★4 星辉涌流：击杀魔物额外充能 +4% 奥义魔力',
-      '★5 大魔导觉醒：每次齐射末球升格为【弑神穿云箭】形态',
+      '★1 折跃本能：每波2次战术闪避横移，墙体反弹增伤 +8%',
+      '★2 鹰眼破甲：开局自带【追踪狙击球】+【破盾钻头】，墙反升至+14%',
+      '★3 奥术共鸣：全弹珠伤害常驻+18%，每第8球分裂奥术幻影球，过波+5%护盾',
+      '★4 星辉涌流：开局再携+1闪电球，击杀魔物额外充能 +5% 奥义魔力',
+      '★5 大魔导觉醒：偶数回合齐射第6球升格为觉醒【弑神穿云箭】',
     ],
     strongAgainstBosses: ['boss_minotaur', 'boss_lich'],
   },
@@ -121,7 +125,7 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     unlockShards: 30,
     baseBonusAtkAtUnlock: 22,
     baseBonusHpAtUnlock: 220,
-    atkPerLevel: 12,
+    atkPerLevel: 11.8,
     hpPerLevel: 105,
     atkPerStar: 34,
     hpPerStar: 300,
@@ -134,8 +138,8 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     launchStyleDesc: '高速连射，冰冻率+15%；对冰冻/碎甲怪暴击+12%·反应伤+20%',
     ultName: '凛冬绝零风暴',
     ultIcon: '🌨️',
-    ultNormalDesc: '席卷全场造成310%冰雷重创，全体冰封2回合并施加【超导碎甲】',
-    ultOverchargeDesc: '200%超载：伤害升至460%，本回合发射魔球均附带连锁闪电',
+    ultNormalDesc: '席卷全场造成335%冰雷重创，全体冰封1回合并施加【超导碎甲】',
+    ultOverchargeDesc: '200%超载：伤害升至475%，全体冰封2回合，本回合发射魔球均附带连锁闪电',
     starNodes: [
       '★1 霜雷亲和：自带冰球+闪电球，冰冻+15%·碎冰暴击+12%·反应伤+20%',
       '★2 碎冰暴击：命中冰冻或【超导碎甲】敌人时暴击率升至 +20%',
@@ -159,23 +163,23 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     unlockShards: 30,
     baseBonusAtkAtUnlock: 28,
     baseBonusHpAtUnlock: 180,
-    atkPerLevel: 13,
-    hpPerLevel: 95,
-    atkPerStar: 38,
-    hpPerStar: 260,
+    atkPerLevel: 15.2,
+    hpPerLevel: 114,
+    atkPerStar: 43,
+    hpPerStar: 300,
     launchIntervalMs: 74,
     aimExtraBounces: 0,
     starterBallsDesc: '开局自带 +2 爆裂火球',
     getStarterExtraBalls: (stars) =>
       stars >= 4 ? ['fire', 'fire', 'split'] : ['fire', 'fire'],
     launchStyleTitle: '重炮熔核轰击',
-    launchStyleDesc: '大口径蓄能发球，爆炸范围+20%，爆炸/炸药桶/灼烧与反应伤+25%',
+    launchStyleDesc: '每波与开大获16%炎铠盾；火系命中触发35%余烬震击，灼烧怪攻击-22%',
     ultName: '天火陨星浩劫',
     ultIcon: '☄️',
-    ultNormalDesc: '召唤天火重砸全场（340%伤害）引爆火药桶，全体附加3回合灼烧',
+    ultNormalDesc: '张开16%炎铠护盾并天火重砸全场（345%伤害）引爆火药桶，附加3回合灼烧',
     ultOverchargeDesc: '200%超载：轰炸后立即免回合免费追加一轮全弹仓陨星齐射！',
     starNodes: [
-      '★1 劫火重炮：自带2颗火球，爆炸范围+20%，爆炸/灼烧/反应伤+25%',
+      '★1 劫火炎铠：每波16%炎盾，火系命中35%溅射，爆炸/灼烧/反应伤+25%',
       '★2 融化专精：元素反应伤升至 +40%，首领削韧效率 +25%',
       '★3 火药大师：每 2 波开局自动在空位投掷 1 桶【炼金炸药桶】',
       '★4 子母火莲：开局额外自带 +1 颗分裂球，直通【陨星子母】觉醒',
@@ -195,12 +199,12 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     spritePath: '/assets/sprites/mage_shadow_blade.png',
     themeColorHex: '#a855f7',
     unlockShards: 20,
-    baseBonusAtkAtUnlock: 18,
-    baseBonusHpAtUnlock: 160,
-    atkPerLevel: 11,
-    hpPerLevel: 85,
-    atkPerStar: 30,
-    hpPerStar: 230,
+    baseBonusAtkAtUnlock: 20,
+    baseBonusHpAtUnlock: 190,
+    atkPerLevel: 15.8,
+    hpPerLevel: 114,
+    atkPerStar: 45,
+    hpPerStar: 310,
     launchIntervalMs: 46,
     aimExtraBounces: 0,
     starterBallsDesc: '开局自带 钻头球+分裂球',
@@ -233,28 +237,28 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     spritePath: '/assets/sprites/mage_storm_warder.png',
     themeColorHex: '#facc15',
     unlockShards: 20,
-    baseBonusAtkAtUnlock: 15,
-    baseBonusHpAtUnlock: 260,
-    atkPerLevel: 10,
-    hpPerLevel: 115,
-    atkPerStar: 26,
-    hpPerStar: 320,
+    baseBonusAtkAtUnlock: 18,
+    baseBonusHpAtUnlock: 280,
+    atkPerLevel: 12.2,
+    hpPerLevel: 120,
+    atkPerStar: 35,
+    hpPerStar: 335,
     launchIntervalMs: 60,
     aimExtraBounces: 0,
     starterBallsDesc: '开局自带 横激光+纵激光',
     getStarterExtraBalls: (stars) =>
       stars >= 4 ? ['laser_h', 'laser_v', 'lightning'] : ['laser_h', 'laser_v'],
     launchStyleTitle: '圣堂矩阵校准',
-    launchStyleDesc: '每波展开14%生命圣雷盾；持盾时激光/闪电伤与首领削韧+30%',
+    launchStyleDesc: '每回合张开18%电磁圣盾；雷光施加2回合麻痹(-20%敌攻)，持盾增伤削韧+30%',
     ultName: '天罚圣十字雷狱',
     ultIcon: '✝️',
-    ultNormalDesc: '降下黄金圣十字激光矩阵（280%伤害），并张开35%最大生命护盾',
+    ultNormalDesc: '降下圣十字雷狱（295%伤害）麻痹全场2回合，并张开35%最大生命护盾',
     ultOverchargeDesc: '200%超载：全场附加2回合【圣裁易伤（承伤+30%）】并大幅削韧',
     starNodes: [
-      '★1 圣堂武装：自带横+纵激光球，过波14%盾，持盾光雷伤/削韧+30%',
+      '★1 电磁圣盾：每回合刷新18%护盾，持盾光雷/合体伤与削韧+30%',
       '★2 雷光共振：持盾期间全部弹珠增伤+18%，首领削韧升至+35%',
-      '★3 光子回充：每次触发激光贯穿额外回复 1.5% 最大生命护盾',
-      '★4 天雷引信：开局额外自带 +1 颗闪电魔球，攻防一体稳如泰山',
+      '★3 光子回充：每次触发激光或电磁炮贯穿额外回复 1.5% 最大生命护盾',
+      '★4 天雷引信：开局额外自带 +1 颗闪电魔球，直通【磁轨脉冲】觉醒',
       '★5 圣十字审判：每回合第 6 颗发射弹珠升格为觉醒【圣十字光】',
     ],
     strongAgainstBosses: ['boss_lich', 'boss_dragon'],
@@ -271,12 +275,12 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     spritePath: '/assets/sprites/mage_void_astrologer.png',
     themeColorHex: '#c084fc',
     unlockShards: 30,
-    baseBonusAtkAtUnlock: 24,
-    baseBonusHpAtUnlock: 200,
-    atkPerLevel: 12,
-    hpPerLevel: 100,
-    atkPerStar: 35,
-    hpPerStar: 280,
+    baseBonusAtkAtUnlock: 165,
+    baseBonusHpAtUnlock: 620,
+    atkPerLevel: 8.1,
+    hpPerLevel: 85,
+    atkPerStar: 20,
+    hpPerStar: 235,
     launchIntervalMs: 52,
     aimExtraBounces: 1,
     starterBallsDesc: '开局自带 黑洞球+额外魔球',
@@ -315,8 +319,12 @@ export function computeMageBonusStats(state?: OwnedMageState | null): { atk: num
   const lvSteps = Math.max(0, state.level - 1);
   const starSteps = Math.max(0, state.stars - 1);
   return {
-    atk: meta.baseBonusAtkAtUnlock + lvSteps * meta.atkPerLevel + starSteps * meta.atkPerStar,
-    hp: meta.baseBonusHpAtUnlock + lvSteps * meta.hpPerLevel + starSteps * meta.hpPerStar,
+    atk: Math.round(
+      meta.baseBonusAtkAtUnlock + lvSteps * meta.atkPerLevel + starSteps * meta.atkPerStar,
+    ),
+    hp: Math.round(
+      meta.baseBonusHpAtUnlock + lvSteps * meta.hpPerLevel + starSteps * meta.hpPerStar,
+    ),
   };
 }
 
@@ -736,7 +744,7 @@ export interface EmberShopItemDef {
   subtitle: string;
   costEmbers: number;
   icon: string;
-  rewardKind: 'wish_scroll' | 'mage_shards' | 'relic_random' | 'crystals';
+  rewardKind: 'wish_scroll' | 'mage_shards' | 'relic_random' | 'crystals' | 'ascend_core';
   targetMageId?: MageHeroId;
   amount: number;
 }
@@ -749,6 +757,15 @@ export const EMBER_SHOP_ITEMS: readonly EmberShopItemDef[] = [
     costEmbers: 12,
     icon: '📜',
     rewardKind: 'wish_scroll',
+    amount: 1,
+  },
+  {
+    id: 'shop_ascend_core',
+    title: '神装升阶神石 ×1',
+    subtitle: '用于将 S级传世神装突破至神话品阶',
+    costEmbers: 45,
+    icon: '💎',
+    rewardKind: 'ascend_core',
     amount: 1,
   },
   {
@@ -788,6 +805,26 @@ export const EMBER_SHOP_ITEMS: readonly EmberShopItemDef[] = [
     icon: '🪐',
     rewardKind: 'mage_shards',
     targetMageId: 'void_chronomancer',
+    amount: 15,
+  },
+  {
+    id: 'shop_shadow_shards',
+    title: '夜刃魂晶 ×15',
+    subtitle: '用于解锁或升星【暗影诡术师】',
+    costEmbers: 20,
+    icon: '🗡️',
+    rewardKind: 'mage_shards',
+    targetMageId: 'shadow_trickster',
+    amount: 15,
+  },
+  {
+    id: 'shop_storm_shards',
+    title: '瓦伦魂晶 ×15',
+    subtitle: '用于解锁或升星【雷霆圣裁官】',
+    costEmbers: 20,
+    icon: '⚡',
+    rewardKind: 'mage_shards',
+    targetMageId: 'storm_warder',
     amount: 15,
   },
   {
@@ -1332,3 +1369,203 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
     ],
   },
 ];
+
+// ============================================================================
+// 7. 每日元素霸主悬赏（5 大轮换元素首领 · 推荐克制法师享 1.45× 伤害与 +50% 削韧）
+// ============================================================================
+
+export interface DailyBountyTierRewardDef {
+  tier: DailyBountyTier;
+  label: string;
+  hpScale: number;
+  atkScale: number;
+  gold: number;
+  gems: number;
+  crystals: number;
+  astralEmbers: number;
+  mageShards: number;
+  ascendCores: number;
+}
+
+export interface DailyBountyDef {
+  id: DailyBountyBossId;
+  name: string;
+  title: string;
+  subtitle: string;
+  icon: string;
+  themeColorHex: string;
+  bossKind: MonsterKind;
+  bossSpritePath: string;
+  realmId: number;
+  boardBgPath: string;
+  dioramaBgPath: string;
+  modifierId: ChapterModifierId;
+  featuredMageId: MageHeroId;
+  weaknessChip: string;
+  counterTip: string;
+  tierRewards: Record<DailyBountyTier, DailyBountyTierRewardDef>;
+}
+
+const DEFAULT_BOUNTY_TIER_REWARDS: Record<DailyBountyTier, DailyBountyTierRewardDef> = {
+  1: {
+    tier: 1,
+    label: '先锋悬赏',
+    hpScale: 0.85,
+    atkScale: 0.85,
+    gold: 680,
+    gems: 45,
+    crystals: 4,
+    astralEmbers: 6,
+    mageShards: 3,
+    ascendCores: 0,
+  },
+  2: {
+    tier: 2,
+    label: '大师悬赏',
+    hpScale: 1.12,
+    atkScale: 1.05,
+    gold: 1180,
+    gems: 75,
+    crystals: 7,
+    astralEmbers: 10,
+    mageShards: 5,
+    ascendCores: 0,
+  },
+  3: {
+    tier: 3,
+    label: '炼狱霸主',
+    hpScale: 1.42,
+    atkScale: 1.24,
+    gold: 1880,
+    gems: 110,
+    crystals: 12,
+    astralEmbers: 16,
+    mageShards: 8,
+    ascendCores: 1,
+  },
+};
+
+export const DAILY_BOUNTY_BOSSES: readonly DailyBountyDef[] = [
+  {
+    id: 'bounty_frost_dragon',
+    name: '永冻灾厄·霜翼骨龙皇',
+    title: '极寒龙庭悬赏',
+    subtitle: '5波极速讨伐 · 凛冬霜甲护体，劫火与融化核爆重创龙皇！',
+    icon: '❄️',
+    themeColorHex: '#38bdf8',
+    bossKind: 'boss_dragon',
+    bossSpritePath: '/assets/sprites/sprite_boss_dragon.png',
+    realmId: 2,
+    boardBgPath: '/assets/bg_board_crypt.jpg',
+    dioramaBgPath: '/assets/diorama_ch2.jpg',
+    modifierId: 'lava_ember',
+    featuredMageId: 'ember_pyromancer',
+    weaknessChip: '推荐克制：灰烬炎术士·凯尔 (1.45×伤 · +50%削韧)',
+    counterTip: '派出凯尔引爆场上炸药桶与霜火融爆球，瞬破霜翼骨龙皇星辰韧性。',
+    tierRewards: DEFAULT_BOUNTY_TIER_REWARDS,
+  },
+  {
+    id: 'bounty_ember_minotaur',
+    name: '炼狱霸主·熔核牛魔王',
+    title: '地心熔炉悬赏',
+    subtitle: '5波极速讨伐 · 狂暴重锤震地，极寒霜雷冻结熄灭炎威！',
+    icon: '🔥',
+    themeColorHex: '#f97316',
+    bossKind: 'boss_minotaur',
+    bossSpritePath: '/assets/sprites/sprite_boss_minotaur.png',
+    realmId: 3,
+    boardBgPath: '/assets/bg_board_lava.jpg',
+    dioramaBgPath: '/assets/diorama_ch3.jpg',
+    modifierId: 'frost_vein',
+    featuredMageId: 'frost_archmage',
+    weaknessChip: '推荐克制：凛冬霜语者·瑟琳 (1.45×伤 · +50%削韧)',
+    counterTip: '派出瑟琳高频触发冰封与超导碎甲，打断牛魔王双列重锤狂怒。',
+    tierRewards: DEFAULT_BOUNTY_TIER_REWARDS,
+  },
+  {
+    id: 'bounty_storm_golem',
+    name: '超载机神·磁暴泰坦王',
+    title: '雷城中枢悬赏',
+    subtitle: '5波极速讨伐 · 圣盾重甲防线，暗影穿刺绕后背刺贯杀！',
+    icon: '⚙️',
+    themeColorHex: '#a855f7',
+    bossKind: 'boss_golem',
+    bossSpritePath: '/assets/sprites/sprite_boss_golem.png',
+    realmId: 9,
+    boardBgPath: '/assets/bg_board_clockwork.jpg',
+    dioramaBgPath: '/assets/diorama_ch9.jpg',
+    modifierId: 'shield_fortress',
+    featuredMageId: 'shadow_trickster',
+    weaknessChip: '推荐克制：暗影诡术师·夜刃 (1.45×伤 · +50%削韧)',
+    counterTip: '派出夜刃以钻头破盾与顶壁折返背刺暴击，迅速拆解泰坦星核护甲。',
+    tierRewards: DEFAULT_BOUNTY_TIER_REWARDS,
+  },
+  {
+    id: 'bounty_shadow_lich',
+    name: '冥渊主宰·断罪巫妖皇',
+    title: '永夜王座悬赏',
+    subtitle: '5波极速讨伐 · 亡灵百鬼护法，圣堂雷光十字扫荡净化！',
+    icon: '✝️',
+    themeColorHex: '#facc15',
+    bossKind: 'boss_lich',
+    bossSpritePath: '/assets/sprites/sprite_boss_lich.png',
+    realmId: 5,
+    boardBgPath: '/assets/bg_board_throne.jpg',
+    dioramaBgPath: '/assets/diorama_ch5.jpg',
+    modifierId: 'storm_magnet',
+    featuredMageId: 'storm_warder',
+    weaknessChip: '推荐克制：雷霆圣裁官·瓦伦 (1.45×伤 · +50%削韧)',
+    counterTip: '派出瓦伦张开电磁圣盾，以圣十字激光与磁轨脉冲一举清灭护法并麻痹巫妖。',
+    tierRewards: DEFAULT_BOUNTY_TIER_REWARDS,
+  },
+  {
+    id: 'bounty_astral_pharaoh',
+    name: '星蚀神王·不朽金法老',
+    title: '流沙太阳悬赏',
+    subtitle: '5波极速讨伐 · 次元虫洞神罚，星界黑洞引力坍缩镇压！',
+    icon: '🪐',
+    themeColorHex: '#c084fc',
+    bossKind: 'boss_pharaoh',
+    bossSpritePath: '/assets/sprites/sprite_boss_pharaoh.png',
+    realmId: 8,
+    boardBgPath: '/assets/bg_board_desert.jpg',
+    dioramaBgPath: '/assets/diorama_ch8.jpg',
+    modifierId: 'prism_labyrinth',
+    featuredMageId: 'void_chronomancer',
+    weaknessChip: '推荐克制：星界占星师·露娜 (1.45×伤 · +50%削韧)',
+    counterTip: '派出露娜借助3段星轨预判与倍增棱镜阵，将超新星送入顶廊聚爆法老。',
+    tierRewards: DEFAULT_BOUNTY_TIER_REWARDS,
+  },
+];
+
+export function getLocalDayKey(nowMs: number = Date.now()): string {
+  const safeMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const d = new Date(safeMs);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function getDailyBountyById(id: DailyBountyBossId): DailyBountyDef {
+  return DAILY_BOUNTY_BOSSES.find((b) => b.id === id) ?? DAILY_BOUNTY_BOSSES[0]!;
+}
+
+export function getDailyBountyByDayKey(dayKey: string): DailyBountyDef {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dayKey || '').trim());
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const utcDayIndex = Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+    const idx =
+      ((utcDayIndex % DAILY_BOUNTY_BOSSES.length) + DAILY_BOUNTY_BOSSES.length) %
+      DAILY_BOUNTY_BOSSES.length;
+    return DAILY_BOUNTY_BOSSES[idx]!;
+  }
+  let hash = 0;
+  for (let i = 0; i < dayKey.length; i += 1) {
+    hash = (hash * 31 + dayKey.charCodeAt(i)) >>> 0;
+  }
+  return DAILY_BOUNTY_BOSSES[hash % DAILY_BOUNTY_BOSSES.length]!;
+}

@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import type { BallKind, SkillUpgradeDef } from '../src/core/contracts';
+import { computeAimPreview } from '../src/core/combatEngine';
+import {
+  BOARD,
+  type BallKind,
+  type CombatRunState,
+  type SkillUpgradeDef,
+} from '../src/core/contracts';
 import type { GameStoreState } from '../src/store/useGameStore';
 
 interface ArcaneDebugGlobal {
@@ -17,17 +23,17 @@ interface ArcaneDebugGlobal {
 const AUDIT_DIR =
   'C:\\Users\\Windows11\\.t3\\userdata\\providers\\antigravity\\ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32\\antigravity-acp\\brain\\6c0cb551-2e27-4098-bfcf-470e4a6c93d3\\scratch\\audit';
 
-test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, Save Backup & UX Visual Audit Suite', () => {
+test.describe('Arcane Ball Mage v6.0 — Full 100-Chapter, 10-Realm, Safe Forge, Paragon, Patrol/Bounty & 41-Screen UX Visual Audit Suite', () => {
   test.use({
-    viewport: { width: 412, height: 915 },
+    viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
     hasTouch: true,
   });
 
-  test('captures all 34+ critical v5.0 screens, verifies progressive gates, >=78% board occupancy, camera cutout safety, and 0 errors', async ({
+  test('captures all 41 critical v6.0 screens, verifies progressive gates, >=14px drag-arming, >=78% board occupancy, camera cutout safety, and 0 errors', async ({
     page,
   }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(120_000);
     fs.mkdirSync(AUDIT_DIR, { recursive: true });
 
     const consoleErrors: string[] = [];
@@ -89,6 +95,15 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await expect(page.getByTestId('tab-talents')).toContainText('🔒');
     const ch1LobbyBadgePips = await page.getByTestId('button-badge-pip').count();
     expect(ch1LobbyBadgePips).toBeLessThanOrEqual(1);
+
+    // Visual regression guard: Hero stat pills MUST NOT overlap behind Skip-Prologue CTA on 390×844!
+    const heroStatsRowBox = await page.getByTestId('home-hero-stats-row').boundingBox();
+    const skipPrologueBox = await page.getByTestId('btn-lobby-skip-prologue').boundingBox();
+    expect(heroStatsRowBox).not.toBeNull();
+    expect(skipPrologueBox).not.toBeNull();
+    expect(heroStatsRowBox!.y + heroStatsRowBox!.height).toBeLessThanOrEqual(
+      skipPrologueBox!.y,
+    );
 
     // 1. Capture Home Lobby (Progressive 5-Tab Dock, Clean Codex Button, Floating Pet, Map & Endless CTAs)
     await page.screenshot({ path: path.join(AUDIT_DIR, '01_home_lobby.png') });
@@ -227,7 +242,7 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     expect(skipBox!.y).toBeGreaterThanOrEqual(90);
     expect(skipBox!.height).toBeGreaterThanOrEqual(48);
 
-    // Assert expanded combat canvas (608×912) occupies >= 78% of vertical height between Top HUD bottom & Bottom Bar top on 412×915,
+    // Assert expanded combat canvas (608×912) occupies >= 78% of vertical height between Top HUD bottom & Bottom Bar top on 390×844,
     // and Tutorial Skip Bar sits cleanly in the dedicated strip ABOVE <canvas> (zero board/hand/trajectory collision!)
     const battleHeaderBox = await page.locator('[data-testid="battle-screen"] > header').boundingBox();
     const battleFooterBox = await page.locator('[data-testid="battle-screen"] > footer').boundingBox();
@@ -237,18 +252,38 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     expect(battleFooterBox).not.toBeNull();
     expect(cBox).not.toBeNull();
     expect(skipBox!.y + skipBox!.height).toBeLessThanOrEqual(cBox!.y + 4);
-    const availableArenaHeight412 =
+    const availableArenaHeightInitial =
       battleFooterBox!.y - (battleHeaderBox!.y + battleHeaderBox!.height);
-    expect(cBox!.height / Math.max(1, availableArenaHeight412)).toBeGreaterThanOrEqual(0.78);
+    expect(cBox!.height / Math.max(1, availableArenaHeightInitial)).toBeGreaterThanOrEqual(0.78);
 
     // 4. Capture Wave 1 + Tutorial Step 1 Ghost-Hand Drag Overlay
     await page.screenshot({ path: path.join(AUDIT_DIR, '04_tutorial_step1_wave1.png') });
 
-    // 5. Hold Pointer Aim on Canvas & Capture Multi-Bounce Aiming Pearls
+    // v6.0 Drag-Arming Guard: Stationary tap (0px movement) on an empty board tile MUST NOT fire the volley!
+    const emptyTileTapX = cBox!.x + cBox!.width * 0.5;
+    const emptyTileTapY = cBox!.y + cBox!.height * 0.68;
+    await page.mouse.move(emptyTileTapX, emptyTileTapY);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    const afterStationaryTap = await page.evaluate(() => {
+      const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
+        .__ARCANE_DEBUG__;
+      const run = dbg?.store.getState().activeRun;
+      return {
+        phase: run?.phase ?? null,
+        ballCount: run?.balls.length ?? -1,
+      };
+    });
+    expect(afterStationaryTap.phase).toBe('aiming');
+    expect(afterStationaryTap.ballCount).toBe(0);
+
+    // 5. Hold Pointer Aim on Canvas (>= 20px drag movement) & Capture Multi-Bounce Aiming Pearls
     const aimStartX = cBox!.x + cBox!.width * 0.5;
     const aimStartY = cBox!.y + cBox!.height * 0.72;
     const aimDragX = cBox!.x + cBox!.width * 0.76;
     const aimDragY = cBox!.y + cBox!.height * 0.36;
+    expect(Math.hypot(aimDragX - aimStartX, aimDragY - aimStartY)).toBeGreaterThanOrEqual(20);
 
     await page.mouse.move(aimStartX, aimStartY);
     await page.mouse.down();
@@ -256,13 +291,16 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await page.waitForTimeout(180);
     await page.screenshot({ path: path.join(AUDIT_DIR, '05_aiming_preview_pearls.png') });
 
-    // Upgrade ball deck with Mythic Awakening Combo balls before releasing to capture rich VFX mid-flight
+    // Upgrade ball deck with all 8 Mythic Awakening Combo balls before releasing to capture rich VFX mid-flight
     await page.evaluate(() => {
       const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
         .__ARCANE_DEBUG__;
       const run = dbg?.store.getState().activeRun;
       if (run) {
         const richDeck: BallKind[] = [
+          'frostfire_orb',
+          'railgun_pulse',
+          'magma_drill',
           'blizzard',
           'meteor',
           'cross_laser',
@@ -579,6 +617,7 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await page.waitForTimeout(450);
     await expect(page.getByTestId('huge-wave-banner')).toBeVisible();
     await expect(page.getByTestId('lethal-threat-pill')).toBeVisible();
+    await expect(page.locator('[data-testid="tactical-wave-hint"]')).toHaveCount(0);
     await page.screenshot({
       path: path.join(AUDIT_DIR, '09_wave10_huge_wave_miniboss_danger_row.png'),
     });
@@ -691,7 +730,7 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
       run.activePetId = 'flame_fox';
       run.petLevel = 3;
       run.wave = 15;
-      run.maxWaves = 25;
+      run.maxWaves = 15;
       run.phase = 'aiming';
       run.props = [
         { id: 'prop_ice_wall', kind: 'ice_wall', col: 0, row: 4, hp: 2, maxHp: 2, turnsLeft: 5 },
@@ -887,6 +926,10 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await page.waitForTimeout(2250);
     await expect(page.getByTestId('battle-modifier-badge')).toBeVisible();
     await expect(page.getByTestId('chilled-ball-tag')).toBeVisible();
+    const ultTruncatedStep13 = await page.getByTestId('ult-btn-title').evaluate(
+      (el) => el.scrollWidth > el.clientWidth + 1,
+    );
+    expect(ultTruncatedStep13).toBe(false);
     await page.screenshot({
       path: path.join(AUDIT_DIR, '13_new_realm_props_bosses_pets.png'),
     });
@@ -952,6 +995,12 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
       ];
     });
     await page.waitForTimeout(550);
+    const endlessWaveCard = page.getByTestId('battle-wave-card');
+    await expect(endlessWaveCard).toContainText('无尽');
+    const endlessWaveCardOverflow = await endlessWaveCard.evaluate(
+      (el) => el.scrollWidth > el.clientWidth + 1,
+    );
+    expect(endlessWaveCardOverflow).toBe(false);
     await page.screenshot({ path: path.join(AUDIT_DIR, '14_endless_tower_battle.png') });
 
     await page.evaluate(() => {
@@ -996,7 +1045,7 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     const exportedCodeInput = page.getByLabel('已生成的存档码');
     await expect(exportedCodeInput).toBeVisible();
     const exportedCode = await exportedCodeInput.inputValue();
-    expect(exportedCode.startsWith('ABM5-')).toBe(true);
+    expect(exportedCode.startsWith('ABM6-')).toBe(true);
 
     await page.getByTestId('input-import-save-code').fill(exportedCode);
     await page.getByTestId('btn-preview-import-save').click();
@@ -1006,6 +1055,13 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await expect(page.getByTestId('modal-settings')).toContainText('即将恢复：');
     await page.getByTestId('btn-confirm-import-save').scrollIntoViewIfNeeded();
     await page.waitForTimeout(150);
+
+    // Visual regression guard: Close button MUST stay pinned & unclipped >= 38px even after scrolling!
+    await expect(page.getByTestId('btn-close-settings')).toBeVisible();
+    const closeSettingsBox = await page.getByTestId('btn-close-settings').boundingBox();
+    expect(closeSettingsBox).not.toBeNull();
+    expect(closeSettingsBox!.y).toBeGreaterThanOrEqual(38);
+    expect(closeSettingsBox!.height).toBeGreaterThanOrEqual(46);
 
     await page.screenshot({ path: path.join(AUDIT_DIR, '16_v4_settings_modal.png') });
     await page.evaluate(() => {
@@ -1024,6 +1080,13 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await page.getByTestId('btn-inspect-open-codex').click();
     await page.waitForSelector('[data-testid="modal-codex"]');
     await page.waitForTimeout(220);
+    const codexUnclaimedLabel = page.getByTestId('codex-unclaimed-label');
+    if (await codexUnclaimedLabel.isVisible()) {
+      const codexLabelTruncated = await codexUnclaimedLabel.evaluate(
+        (el) => el.scrollWidth > el.clientWidth + 1,
+      );
+      expect(codexLabelTruncated).toBe(false);
+    }
     await page.screenshot({ path: path.join(AUDIT_DIR, '18_v4_codex_bestiary_detail.png') });
 
     // Switch to Reactions tab in Codex to verify visual A + B -> C formula cards
@@ -1104,7 +1167,9 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(AUDIT_DIR, '20_v4_s_relic_reforge_compare.png') });
     await page.getByTestId('btn-reforge-affixes').click();
-    await page.waitForTimeout(180);
+    await page.waitForSelector('[data-testid="reforge-preview-box"]');
+    await page.getByTestId('btn-reforge-use-new').click();
+    await page.waitForTimeout(160);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(180);
     if (await page.getByTestId('modal-bag-compare').isVisible()) {
@@ -1137,6 +1202,24 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await page.getByTestId('tab-summon').click();
     await page.waitForSelector('[data-testid="summon-altar-sheet"]');
     await page.waitForTimeout(250);
+    const featuredRelicNames = page.locator('[data-testid^="featured-relic-name-"]');
+    const featuredRelicCount = await featuredRelicNames.count();
+    expect(featuredRelicCount).toBeGreaterThanOrEqual(1);
+    for (let i = 0; i < featuredRelicCount; i += 1) {
+      const isTruncated = await featuredRelicNames
+        .nth(i)
+        .evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+      expect(isTruncated).toBe(false);
+    }
+    const featuredRelicSubs = page.locator('[data-testid^="featured-relic-sub-"]');
+    const featuredRelicSubCount = await featuredRelicSubs.count();
+    expect(featuredRelicSubCount).toBe(featuredRelicCount);
+    for (let i = 0; i < featuredRelicSubCount; i += 1) {
+      const isSubTruncated = await featuredRelicSubs
+        .nth(i)
+        .evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+      expect(isSubTruncated).toBe(false);
+    }
     await page.screenshot({ path: path.join(AUDIT_DIR, '22_v4_native_summon_sanctuary.png') });
 
     await page.getByTestId('btn-summon-10').click();
@@ -1147,6 +1230,15 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await page.getByTestId('btn-skip-ceremony').click();
     await page.waitForSelector('[data-testid="summon-10pull-grid"]');
     await page.waitForTimeout(250);
+    const summonCardTops = page.locator('[data-testid^="summon-card-top-"]');
+    const summonCardTopCount = await summonCardTops.count();
+    expect(summonCardTopCount).toBe(10);
+    for (let i = 0; i < summonCardTopCount; i += 1) {
+      const topOverflow = await summonCardTops
+        .nth(i)
+        .evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+      expect(topOverflow).toBe(false);
+    }
     await page.screenshot({ path: path.join(AUDIT_DIR, '24_v4_summon_10pull_results.png') });
     await page.getByTestId('btn-close-summon-results').click();
     await page.waitForTimeout(200);
@@ -1230,7 +1322,9 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     // 27. Unlock Destruction Keystone in Talents & Pets Tab
     await page.getByTestId('tab-talents').click();
     await page.waitForSelector('[data-testid="talent-pet-sheet"]');
-    await page.getByTestId('btn-unlock-keystone-keystone_overdrive').click();
+    const overdriveKeystoneBtn = page.getByTestId('btn-unlock-keystone-keystone_overdrive');
+    await overdriveKeystoneBtn.scrollIntoViewIfNeeded();
+    await overdriveKeystoneBtn.click();
     await page.waitForTimeout(220);
     await page.screenshot({ path: path.join(AUDIT_DIR, '27_v4_branching_talent_keystones.png') });
 
@@ -1243,14 +1337,15 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
         save: {
           ...s.save,
           unlockedChapter: Math.max(25, s.save.unlockedChapter),
-          selectedChapter: 3,
+          selectedChapter: 10,
           activeMageId: 'frost_archmage',
         },
       }));
-      dbg.store.getState().startBattle(3);
+      dbg.store.getState().startBattle(10);
       const run = dbg.store.getState().activeRun;
       if (run) {
-        run.wave = 10;
+        run.wave = 15;
+        run.maxWaves = 15;
         run.manaCharge = 200;
         run.evadeCharges = 1;
         run.runRelics = ['relic_prism_core', 'relic_backstab_dagger', 'relic_breaker_hammer'];
@@ -1372,17 +1467,17 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     });
     await page.waitForTimeout(1300);
 
-    // 30. Trigger Wave 6 Arcane Ball Workshop Modal (Deck Culling / Ball Fusion / Relic Forge)
+    // 30. Trigger Wave 11 Arcane Ball Workshop Modal (v6 W5/W11 Deck Culling / Ball Fusion / Relic Forge)
     await page.evaluate(() => {
       const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
         .__ARCANE_DEBUG__;
       const run = dbg?.store.getState().activeRun;
       if (!run) return;
       run.phase = 'aiming';
-      run.wave = 6;
+      run.wave = 11;
       run.pendingArcaneEvent = {
         eventId: 'workshop_deck_forge',
-        wave: 6,
+        wave: 11,
         title: '秘术弹珠工坊',
         subtitle: '古代矮人留下的奥术熔炉仍在运转，可精简提纯弹仓或直接聚变高阶觉醒魔球。',
         choices: [
@@ -1418,6 +1513,485 @@ test.describe('Arcane Ball Mage v5.0 — Full 100-Chapter, 10-Realm, Tutorial, S
     await page.screenshot({ path: path.join(AUDIT_DIR, '30_v4_battle_arcane_workshop.png') });
     await page.getByTestId('event-choice-0').click();
     await page.waitForTimeout(200);
+
+    // =========================================================================
+    // 31–36. v6.0 Daily Elemental Boss Bounty, 12h Astral Patrol & 3★ Quick Sweep,
+    // Safe Forge Keep/Replace + S-Relic Mythic Ascension, Lv.15 Pet & Paragon Constellation,
+    // Prop-Aware Multi-Bounce Aim + Tactical Step, and Live Damage Breakdown Meter!
+    // =========================================================================
+
+    // 31. Return to HomeLobby -> Open Daily Elemental Boss Bounty Modal (`31_v6_daily_bounty_modal.png`)
+    await page.evaluate(() => {
+      const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
+        .__ARCANE_DEBUG__;
+      if (!dbg) return;
+      dbg.store.getState().returnToHome('adventure');
+      dbg.store.setState((s) => ({
+        save: {
+          ...s.save,
+          unlockedChapter: 55,
+          selectedChapter: 10,
+          bestWaves: { ...s.save.bestWaves, 10: 15 },
+          chapterStars: { ...s.save.chapterStars, 10: 3 },
+          patrolState: {
+            lastClaimAtMs: Date.now() - 8 * 60 * 60 * 1000,
+            quickPatrolDayKey: '',
+            quickPatrolsUsed: 0,
+          },
+        },
+      }));
+    });
+    await page.waitForSelector('[data-testid="home-lobby"]');
+    await page.waitForTimeout(220);
+
+    const openBountyBtn = page.getByTestId('btn-open-daily-bounty');
+    await expect(openBountyBtn).toBeVisible();
+    const openBountyBox = await openBountyBtn.boundingBox();
+    expect(openBountyBox!.height).toBeGreaterThanOrEqual(44);
+    await openBountyBtn.click();
+    await page.waitForSelector('[data-testid="daily-bounty-modal"]');
+    await page.waitForTimeout(220);
+
+    const closeBountyBox = await page.getByTestId('btn-close-daily-bounty').boundingBox();
+    const bountyTier1Box = await page.getByTestId('btn-start-bounty-tier-1').boundingBox();
+    const bountyTier3Box = await page.getByTestId('btn-start-bounty-tier-3').boundingBox();
+    expect(closeBountyBox!.y).toBeGreaterThanOrEqual(38);
+    expect(closeBountyBox!.width).toBeGreaterThanOrEqual(44);
+    expect(closeBountyBox!.height).toBeGreaterThanOrEqual(44);
+    expect(bountyTier1Box!.height).toBeGreaterThanOrEqual(44);
+    expect(bountyTier3Box!.height).toBeGreaterThanOrEqual(44);
+
+    await page.screenshot({ path: path.join(AUDIT_DIR, '31_v6_daily_bounty_modal.png') });
+    await page.getByTestId('btn-close-daily-bounty').click();
+    await page.waitForTimeout(180);
+
+    // 32. Verify 3★ Quick Sweep CTA on Lobby Card & Open 12h Astral Patrol Modal (`32_v6_astral_patrol_sweep.png`)
+    const quickSweepBtn = page.getByTestId('btn-quick-sweep');
+    await expect(quickSweepBtn).toBeVisible();
+    const sweepBox = await quickSweepBtn.boundingBox();
+    const waveChestBox = await page.getByTestId('btn-wave-chest-1').boundingBox();
+    expect(sweepBox!.height).toBeGreaterThanOrEqual(44);
+    expect(waveChestBox!.height).toBeGreaterThanOrEqual(44);
+
+    const openPatrolBtn = page.getByTestId('btn-open-patrol');
+    await expect(openPatrolBtn).toBeVisible();
+    const openPatrolBox = await openPatrolBtn.boundingBox();
+    expect(openPatrolBox!.width).toBeGreaterThanOrEqual(44);
+    expect(openPatrolBox!.height).toBeGreaterThanOrEqual(44);
+    await openPatrolBtn.click();
+    await page.waitForSelector('[data-testid="patrol-modal"]');
+    await page.waitForTimeout(220);
+
+    const closePatrolBox = await page.getByTestId('btn-close-patrol').boundingBox();
+    const claimOfflineBox = await page.getByTestId('btn-claim-offline-patrol').boundingBox();
+    const claimQuickBox = await page.getByTestId('btn-claim-quick-patrol').boundingBox();
+    expect(closePatrolBox!.y).toBeGreaterThanOrEqual(38);
+    expect(closePatrolBox!.width).toBeGreaterThanOrEqual(44);
+    expect(closePatrolBox!.height).toBeGreaterThanOrEqual(44);
+    expect(claimOfflineBox!.height).toBeGreaterThanOrEqual(44);
+    expect(claimQuickBox!.height).toBeGreaterThanOrEqual(44);
+
+    await page.screenshot({ path: path.join(AUDIT_DIR, '32_v6_astral_patrol_sweep.png') });
+    await page.getByTestId('btn-close-patrol').click();
+    await page.waitForTimeout(180);
+
+    // 33. EquipmentSheet Safe Forge Keep/Replace Side-by-Side Preview & S-Relic Mythic Ascension (`33_v6_safe_forge_reforge_ascend.png`)
+    await page.evaluate(() => {
+      const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
+        .__ARCANE_DEBUG__;
+      if (!dbg) return;
+      dbg.store.setState((s) => ({
+        save: {
+          ...s.save,
+          gold: 95_000,
+          crystals: 150,
+          relicAscendCores: 2,
+          pendingReforgePreview: null,
+          equipped: {
+            ...s.save.equipped,
+            staff: {
+              uid: 'v6_safe_forge_staff',
+              slot: 'staff',
+              tier: 4,
+              level: 45,
+              relicId: 'relic_staff_eternal',
+              setId: 'arcane_storm',
+              affixes: [
+                { kind: 'crit_rate', value: 0.08 },
+                { kind: 'boss_break', value: 0.16 },
+                { kind: 'ult_charge', value: 0.14 },
+              ],
+            },
+          },
+        },
+      }));
+    });
+    await page.getByTestId('tab-gear').click();
+    await page.waitForSelector('[data-testid="equipment-sheet"]');
+    await page.waitForTimeout(200);
+
+    await page.getByTestId('eq-slot-staff').click();
+    await page.waitForSelector('[data-testid="modal-gear-detail"]');
+    await page.waitForTimeout(180);
+
+    await expect(page.getByTestId('relic-ascend-panel')).toBeVisible();
+    await expect(page.locator('[data-testid="gear-tier-cap-hint"]')).toHaveCount(0);
+    const closeGearBox = await page.getByTestId('btn-close-gear-detail').boundingBox();
+    const ascendBtnBox = await page.getByTestId('btn-ascend-relic').boundingBox();
+    expect(closeGearBox!.y).toBeGreaterThanOrEqual(38);
+    expect(closeGearBox!.width).toBeGreaterThanOrEqual(44);
+    expect(closeGearBox!.height).toBeGreaterThanOrEqual(44);
+    expect(ascendBtnBox!.height).toBeGreaterThanOrEqual(44);
+
+    await page.getByTestId('btn-reforge-affixes').click();
+    await page.waitForSelector('[data-testid="reforge-preview-box"]');
+    await expect(page.getByTestId('btn-ascend-relic')).toBeDisabled();
+    await expect(page.getByTestId('btn-convert-set')).toBeDisabled();
+    await page.waitForTimeout(2450);
+
+    const previewBox = page.getByTestId('reforge-preview-box');
+    await expect(previewBox).toContainText('原词条');
+    await expect(previewBox).toContainText('新洗练词条');
+    const keepOldBox = await page.getByTestId('btn-reforge-keep-old').boundingBox();
+    const useNewBox = await page.getByTestId('btn-reforge-use-new').boundingBox();
+    const reforgeBtnBox = await page.getByTestId('btn-reforge-affixes').boundingBox();
+    const convertBtnBox = await page.getByTestId('btn-convert-set').boundingBox();
+    const gearDetailModalBox = await page.getByTestId('modal-gear-detail').boundingBox();
+    const gearDetailCardBox = await page
+      .locator('[data-testid="modal-gear-detail"] > .sc-card')
+      .boundingBox();
+    expect(keepOldBox!.height).toBeGreaterThanOrEqual(44);
+    expect(useNewBox!.height).toBeGreaterThanOrEqual(44);
+    expect(useNewBox!.y + useNewBox!.height).toBeLessThanOrEqual(844);
+    expect(reforgeBtnBox).not.toBeNull();
+    expect(convertBtnBox).not.toBeNull();
+    expect(gearDetailModalBox).not.toBeNull();
+    expect(gearDetailCardBox).not.toBeNull();
+    expect(reforgeBtnBox!.height).toBeGreaterThanOrEqual(44);
+    expect(convertBtnBox!.height).toBeGreaterThanOrEqual(44);
+    expect(reforgeBtnBox!.y + reforgeBtnBox!.height).toBeLessThanOrEqual(
+      gearDetailModalBox!.y + gearDetailModalBox!.height,
+    );
+    expect(convertBtnBox!.y + convertBtnBox!.height).toBeLessThanOrEqual(
+      gearDetailModalBox!.y + gearDetailModalBox!.height,
+    );
+    expect(reforgeBtnBox!.y + reforgeBtnBox!.height).toBeLessThanOrEqual(
+      gearDetailCardBox!.y + gearDetailCardBox!.height,
+    );
+    expect(convertBtnBox!.y + convertBtnBox!.height).toBeLessThanOrEqual(
+      gearDetailCardBox!.y + gearDetailCardBox!.height,
+    );
+
+    await page.screenshot({ path: path.join(AUDIT_DIR, '33_v6_safe_forge_reforge_ascend.png') });
+    await page.getByTestId('btn-reforge-use-new').click();
+    await page.waitForTimeout(140);
+    await page.getByTestId('btn-close-gear-detail').click();
+    await page.waitForTimeout(180);
+
+    // 34. TalentAndPetSheet Lv.15/15 Max Guardian Beasts & Paragon Constellation (`34_v6_paragon_constellation.png`)
+    await page.evaluate(() => {
+      const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
+        .__ARCANE_DEBUG__;
+      if (!dbg) return;
+      dbg.store.setState((s) => ({
+        save: {
+          ...s.save,
+          unlockedChapter: 60,
+          gold: 240_000,
+          crystals: 320,
+          paragonLevel: 15,
+          unlockedPets: {
+            ice_dragon: 15,
+            flame_fox: 15,
+            thunder_owl: 15,
+            gold_slime: 12,
+          },
+        },
+      }));
+    });
+    await page.getByTestId('tab-talents').click();
+    await page.waitForSelector('[data-testid="talent-pet-sheet"]');
+    await page.waitForTimeout(220);
+
+    const maxPetUpgradeBtn = page.getByTestId('btn-pet-upgrade-thunder_owl');
+    await expect(maxPetUpgradeBtn).toContainText('Lv.15/15 满级圣兽');
+    const maxPetBtnBox = await maxPetUpgradeBtn.boundingBox();
+    expect(maxPetBtnBox!.height).toBeGreaterThanOrEqual(44);
+
+    const paragonCard = page.getByTestId('paragon-constellation-card');
+    await paragonCard.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(180);
+    await expect(paragonCard).toContainText('巅峰星盘');
+    const paragonBtn1 = page.getByTestId('btn-upgrade-paragon-1');
+    const paragonBtn5 = page.getByTestId('btn-upgrade-paragon-5');
+    const p1Box = await paragonBtn1.boundingBox();
+    const p5Box = await paragonBtn5.boundingBox();
+    expect(p1Box!.height).toBeGreaterThanOrEqual(44);
+    expect(p5Box!.height).toBeGreaterThanOrEqual(44);
+
+    await page.screenshot({ path: path.join(AUDIT_DIR, '34_v6_paragon_constellation.png') });
+    await paragonBtn1.click();
+    await page.waitForTimeout(180);
+    await expect(page.getByTestId('paragon-level-badge')).toContainText('Lv.16 / 100');
+
+    // 35. Battle Tactical Step + 2-Bounce Preview + portal_in -> portal_out Exit Ray + powder_keg 3×3 Blast Tiles (`35_v6_battle_tactical_step_prop_aim.png`)
+    await page.evaluate(() => {
+      const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
+        .__ARCANE_DEBUG__;
+      if (!dbg) return;
+      dbg.store.setState((s) => ({
+        save: {
+          ...s.save,
+          activeMageId: 'arcane_apprentice',
+          tutorialStep: 'completed',
+          selectedChapter: 12,
+        },
+      }));
+      dbg.store.getState().startBattle(12);
+      const run = dbg.store.getState().activeRun;
+      if (!run) return;
+      run.phase = 'aiming';
+      run.wave = 4;
+      run.maxWaves = 10;
+      run.heroX = 285; // col 2 center (60 + 2.5 * 90)
+      run.heroPrevX = 285;
+      run.tacticalStepsLeft = 2;
+      run.pendingArcaneEvent = null;
+      run.ballDeck = ['frostfire_orb', 'railgun_pulse', 'magma_drill', 'blizzard', 'god_lance'];
+      run.props = [
+        {
+          id: 'v6_aim_portal_in',
+          kind: 'portal_in',
+          col: 2,
+          row: 4,
+          hp: 99,
+          maxHp: 99,
+          turnsLeft: 6,
+          linkedPropId: 'v6_aim_portal_out',
+        },
+        {
+          id: 'v6_aim_portal_out',
+          kind: 'portal_out',
+          col: 4,
+          row: 0,
+          hp: 99,
+          maxHp: 99,
+          turnsLeft: 6,
+        },
+        {
+          id: 'v6_aim_keg',
+          kind: 'powder_keg',
+          col: 3,
+          row: 2,
+          hp: 1,
+          maxHp: 1,
+          turnsLeft: 99,
+        },
+      ];
+      run.monsters = [
+        {
+          id: 'v6_aim_mob_l',
+          kind: 'frost_revenant',
+          name: '凛霜亡魂',
+          isBoss: false,
+          isMiniBoss: false,
+          col: 2,
+          row: 2,
+          gridW: 1,
+          gridH: 1,
+          hp: 4200,
+          maxHp: 4200,
+          atk: 260,
+          isRanged: false,
+          hasFrontShield: false,
+          isHealer: false,
+          explodesOnDeath: false,
+          frostArmorActive: true,
+          actionCd: 2,
+          actionPeriod: 2,
+          bossSlamCols: null,
+          bossTurnCounter: 0,
+          frozenTurns: 0,
+          burnTurns: 0,
+          burnTickDmg: 0,
+          prevCol: 2,
+          prevRow: 2,
+          spawnStaggerIndex: 0,
+        },
+        {
+          id: 'v6_aim_mob_r',
+          kind: 'clockwork_automaton',
+          name: '发条魔偶',
+          isBoss: false,
+          isMiniBoss: false,
+          col: 4,
+          row: 2,
+          gridW: 1,
+          gridH: 1,
+          hp: 4800,
+          maxHp: 4800,
+          atk: 290,
+          isRanged: false,
+          hasFrontShield: false,
+          isHealer: false,
+          explodesOnDeath: false,
+          actionCd: 2,
+          actionPeriod: 2,
+          bossSlamCols: null,
+          bossTurnCounter: 0,
+          frozenTurns: 0,
+          burnTurns: 0,
+          burnTickDmg: 0,
+          prevCol: 4,
+          prevRow: 2,
+          spawnStaggerIndex: 1,
+        },
+        {
+          id: 'v6_aim_mob_far',
+          kind: 'archer',
+          name: '骷髅神射手',
+          isBoss: false,
+          isMiniBoss: false,
+          col: 5,
+          row: 1,
+          gridW: 1,
+          gridH: 1,
+          hp: 3100,
+          maxHp: 3100,
+          atk: 240,
+          isRanged: true,
+          hasFrontShield: false,
+          isHealer: false,
+          explodesOnDeath: false,
+          actionCd: 1,
+          actionPeriod: 2,
+          bossSlamCols: null,
+          bossTurnCounter: 0,
+          frozenTurns: 0,
+          burnTurns: 0,
+          burnTickDmg: 0,
+          prevCol: 5,
+          prevRow: 1,
+          spawnStaggerIndex: 2,
+        },
+      ];
+    });
+    await page.waitForSelector('[data-testid="battle-screen"]');
+    await page.waitForTimeout(350);
+
+    const stepLeftBtn = page.getByTestId('btn-tactical-step-left');
+    const stepRightBtn = page.getByTestId('btn-tactical-step-right');
+    await expect(stepLeftBtn).toBeVisible();
+    await expect(stepRightBtn).toBeVisible();
+    await expect(stepLeftBtn).toContainText('◀闪');
+    await expect(stepRightBtn).toContainText('闪·2▶');
+    const stepLBox = await stepLeftBtn.boundingBox();
+    const stepRBox = await stepRightBtn.boundingBox();
+    expect(stepLBox!.width).toBeGreaterThanOrEqual(44);
+    expect(stepLBox!.height).toBeGreaterThanOrEqual(44);
+    expect(stepRBox!.width).toBeGreaterThanOrEqual(44);
+    expect(stepRBox!.height).toBeGreaterThanOrEqual(44);
+    const ultTruncatedStep35 = await page.getByTestId('ult-btn-title').evaluate(
+      (el) => el.scrollWidth > el.clientWidth + 1,
+    );
+    expect(ultTruncatedStep35).toBe(false);
+
+    const v6CanvasBox = await page
+      .locator('[data-testid="battle-canvas-host"] canvas')
+      .boundingBox();
+    expect(v6CanvasBox).not.toBeNull();
+    // Hero is at X=285 out of 660 logical width (0.4318), heroY=860 out of 1020 logical height (0.843)
+    const propAimStartX = v6CanvasBox!.x + v6CanvasBox!.width * (285 / 660);
+    const propAimStartY = v6CanvasBox!.y + v6CanvasBox!.height * 0.78;
+    const propAimTargetX = v6CanvasBox!.x + v6CanvasBox!.width * (291 / 660);
+    const propAimTargetY = v6CanvasBox!.y + v6CanvasBox!.height * 0.34;
+    expect(
+      Math.hypot(propAimTargetX - propAimStartX, propAimTargetY - propAimStartY),
+    ).toBeGreaterThanOrEqual(20);
+
+    await page.mouse.move(propAimStartX, propAimStartY);
+    await page.mouse.down();
+    await page.mouse.move(propAimTargetX, propAimTargetY, { steps: 10 });
+    await page.waitForTimeout(220);
+
+    // Verify v6_aim_keg is at (col: 3, row: 2) and portal_exit ray triggers all 9 (3×3) powder_keg blast cells!
+    const step35RunSnapshot = await page.evaluate(() => {
+      const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
+        .__ARCANE_DEBUG__;
+      const run = dbg?.store.getState().activeRun;
+      return run ? (JSON.parse(JSON.stringify(run)) as CombatRunState) : null;
+    });
+    expect(step35RunSnapshot).not.toBeNull();
+    const kegProp = step35RunSnapshot!.props.find((p) => p.id === 'v6_aim_keg');
+    expect(kegProp).toBeDefined();
+    expect(kegProp!.col).toBe(3);
+    expect(kegProp!.row).toBe(2);
+
+    const targetBoardX =
+      26 + ((propAimTargetX - v6CanvasBox!.x) / v6CanvasBox!.width) * 608;
+    const targetBoardY =
+      22 + ((propAimTargetY - v6CanvasBox!.y) / v6CanvasBox!.height) * 912 - 32;
+    const step35Preview = computeAimPreview(step35RunSnapshot!, {
+      x: targetBoardX - step35RunSnapshot!.heroX,
+      y: targetBoardY - (BOARD.heroY - 26),
+    });
+    expect(step35Preview.secondaryRays.some((r) => r.kind === 'portal_exit')).toBe(true);
+    const kegBlastCells = step35Preview.aoeCells.filter((c) => c.kind === 'powder_keg');
+    expect(kegBlastCells).toHaveLength(9);
+
+    await page.screenshot({
+      path: path.join(AUDIT_DIR, '35_v6_battle_tactical_step_prop_aim.png'),
+    });
+
+    // Release pointer and populate Damage Breakdown Meter for Screen 36
+    await page.mouse.up();
+    await page.waitForTimeout(180);
+
+    // 36. Live Build Drawer Horizontal DPS Damage Breakdown Meter (`36_v6_damage_breakdown_meter.png`)
+    await page.evaluate(() => {
+      const dbg = (window as unknown as { __ARCANE_DEBUG__?: ArcaneDebugGlobal })
+        .__ARCANE_DEBUG__;
+      const run = dbg?.store.getState().activeRun;
+      if (!run) return;
+      run.balls = [];
+      run.launchQueue = [];
+      run.phase = 'aiming';
+      run.tacticalStepsLeft = 2;
+      run.damageBreakdown = {
+        frostfire_orb: 54_800,
+        railgun_pulse: 39_200,
+        magma_drill: 28_400,
+        reaction_melt: 23_600,
+        mage_ultimate: 19_800,
+        board_prop: 14_500,
+        companion_pet: 9_200,
+      };
+    });
+    await page.waitForTimeout(150);
+
+    await page.getByTestId('ball-deck-badge').click();
+    await page.waitForSelector('[data-testid="modal-ball-deck-drawer"]');
+    await page.waitForTimeout(160);
+
+    const drawerDamageTab = page.getByTestId('drawer-tab-damage');
+    const drawerDamageTabBox = await drawerDamageTab.boundingBox();
+    const closeDrawerBox = await page.getByTestId('btn-close-deck-drawer').boundingBox();
+    expect(closeDrawerBox!.y).toBeGreaterThanOrEqual(38);
+    expect(closeDrawerBox!.width).toBeGreaterThanOrEqual(44);
+    expect(closeDrawerBox!.height).toBeGreaterThanOrEqual(44);
+    expect(drawerDamageTabBox!.height).toBeGreaterThanOrEqual(44);
+
+    await drawerDamageTab.click();
+    await page.waitForSelector('[data-testid="damage-breakdown-panel"]');
+    await page.waitForTimeout(200);
+    await expect(page.getByTestId('damage-breakdown-panel')).toContainText('伤害统计');
+    await expect(page.getByTestId('damage-row-frostfire_orb')).toBeVisible();
+    await expect(page.getByTestId('damage-row-railgun_pulse')).toBeVisible();
+    await expect(page.getByTestId('damage-row-reaction_melt')).toBeVisible();
+
+    await page.screenshot({ path: path.join(AUDIT_DIR, '36_v6_damage_breakdown_meter.png') });
+    await page.getByTestId('btn-close-deck-drawer').click();
+    await page.waitForTimeout(180);
 
     // Also verify expanded combat canvas vertical occupancy >= 78% on 390×844 portrait
     await page.setViewportSize({ width: 390, height: 844 });

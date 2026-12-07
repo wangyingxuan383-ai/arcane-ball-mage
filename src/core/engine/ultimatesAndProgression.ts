@@ -6,7 +6,6 @@ import {
   type MageHeroId,
   type SkillSchoolTag,
   type SkillUpgradeDef,
-  gridCellCenter,
 } from '../contracts';
 import { MAGE_HERO_META } from '../mageArsenalCatalog';
 import {
@@ -111,14 +110,18 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
       if ((state.ownedSkills[s.id] ?? 0) >= 2) continue;
       if (!s.comboRequires) continue;
       const [reqA, reqB] = s.comboRequires;
-      if (!state.ballDeck.includes(reqA) || !state.ballDeck.includes(reqB)) continue;
+      const hasBothReq =
+        reqA === reqB
+          ? state.ballDeck.filter((b) => b === reqA).length >= 2
+          : state.ballDeck.includes(reqA) && state.ballDeck.includes(reqB);
+      if (!hasBothReq) continue;
       eligibleCombos.push(s);
       continue;
     }
 
     if (s.enableDeathBlast && state.hasDeathBlast) continue;
-    if (s.enableTurnShield && state.hasTurnShield) continue;
-    if (s.vampireComboHeal && state.vampireComboHeal) continue;
+    if (s.enableTurnShield && ((state.ownedSkills[s.id] ?? 0) >= 1 || (state.turnShieldRatio ?? 0) >= 0.24)) continue;
+    if (s.vampireComboHeal && (state.vampireHealStacks ?? 0) >= 2) continue;
     if (s.critAdd && state.critRate >= 0.85) continue;
     regularPool.push(s);
   }
@@ -147,6 +150,19 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
 
   state.ownedSkills[def.id] = (state.ownedSkills[def.id] ?? 0) + 1;
 
+  if (def.isAwakeningCombo && def.comboRequires) {
+    const grantCount = def.ballGrant ? 1 : 0;
+    let removalsAllowed = Math.max(0, state.ballDeck.length + grantCount - 3);
+    for (const reqKind of def.comboRequires) {
+      if (removalsAllowed <= 0) break;
+      const idx = state.ballDeck.indexOf(reqKind);
+      if (idx !== -1) {
+        state.ballDeck.splice(idx, 1);
+        removalsAllowed -= 1;
+      }
+    }
+  }
+
   if (def.ballGrant) {
     state.ballDeck.push(def.ballGrant);
   }
@@ -168,7 +184,9 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
     state.bossDamageBonus = Number((state.bossDamageBonus + def.bossDmgAdd).toFixed(4));
   }
   if (def.vampireComboHeal) {
+    const prevStacks = state.vampireHealStacks ?? (state.vampireComboHeal ? 1 : 0);
     state.vampireComboHeal = true;
+    state.vampireHealStacks = prevStacks + 1;
   }
   if (def.manaOnKillAdd) {
     state.manaOnKillBonus = (state.manaOnKillBonus || 0) + def.manaOnKillAdd;
@@ -192,10 +210,12 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
     state.hasDeathBlast = true;
   }
   if (def.enableTurnShield) {
+    const prevRatio = state.turnShieldRatio ?? (state.hasTurnShield ? 0.12 : 0);
     state.hasTurnShield = true;
-    const shieldAmt = Math.round(state.heroMaxHp * 0.12);
+    state.turnShieldRatio = Number((prevRatio + 0.12).toFixed(4));
+    const shieldAmt = Math.round(state.heroMaxHp * state.turnShieldRatio);
     state.heroShield = Math.max(state.heroShield, shieldAmt);
-    shieldGained = shieldAmt;
+    shieldGained = Math.round(state.heroMaxHp * 0.12);
   }
 
   if (totalHealed > 0 || shieldGained > 0) {
@@ -281,7 +301,7 @@ export function castActiveMageNova(state: CombatRunState): boolean {
         color: 0x38bdf8,
       });
 
-      const mult = (isOvercharged ? 3.8 : 2.4) + starSteps * 0.16;
+      const mult = (isOvercharged ? 4.0 : 2.55) + starSteps * 0.18;
       const novaDmg = Math.max(1, Math.round(mult * unitAtk));
       const hitSnapshot = [...state.monsters];
       for (const m of hitSnapshot) {
@@ -292,22 +312,22 @@ export function castActiveMageNova(state: CombatRunState): boolean {
           heavyHit: true,
           fromUltimate: true,
           isAoE: true,
+          attributionSource: 'mage_ultimate',
         });
       }
 
       const pushSnapshot = [...state.monsters].sort((a, b) => a.row - b.row);
       for (const m of pushSnapshot) {
         if (m.hp <= 0) continue;
-        m.frozenTurns = Math.max(m.frozenTurns, 1);
-        const c = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
-        state.events.push({
-          type: 'monster_frozen',
-          monsterId: m.id,
-          x: c.x,
-          y: c.y,
-        });
+        applyFreezeToMonster(state, m, 1, true, false, isOvercharged, 'mage_ultimate');
 
-        if (m.row > 0 && canOccupyGrid(state.monsters, m.col, m.row - 1, m.gridW, m.gridH, m.id)) {
+        if (
+          m.hp > 0 &&
+          !m.isBoss &&
+          !m.isMiniBoss &&
+          m.row >= 3 &&
+          canOccupyGrid(state.monsters, m.col, m.row - 1, m.gridW, m.gridH, m.id)
+        ) {
           m.prevCol = m.col;
           m.prevRow = m.row;
           m.row -= 1;
@@ -330,7 +350,7 @@ export function castActiveMageNova(state: CombatRunState): boolean {
         color: 0x0ea5e9,
       });
 
-      const mult = (isOvercharged ? 4.6 : 3.1) + starSteps * 0.18;
+      const mult = (isOvercharged ? 4.75 : 3.35) + starSteps * 0.18;
       const stormDmg = Math.max(1, Math.round(mult * unitAtk));
       const snapshot = [...state.monsters];
       for (const m of snapshot) {
@@ -341,14 +361,16 @@ export function castActiveMageNova(state: CombatRunState): boolean {
           heavyHit: true,
           fromUltimate: true,
           isAoE: true,
+          attributionSource: 'mage_ultimate',
         });
       }
 
       const freezeSnapshot = [...state.monsters];
+      const freezeTurns = isOvercharged ? 2 : 1;
       for (const m of freezeSnapshot) {
         if (m.hp <= 0) continue;
         m.superconductTurns = Math.max(m.superconductTurns ?? 0, 2);
-        applyFreezeToMonster(state, m, 2, true);
+        applyFreezeToMonster(state, m, freezeTurns, true, false, isOvercharged, 'mage_ultimate');
       }
 
       if (isOvercharged) {
@@ -358,6 +380,14 @@ export function castActiveMageNova(state: CombatRunState): boolean {
     }
 
     case 'ember_pyromancer': {
+      const flameWardGain = Math.max(1, Math.round(state.heroMaxHp * 0.16));
+      state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + flameWardGain);
+      state.events.push({
+        type: 'hero_healed',
+        amount: 0,
+        shieldGained: flameWardGain,
+      });
+
       state.events.push({
         type: 'vfx_explosion',
         x: BOARD.width * 0.5,
@@ -373,7 +403,7 @@ export function castActiveMageNova(state: CombatRunState): boolean {
         }
       }
 
-      const mult = (isOvercharged ? 4.2 : 3.4) + starSteps * 0.2;
+      const mult = (isOvercharged ? 4.3 : 3.45) + starSteps * 0.2;
       const meteorDmg = Math.max(1, Math.round(mult * unitAtk));
       const pyroBurnMult = 1.25 * (getSetCount(state, 'inferno_core') >= 2 ? 1.22 : 1.0);
       const burnDot = Math.max(1, Math.round(0.65 * unitAtk * pyroBurnMult));
@@ -389,6 +419,7 @@ export function castActiveMageNova(state: CombatRunState): boolean {
           fromUltimate: true,
           isFireDamage: true,
           isAoE: true,
+          attributionSource: 'mage_ultimate',
         });
       }
 
@@ -488,6 +519,7 @@ export function castActiveMageNova(state: CombatRunState): boolean {
           isFlankCrit: true,
           heavyHit: true,
           fromUltimate: true,
+          attributionSource: 'mage_ultimate',
         });
       }
 
@@ -524,11 +556,12 @@ export function castActiveMageNova(state: CombatRunState): boolean {
         isHorizontal: false,
       });
 
-      const mult = (isOvercharged ? 3.9 : 2.8) + starSteps * 0.18;
+      const mult = (isOvercharged ? 4.0 : 2.95) + starSteps * 0.18;
       const holyDmg = Math.max(1, Math.round(mult * unitAtk));
       const snapshot = [...state.monsters];
       for (const m of snapshot) {
         if (m.hp <= 0) continue;
+        m.paralyzedTurns = Math.max(m.paralyzedTurns ?? 0, 2);
         if (isOvercharged) {
           m.arcaneVulnTurns = Math.max(m.arcaneVulnTurns ?? 0, 2);
           shredBossBreakGauge(state, m, 25, 1);
@@ -538,6 +571,7 @@ export function castActiveMageNova(state: CombatRunState): boolean {
           dirY: -1,
           heavyHit: true,
           fromUltimate: true,
+          attributionSource: 'mage_ultimate',
         });
       }
       break;
@@ -586,6 +620,7 @@ export function castActiveMageNova(state: CombatRunState): boolean {
             heavyHit: true,
             fromUltimate: true,
             isAoE: true,
+            attributionSource: 'mage_ultimate',
           });
         }
       }
@@ -657,6 +692,24 @@ function healHeroAndShieldFromEvent(
   }
 }
 
+function getMageSignatureElementalBall(mageId: MageHeroId): BallKind {
+  switch (mageId) {
+    case 'frost_archmage':
+      return 'ice';
+    case 'ember_pyromancer':
+      return 'fire';
+    case 'shadow_trickster':
+      return 'drill';
+    case 'storm_warder':
+      return 'laser_h';
+    case 'void_chronomancer':
+      return 'blackhole';
+    case 'arcane_apprentice':
+    default:
+      return 'lightning';
+  }
+}
+
 export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string): boolean {
   const pending = state.pendingArcaneEvent;
   if (!pending) {
@@ -684,6 +737,9 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
         'cross_laser',
         'god_lance',
         'supernova',
+        'frostfire_orb',
+        'railgun_pulse',
+        'magma_drill',
       ];
       const picked =
         comboPool[pureHash(state.seed, state.wave, state.ballDeck.length) % comboPool.length]!;
@@ -729,6 +785,9 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     }
 
     case 'obs_overcharge_now': {
+      if (state.manaCharge >= 150) {
+        state.atkMultiplier = Number((state.atkMultiplier + 0.14).toFixed(4));
+      }
       state.manaCharge = 200;
       state.critRate = Math.min(0.95, Number((state.critRate + 0.12).toFixed(4)));
       break;
@@ -764,6 +823,9 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
       const rankOrder: readonly BallKind[] = [
         'supernova',
         'god_lance',
+        'frostfire_orb',
+        'railgun_pulse',
+        'magma_drill',
         'blizzard',
         'meteor',
         'cross_laser',
@@ -843,6 +905,9 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     }
 
     case 'cap_lightning_charge': {
+      if (state.manaCharge >= 150) {
+        state.atkMultiplier = Number((state.atkMultiplier + 0.14).toFixed(4));
+      }
       state.ballDeck.push('lightning');
       state.manaCharge = Math.min(200, state.manaCharge + 80);
       break;
@@ -858,7 +923,9 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
       const hpCost = Math.floor(state.heroHp * 0.2);
       state.heroHp = Math.max(1, state.heroHp - hpCost);
       state.atkMultiplier = Number((state.atkMultiplier + 0.25).toFixed(4));
+      const prevStacks = state.vampireHealStacks ?? (state.vampireComboHeal ? 1 : 0);
       state.vampireComboHeal = true;
+      state.vampireHealStacks = prevStacks + 1;
       break;
     }
 
@@ -881,7 +948,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
         28,
         Math.round((state.launchIntervalMs || DEFAULT_LAUNCH_INTERVAL_MS) * 0.78),
       );
-      state.ballDeck.push('normal');
+      state.ballDeck.push(getMageSignatureElementalBall(state.activeMageId));
       break;
     }
 

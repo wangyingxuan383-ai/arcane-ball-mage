@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MONSTER_META } from '../../src/core/catalog';
+import { BALL_META, MONSTER_META } from '../../src/core/catalog';
 import {
   computeAimPreview,
   createCombatRun,
@@ -21,6 +21,7 @@ function makeMonster(
   overrides: Partial<MonsterEntity> & { id: string; kind: MonsterKind; col: number; row: number },
 ): MonsterEntity {
   return {
+    ...overrides,
     id: overrides.id,
     kind: overrides.kind,
     name: overrides.name ?? MONSTER_META[overrides.kind].name,
@@ -274,7 +275,21 @@ describe('Physics & Swept Rounded-Rect CCD Domain Suite', () => {
     expect(basePreview.segments.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('resolves all 10 base special balls, 5 mythic combo balls, directional shields, and wallBounceBonus cap', () => {
+  it('resolves all 10 base special balls, 8 mythic combo balls, directional shields, and wallBounceBonus cap', () => {
+    const comboBallKinds = (Object.keys(BALL_META) as BallKind[]).filter(
+      (k) => BALL_META[k].isAwakeningCombo,
+    );
+    expect(comboBallKinds).toEqual([
+      'blizzard',
+      'meteor',
+      'cross_laser',
+      'god_lance',
+      'supernova',
+      'frostfire_orb',
+      'railgun_pulse',
+      'magma_drill',
+    ]);
+    expect(comboBallKinds).toHaveLength(8);
     function runSingleBall(
       kind: BallKind,
       monsters: MonsterEntity[],
@@ -417,7 +432,7 @@ describe('Physics & Swept Rounded-Rect CCD Domain Suite', () => {
     runSingleBall('sniper', [sniperTarget], { x: -0.85, y: -0.52 }, gridCellCenter(1, 6).x);
     expect(sniperTarget.hp).toBeLessThan(900);
 
-    // 5 Mythic Awakening Combo Balls
+    // 8 Mythic Awakening Combo Balls (blizzard, meteor, cross_laser, god_lance, supernova, frostfire_orb, railgun_pulse, magma_drill)
     const bliz = runSingleBall('blizzard', [
       makeMonster({ id: 'bz0', kind: 'slime', col: 2, row: 3, hp: 900, maxHp: 900 }),
       makeMonster({ id: 'bz1', kind: 'slime', col: 0, row: 2, hp: 900, maxHp: 900 }),
@@ -426,6 +441,13 @@ describe('Physics & Swept Rounded-Rect CCD Domain Suite', () => {
       makeMonster({ id: 'bz4', kind: 'slime', col: 5, row: 2, hp: 900, maxHp: 900 }),
     ]);
     expect(bliz.events.some((e) => e.type === 'vfx_lightning' && e.chain.length === 6)).toBe(true);
+
+    const meteorRun = runSingleBall('meteor', [
+      makeMonster({ id: 'mt0', kind: 'slime', col: 2, row: 3, hp: 1200, maxHp: 1200 }),
+      makeMonster({ id: 'mt1', kind: 'slime', col: 3, row: 3, hp: 1200, maxHp: 1200 }),
+    ]);
+    expect(meteorRun.events.some((e) => e.type === 'vfx_explosion')).toBe(true);
+    expect(meteorRun.monsters.find((m) => m.id === 'mt1')!.burnTurns).toBeGreaterThanOrEqual(1);
 
     const cross = runSingleBall('cross_laser', [
       makeMonster({ id: 'cm', kind: 'slime', col: 2, row: 3, hp: 900, maxHp: 900 }),
@@ -452,7 +474,7 @@ describe('Physics & Swept Rounded-Rect CCD Domain Suite', () => {
     const bossLanceHit = lance.events.find(
       (e) => e.type === 'monster_damaged' && e.monsterId === 'glb',
     );
-    expect(bossLanceHit?.type === 'monster_damaged' && bossLanceHit.damage).toBe(220);
+    expect(bossLanceHit?.type === 'monster_damaged' && bossLanceHit.damage).toBe(280);
 
     const snSide = makeMonster({ id: 'sns', kind: 'slime', col: 4, row: 3, hp: 2000, maxHp: 2000 });
     runSingleBall('supernova', [
@@ -461,6 +483,44 @@ describe('Physics & Swept Rounded-Rect CCD Domain Suite', () => {
     ]);
     expect(snSide.col).toBe(3);
     expect(snSide.burnTurns).toBe(2);
+
+    const ffAdj = makeMonster({
+      id: 'ff_adj',
+      kind: 'frost_revenant',
+      col: 3,
+      row: 3,
+      hp: 2000,
+      maxHp: 2000,
+      frostArmorActive: true,
+    });
+    const ffRun = runSingleBall('frostfire_orb', [
+      makeMonster({ id: 'ff_main', kind: 'slime', col: 2, row: 3, hp: 2000, maxHp: 2000 }),
+      ffAdj,
+    ]);
+    expect(ffRun.events.some((e) => e.type === 'vfx_explosion')).toBe(true);
+    expect(ffAdj.hp).toBeLessThan(2000);
+    expect(ffAdj.burnTurns).toBeGreaterThanOrEqual(1);
+    expect(ffAdj.frostArmorActive).toBe(false);
+
+    const rgRow = makeMonster({ id: 'rg_row', kind: 'slime', col: 5, row: 3, hp: 2000, maxHp: 2000 });
+    const rgChain = makeMonster({ id: 'rg_chain', kind: 'slime', col: 1, row: 1, hp: 2000, maxHp: 2000 });
+    const rgRun = runSingleBall('railgun_pulse', [
+      makeMonster({ id: 'rg_main', kind: 'slime', col: 2, row: 3, hp: 2000, maxHp: 2000 }),
+      rgRow,
+      rgChain,
+    ]);
+    expect(rgRun.events.some((e) => e.type === 'vfx_laser' && e.isHorizontal)).toBe(true);
+    expect(rgRun.events.some((e) => e.type === 'vfx_lightning')).toBe(true);
+    expect(rgRow.hp).toBeLessThan(2000);
+    expect(rgRow.superconductTurns).toBeGreaterThanOrEqual(2);
+    expect(rgChain.hp).toBeLessThan(2000);
+
+    const mdBack = makeMonster({ id: 'md_back', kind: 'archer', col: 2, row: 1, hp: 2000, maxHp: 2000 });
+    const mdFront = makeMonster({ id: 'md_orc', kind: 'orc_shield', col: 2, row: 4, hp: 2000, maxHp: 2000 });
+    const mdRun = runSingleBall('magma_drill', [mdFront, mdBack]);
+    expect(mdRun.events.some((e) => e.type === 'vfx_explosion')).toBe(true);
+    expect(mdFront.burnTurns).toBeGreaterThanOrEqual(2);
+    expect(mdBack.hp).toBeLessThan(2000);
 
     // wallBounceBonus multi-wall scaling capped at <= 3.2x
     const bounceCapState = createCombatRun(1, createStarterSave(), 951);

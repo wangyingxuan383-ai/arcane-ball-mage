@@ -20,6 +20,11 @@
   --safe-inset-right: max(env(safe-area-inset-right, 0px), var(--native-inset-right, 0px), 10px);
 }
 
+/* Native Android where MainActivity contentView already padded cutout.top */
+html.native-cutout-padded {
+  --safe-inset-top: 0px;
+}
+
 *,
 *::before,
 *::after {
@@ -53,6 +58,10 @@ img {
 /* ============================================================================
    Safe-Area Shell (Prevents 38px+ Camera Cutout Overlap Anywhere)
    ============================================================================ */
+.safe-top {
+  padding-top: calc(var(--safe-inset-top) + 4px);
+}
+
 .safe-shell {
   padding-top: calc(var(--safe-inset-top) + 4px);
   padding-bottom: var(--safe-inset-bottom);
@@ -60,8 +69,26 @@ img {
   padding-right: var(--safe-inset-right);
 }
 
+html.native-cutout-padded .safe-top,
+html.native-cutout-padded .safe-shell {
+  padding-top: 4px;
+}
+
 .safe-top-offset {
   top: calc(var(--safe-inset-top) + 6px);
+}
+
+.safe-modal-overlay {
+  padding-top: calc(var(--safe-inset-top) + 18px);
+  padding-bottom: max(var(--safe-inset-bottom), 16px);
+}
+
+html.native-cutout-padded .safe-modal-overlay {
+  padding-top: 10px;
+}
+
+html.native-cutout-padded .safe-top-offset {
+  top: 4px;
 }
 
 /* ============================================================================
@@ -641,6 +668,22 @@ img {
 
 .animate-merge-pop {
   animation: merge-pop-burst 350ms var(--spring-juicy) forwards;
+}
+
+/* Dignified non-overshooting pop for full-height modal cards (keeps 38px cutout safe at every frame) */
+@keyframes modal-pop-clean {
+  0% {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-modal-pop {
+  animation: modal-pop-clean 200ms var(--ease-out-expo) forwards;
 }
 
 /* ============================================================================

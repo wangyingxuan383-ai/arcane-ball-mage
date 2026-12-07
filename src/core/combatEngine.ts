@@ -6,9 +6,13 @@ import {
   BOARD,
   type BattleMode,
   type CombatRunState,
+  type DailyBountyBossId,
+  type DailyBountyTier,
   type PersistentSave,
   type SimBall,
+  TOTAL_CAMPAIGN_CHAPTERS,
 } from './contracts';
+import { getDailyBountyById, getLocalDayKey } from './mageArsenalCatalog';
 import {
   computeAimPreview,
   fireVolley,
@@ -34,7 +38,9 @@ import {
   computeXpToNext,
   deriveInitialRunLoadout,
   enterBossDeathClimax,
+  getWaveTacticalSteps,
   nextRandom,
+  recordDamageAttribution,
 } from './engine/engineTypesAndState';
 import {
   advanceWaveWithHeal,
@@ -55,8 +61,34 @@ export {
   computeIncomingThreat,
   fireVolley,
   recallVolleyEarly,
+  recordDamageAttribution,
   resolveArcaneEventChoice,
 };
+
+export function performTacticalStep(state: CombatRunState, dir: -1 | 1): boolean {
+  if (state.phase !== 'aiming' || (state.tacticalStepsLeft ?? 0) <= 0) {
+    return false;
+  }
+  if (dir !== -1 && dir !== 1) {
+    return false;
+  }
+  const minHeroX = BOARD.left + 45;
+  const maxHeroX = BOARD.right - 45;
+  if (
+    (dir === -1 && state.heroX <= minHeroX + 1e-4) ||
+    (dir === 1 && state.heroX >= maxHeroX - 1e-4)
+  ) {
+    return false;
+  }
+  const nextX = Math.max(minHeroX, Math.min(maxHeroX, state.heroX + dir * BOARD.tileSize));
+  if (Math.abs(nextX - state.heroX) <= 1e-4) {
+    return false;
+  }
+  state.heroX = nextX;
+  state.heroPrevX = nextX;
+  state.tacticalStepsLeft = Math.max(0, (state.tacticalStepsLeft ?? 0) - 1);
+  return true;
+}
 
 export function createCombatRun(
   chapterId: number,
@@ -98,7 +130,7 @@ export function createCombatRun(
     modifierId: loadout.modifierId,
     boardBgPath: chapter.boardBgPath,
     wave: 1,
-    maxWaves: mode === 'endless_tower' ? 999 : chapter.maxWaves,
+    maxWaves: mode === 'endless_tower' ? 999 : mode === 'daily_bounty' ? 5 : chapter.maxWaves,
     phase: 'aiming',
     phaseElapsedMs: 0,
     phaseDurationMs: 0,
@@ -115,6 +147,7 @@ export function createCombatRun(
     wallBounceBonus: loadout.wallBounceBonus,
     bossDamageBonus: loadout.bossDamageBonus,
     vampireComboHeal: false,
+    vampireHealStacks: 0,
     manaOnKillBonus: 0,
     robeWaveHealRatio: loadout.robeWaveHealRatio,
     goldDropMultiplier: loadout.goldDropMultiplier,
@@ -150,6 +183,8 @@ export function createCombatRun(
     volleyTotalCount: loadout.starterDeck.length,
     volleyHourglassStartIdx: null,
     pendingArcaneEvent: null,
+    tacticalStepsLeft: getWaveTacticalSteps(loadout.activeMageId),
+    damageBreakdown: {},
 
     activePetId: loadout.activePetId,
     petLevel: loadout.petLevel,
@@ -182,6 +217,151 @@ export function createCombatRun(
 
     hasDeathBlast: false,
     hasTurnShield: false,
+    turnShieldRatio: 0,
+    goldCollected: 0,
+    gemsCollected: 0,
+    crystalsCollected: 0,
+    monstersKilled: 0,
+    turnsPlayed: 0,
+
+    events: [],
+  };
+
+  spawnWave(state, 1, false);
+  return state;
+}
+
+export function createDailyBountyCombatRun(
+  save: PersistentSave,
+  opts: { bountyId: DailyBountyBossId; bountyTier: DailyBountyTier; dayKey?: string },
+  seedOverride?: number,
+): CombatRunState {
+  const bounty = getDailyBountyById(opts.bountyId);
+  const tier: DailyBountyTier =
+    opts.bountyTier === 2 || opts.bountyTier === 3 ? opts.bountyTier : 1;
+  const bountyDayKey =
+    typeof opts.dayKey === 'string' && opts.dayKey.trim().length > 0
+      ? opts.dayKey.trim()
+      : getLocalDayKey();
+  const anchorChId = Math.max(1, Math.min(TOTAL_CAMPAIGN_CHAPTERS, save.unlockedChapter || 1));
+  const baseChapter = getChapterById(anchorChId);
+  const bountyChapter = {
+    ...baseChapter,
+    realmId: bounty.realmId,
+    name: bounty.title,
+    boardBgPath: bounty.boardBgPath,
+    dioramaBgPath: bounty.dioramaBgPath,
+    maxWaves: 5,
+    modifierId: bounty.modifierId,
+    bossKind: bounty.bossKind,
+    bossName: bounty.name,
+    bossSpritePath: bounty.bossSpritePath,
+  };
+  const heroStats = computeHeroTotalStats(save);
+  const safeSeed = (seedOverride ?? (Date.now() >>> 0)) || 135792468;
+  const loadout = deriveInitialRunLoadout(save, bountyChapter, heroStats.maxHp);
+
+  const state: CombatRunState = {
+    seed: safeSeed,
+    rngState: safeSeed | 0,
+    mode: 'daily_bounty',
+    chapterId: anchorChId,
+    realmId: bounty.realmId,
+    chapterName: bounty.title,
+    modifierId: bounty.modifierId,
+    boardBgPath: bounty.boardBgPath,
+    wave: 1,
+    maxWaves: 5,
+    phase: 'aiming',
+    phaseElapsedMs: 0,
+    phaseDurationMs: 0,
+    dailyBountyId: bounty.id,
+    dailyBountyTier: tier,
+    dailyBountyDayKey: bountyDayKey,
+
+    heroX: (BOARD.left + BOARD.right) * 0.5,
+    heroPrevX: (BOARD.left + BOARD.right) * 0.5,
+    firstLandedBallX: null,
+    heroHp: heroStats.maxHp,
+    heroMaxHp: heroStats.maxHp,
+    heroShield: loadout.starterShield,
+    baseBallAtk: heroStats.atk,
+    atkMultiplier: 1.0,
+    critRate: loadout.critRate,
+    wallBounceBonus: loadout.wallBounceBonus,
+    bossDamageBonus: loadout.bossDamageBonus,
+    vampireComboHeal: false,
+    vampireHealStacks: 0,
+    manaOnKillBonus: 0,
+    robeWaveHealRatio: loadout.robeWaveHealRatio,
+    goldDropMultiplier: loadout.goldDropMultiplier,
+    clutchGateAvailable: true,
+    chilledBallPenalty: 0,
+
+    activeMageId: loadout.activeMageId,
+    mageStars: loadout.mageStars,
+    activeSetCounts: loadout.activeSetCounts,
+    activeRelicGearIds: loadout.activeRelicGearIds,
+    activeKeystoneIds: loadout.activeKeystoneIds,
+    runRelics: [],
+
+    freezeChanceBonus: loadout.freezeChanceBonus,
+    reactionDamageBonus: loadout.reactionDamageBonus,
+    flankDamageBonus: loadout.flankDamageBonus,
+    bossBreakMultiplier: loadout.bossBreakMultiplier,
+    ultChargeMultiplier: loadout.ultChargeMultiplier,
+    waveStartShieldRatio: loadout.waveStartShieldRatio,
+    launchIntervalMs: loadout.launchIntervalMs,
+
+    evadeCharges: loadout.starterEvade,
+    overchargeTempLightning: false,
+    overchargePierceCrit: false,
+    isFreeUltVolley: false,
+    isFreeWaveAdvance: false,
+    barrelExplosionsCount: 0,
+    arcaneStormTriggeredThisTurn: false,
+    chainBloomUsedThisTurn: false,
+    aegisRipostePrimed: false,
+    killsTowardVampireFang: 0,
+    volleyLaunchedCount: 0,
+    volleyTotalCount: loadout.starterDeck.length,
+    volleyHourglassStartIdx: null,
+    pendingArcaneEvent: null,
+    tacticalStepsLeft: getWaveTacticalSteps(loadout.activeMageId),
+    damageBreakdown: {},
+
+    activePetId: loadout.activePetId,
+    petLevel: loadout.petLevel,
+    petCastCd: 2,
+
+    level: 1,
+    xp: 0,
+    xpToNext: computeXpToNext(1),
+    pendingLevelUps: 0,
+    skillChoices: [],
+    ownedSkills: {},
+
+    manaCharge: loadout.manaCharge,
+    ballDeck: loadout.starterDeck,
+    launchQueue: [],
+    launchAimDir: { x: 0, y: -1 },
+    launchTimerMs: 0,
+    balls: [],
+
+    monsters: [],
+    props: [],
+    enemyProjectiles: [],
+
+    combo: 0,
+    maxCombo: 0,
+    lastComboHitMs: 0,
+    flightElapsedMs: 0,
+    speedScale: 1,
+    userSpeedScale: 1,
+
+    hasDeathBlast: false,
+    hasTurnShield: false,
+    turnShieldRatio: 0,
     goldCollected: 0,
     gemsCollected: 0,
     crystalsCollected: 0,

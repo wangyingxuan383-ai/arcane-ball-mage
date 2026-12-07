@@ -1,5 +1,5 @@
 // ============================================================================
-// 《秘术弹珠法师》(Arcane Ball Mage) 全局数据类型与常量定义 (v5.0)
+// 《秘术弹珠法师》(Arcane Ball Mage) 全局数据类型与常量定义 (v6.0)
 // 逻辑棋盘 660x980，网格 6列x8行，单格 90x90
 // ============================================================================
 
@@ -8,18 +8,20 @@ export interface Vec2 {
   y: number;
 }
 
-export const CURRENT_SAVE_VERSION = 5;
+export const CURRENT_SAVE_VERSION = 6;
 export const TOTAL_CAMPAIGN_CHAPTERS = 100;
 export const CHAPTERS_PER_REALM = 10;
 export const TOTAL_REALMS = 10;
+export const MAX_PET_LEVEL = 15;
+export const MAX_PARAGON_LEVEL = 100;
 
 export const BOARD = {
   width: 660,
   height: 980,
   cols: 6,
-  rows: 8,          // row 0..6 为怪物活动行(row 6为底线前高危红框行)，踏入 row 7 触发近身扑脸重击！
+  rows: 8,          // row 0..6 为怪物活动行(row 6为底线前高危红框行)，踏入 row 7 触发近身扑脸重击
   tileSize: 90,
-  left: 60,         // 60 + 6 * 90 = 600 (完美贴合火把石墙内沿)
+  left: 60,         // 60 + 6 * 90 = 600 (贴合火把石墙内沿)
   right: 600,
   top: 86,          // 86 + 8 * 90 = 806
   bottom: 806,      // 红色警戒底线 Y
@@ -41,7 +43,14 @@ export function gridCellFeetPos(col: number, row: number, gridW: 1 | 2 = 1, grid
   };
 }
 
-export type BattleMode = 'campaign' | 'endless_tower';
+export type BattleMode = 'campaign' | 'endless_tower' | 'daily_bounty';
+export type DailyBountyTier = 1 | 2 | 3;
+export type DailyBountyBossId =
+  | 'bounty_frost_dragon'
+  | 'bounty_ember_minotaur'
+  | 'bounty_storm_golem'
+  | 'bounty_shadow_lich'
+  | 'bounty_astral_pharaoh';
 
 export type ChapterModifierId =
   | 'none'
@@ -52,23 +61,26 @@ export type ChapterModifierId =
   | 'treasure_trove'   // 💰 秘宝狂欢：贪婪宝箱怪高概率出没，金币掉落 +40%
   | 'shield_fortress'; // 🛡️ 铁壁防线：重甲阵线，侧后方背刺暴伤提升至 170%
 
-// 10种基础/特殊魔球 + 5种双球觉醒合体魔球 = 15种魔球！
+// 10种基础/特殊魔球 + 8种双球觉醒合体魔球 = 18种魔球
 export type BallKind =
-  | 'normal'      // 奥术魔球
-  | 'lightning'   // 闪电链球（命中弹跳3目标）
-  | 'fire'        // 爆裂火球（3x3爆炸+2回合灼烧）
-  | 'ice'         // 冰封寒球（32%概率冰冻1回合，停止攻击与下压）
-  | 'laser_h'     // 横向贯穿激光球
-  | 'laser_v'     // 纵向贯穿激光球
-  | 'split'       // 分裂子母球（首次撞怪分裂2颗迷你球）
-  | 'drill'       // 穿透钻头球（无视正面铁盾直线钻穿整列怪）
-  | 'blackhole'   // 引力黑洞球（首次命中大范围高伤聚爆）
-  | 'sniper'      // 追踪狙击球（撞墙后自动拐向后排射手/萨满/首领）
-  | 'blizzard'    // 【觉醒合体：闪电+冰封】极寒雷暴球（4目标连锁雷暴 + 高概率群体冰封）
-  | 'meteor'      // 【觉醒合体：火球+分裂】陨星子母弹（命中3x3灼烧爆裂并分裂2颗迷你火球）
-  | 'cross_laser' // 【觉醒合体：横光+纵光】圣十字裁决（命中同时释放整排+整列十字贯穿圣光）
-  | 'god_lance'   // 【觉醒合体：钻头+狙击】弑神穿云箭（无视护盾贯穿 + 折返自动锁头首领220%暴伤）
-  | 'supernova';  // 【觉醒合体：黑洞+火球】坍缩超新星（强力聚怪 + 420%倍率大范围日冕核爆）
+  | 'normal'        // 奥术魔球
+  | 'lightning'     // 闪电链球（命中弹跳3目标）
+  | 'fire'          // 爆裂火球（3x3爆炸+2回合灼烧）
+  | 'ice'           // 冰封寒球（32%概率冰冻1回合，停止攻击与下压）
+  | 'laser_h'       // 横向贯穿激光球
+  | 'laser_v'       // 纵向贯穿激光球
+  | 'split'         // 分裂子母球（首次撞怪分裂2颗迷你球）
+  | 'drill'         // 穿透钻头球（无视正面铁盾直线钻穿整列怪）
+  | 'blackhole'     // 引力黑洞球（首次命中大范围高伤聚爆）
+  | 'sniper'        // 追踪狙击球（撞墙后自动拐向后排射手/萨满/首领）
+  | 'blizzard'      // 【觉醒合体：闪电+冰封】极寒雷暴球（4目标连锁雷暴 + 高概率群体冰封）
+  | 'meteor'        // 【觉醒合体：火球+分裂】陨星子母弹（命中3x3灼烧爆裂并分裂2颗迷你火球）
+  | 'cross_laser'   // 【觉醒合体：横光+纵光】圣十字裁决（命中同时释放整排+整列十字贯穿圣光）
+  | 'god_lance'     // 【觉醒合体：钻头+狙击】弑神穿云箭（无视护盾贯穿 + 折返自动锁头首领220%暴伤）
+  | 'supernova'     // 【觉醒合体：黑洞+火球】坍缩超新星（强力聚怪 + 大范围日冕核爆 + 漩涡反应）
+  | 'frostfire_orb' // 【觉醒合体：冰封+火球】霜火融爆球（瞬发双倍融化爆破 + 霜火减速灼烧）
+  | 'railgun_pulse' // 【觉醒合体：闪电+横光】磁轨脉冲球（横贯电磁炮 + 4目标超导连锁雷击）
+  | 'magma_drill';  // 【觉醒合体：钻头+火球】熔芯破城钻（破盾钻穿整列 + 熔火尾迹灼烧与高额削韧）
 
 // 10种基础战术怪 + 10种秘境专属机制怪 + 5种2x2首领 = 25种敌人
 export type MonsterKind =
@@ -125,9 +137,9 @@ export interface BoardPropEntity {
   row: number;
   hp: number;
   maxHp: number;
-  turnsLeft: number;      // 持续回合数
-  linkedPropId?: string;  // 虫洞入口关联的出口ID
-  triggersThisTurn?: number; // 本回合已触发次数（防倍增门无限叠乘）
+  turnsLeft: number;
+  linkedPropId?: string;
+  triggersThisTurn?: number;
 }
 
 export interface SimBall {
@@ -144,20 +156,20 @@ export interface SimBall {
   shallowWallHits: number;
   specialUsed: boolean;
   piercedIds: Set<string>;
-  clonedGateIds?: string[];    // 已触发过倍增门的机关ID
-  isCloneGateCopy?: boolean;   // 由倍增门复制生成的弹珠标记（禁止二次倍增）
-  portalUses?: number;         // 单球累计穿过空间虫洞次数（上限 2 次）
-  portalCooldownMs?: number;   // 虫洞传送冷却保护，防止连续重复吸入
-  homingRedirects?: number;    // 追踪球/穿云箭撞墙诱导次数（上限 4 次）
-  prismHits?: number;          // 折射棱镜累计命中次数（超上限停止叠乘并导流）
-  topReboundPrimed?: boolean;  // 暗影诡术师 ★5 顶壁折返穿盾必暴标记
-  isRelicDragonShot?: boolean; // 永恒双龙星杖首尾双龙贯穿冲击波标记
-  thunderBracerUsed?: boolean; // 雷铸护腕首次撞墙迸射电弧标记
-  hasPropCrit?: boolean;       // 棱镜星核触发机关暴击加成标记
-  hasPhantomCrit?: boolean;    // 幻影神行战靴穿门暴击加成标记
-  tempFrostEnchant?: boolean;  // 极寒冰墙赋予的本回合寒冰附魔标记
-  tempFireEnchant?: boolean;   // 熔岩喷口赋予的本回合烈焰附魔标记
-  gravityRedirected?: boolean; // 坍缩奇点井单球诱导标记（防重复拉扯）
+  clonedGateIds?: string[];
+  isCloneGateCopy?: boolean;
+  portalUses?: number;
+  portalCooldownMs?: number;
+  homingRedirects?: number;
+  prismHits?: number;
+  topReboundPrimed?: boolean;
+  isRelicDragonShot?: boolean;
+  thunderBracerUsed?: boolean;
+  hasPropCrit?: boolean;
+  hasPhantomCrit?: boolean;
+  tempFrostEnchant?: boolean;
+  tempFireEnchant?: boolean;
+  gravityRedirected?: boolean;
   returning: boolean;
   active: boolean;
 }
@@ -181,42 +193,38 @@ export interface MonsterEntity {
   hp: number;
   maxHp: number;
   atk: number;
-  // 职能与新物种特性
   isRanged: boolean;
   hasFrontShield: boolean;
   isHealer: boolean;
   explodesOnDeath: boolean;
-  stoneSkinActive?: boolean;     // 石像鬼石化态 (减伤65%)
-  blinkReady?: boolean;          // 暗影刺客本回合可瞬移1次
-  escapeTurnsLeft?: number;      // 宝箱怪倒计时逃跑回合
-  frostArmorActive?: boolean;    // 寒骨亡魂初始霜甲免控减伤态
-  phaseParityHits?: number;      // 星辉棱卫受击奇偶计数
-  voidEvadeReady?: boolean;      // 虚空掠食者低血首次折跃闪避待命
-  isSpawnedMinion?: boolean;     // 亡语/召唤派生的次级单位标记（禁止无限套娃分裂）
-  // 精英词缀与元素易伤状态
+  stoneSkinActive?: boolean;
+  blinkReady?: boolean;
+  escapeTurnsLeft?: number;
+  frostArmorActive?: boolean;
+  phaseParityHits?: number;
+  voidEvadeReady?: boolean;
+  isSpawnedMinion?: boolean;
   isElite?: boolean;
   affixes?: EliteAffixId[];
-  divineShield?: boolean;        // 🛡️ 秘法圣盾：抵消首次非奥义伤害
-  berserkTriggered?: boolean;    // 🔥 血怒狂暴：半血以下已狂暴
-  superconductTurns?: number;    // ⚡ 超导碎甲易伤回合 (+25%~+40%受伤)
-  arcaneVulnTurns?: number;      // ✨ 奥义圣裁易伤回合 (+30%受伤)
-  // 首领星辰韧性条 (Break Bar) 与二阶段变招
-  breakGauge?: number;           // 当前韧性值 (0..breakMax)
-  breakMax?: number;             // 最大韧性值 (100)
-  bossStunnedTurns?: number;     // 💥 破防瘫痪剩余眩晕回合 (承伤 1.75x，断大招！)
-  bossStunAppliedTurn?: number;  // 触发破防眩晕时的回合编号，确保跨整轮玩家输出回合生效
-  phase2Triggered?: boolean;     // 首领半血二阶段变招是否已触发
-  hitThisTurn?: boolean;         // 本回合是否已受击（供噬魂汲取词缀跨中途读档精准判定）
-  // 行动节拍与意图预警 (actionCd === 1 表示本回合结束后立刻出手！)
+  divineShield?: boolean;
+  berserkTriggered?: boolean;
+  superconductTurns?: number;
+  arcaneVulnTurns?: number;
+  paralyzedTurns?: number;       // ⚡ 雷电麻痹减伤态（攻击力降低 20%）
+  bossFreezeResistTurns?: number;// ❄️ 首领连续冰冻抗性递减冷却回合
+  breakGauge?: number;
+  breakMax?: number;
+  bossStunnedTurns?: number;
+  bossStunAppliedTurn?: number;
+  phase2Triggered?: boolean;
+  hitThisTurn?: boolean;
   actionCd: number;
   actionPeriod: number;
-  bossSlamCols: number[] | null; // 首领蓄力锁定的高危轰炸列预警
+  bossSlamCols: number[] | null;
   bossTurnCounter: number;
-  // 异常状态
   frozenTurns: number;
   burnTurns: number;
   burnTickDmg: number;
-  // 供渲染器驱动平滑补间的逻辑状态标记
   prevCol: number;
   prevRow: number;
   spawnStaggerIndex: number;
@@ -232,7 +240,7 @@ export interface EnemyProjectileEntity {
   targetY: number;
   x: number;
   y: number;
-  progress: number;   // 0..1
+  progress: number;
   durationMs: number;
   damage: number;
   chillsBall?: boolean;
@@ -254,10 +262,10 @@ export type SkillSchoolTag = 'frost' | 'fire' | 'thunder' | 'split' | 'pierce' |
 
 export interface SkillUpgradeDef {
   id: string;
-  title: string;        // <= 5个汉字
-  deltaChip: string;    // <= 8个汉字胶囊
-  subChip?: string;     // 可选副胶囊
-  schoolTag?: SkillSchoolTag; // 流派构筑标签
+  title: string;
+  deltaChip: string;
+  subChip?: string;
+  schoolTag?: SkillSchoolTag;
   icon: string;
   archetype: SkillArchetype;
   isAwakeningCombo?: boolean;
@@ -313,66 +321,66 @@ export type MageElementSchool =
 export interface OwnedMageState {
   id: MageHeroId;
   unlocked: boolean;
-  level: number;              // 1..60 (Lv.1 / ★1 保持 0 额外面板膨胀，保护开局基准)
-  stars: 1 | 2 | 3 | 4 | 5;   // ★1 -> ★5 觉醒质变星级
-  shards: number;             // 法师魂晶碎片（用于解锁或升星）
+  level: number;              // 1..60
+  stars: 1 | 2 | 3 | 4 | 5;
+  shards: number;
 }
 
 // ============================================================================
 // 生态位 ②：6 部位装备深度（4大套装共鸣 + 战术副词条洗练 + 6件S级传世神装法器）
 // ============================================================================
 
-export const MAX_INVENTORY_CAPACITY = 40;
+export const MAX_INVENTORY_CAPACITY = 80;
 
 export type GearSlotId = 'staff' | 'robe' | 'ring' | 'crown' | 'bracer' | 'boots';
-export type GearTier = 1 | 2 | 3 | 4 | 5; // 1:优秀绿, 2:稀有蓝, 3:史诗紫, 4:传说金, 5:神话红
+export type GearTier = 1 | 2 | 3 | 4 | 5;
 
 export const GEAR_TIER_MAX_LEVEL: Record<GearTier, number> = {
   1: 10,
   2: 20,
   3: 30,
-  4: 40,
-  5: 50,
+  4: 45,
+  5: 80,
 };
 
 export type GearSetId =
-  | 'frost_soul'     // ❄️ 凛霜魂套 (2件:冰冻率+12%/生命+10% | 4件:命中冻结/碎甲溅射冰晶新星)
-  | 'inferno_core'   // 🔥 熔核劫火套 (2件:爆炸灼烧+22%/攻击+8% | 4件:每3次爆破召唤熔火地裂)
-  | 'arcane_storm'   // ⚡ 星穹弹幕套 (2件:墙反+12%/充能+18% | 4件:20连击自动追射3发奥术飞弹)
-  | 'shadow_stalker';// 🗡️ 暗影猎杀套 (2件:暴击+10%/背刺+20% | 4件:击杀远程/精英全弹狂暴+回血)
+  | 'frost_soul'
+  | 'inferno_core'
+  | 'arcane_storm'
+  | 'shadow_stalker';
 
 export type GearAffixKind =
-  | 'crit_rate'      // 暴击率
-  | 'wall_bounce'    // 墙反增伤
-  | 'boss_break'     // 首领削韧与伤害
-  | 'reaction_dmg'   // 元素反应增伤
-  | 'flank_dmg'      // 侧后背刺增伤
-  | 'ult_charge'     // 奥义充能效率
-  | 'wave_shield'    // 过波奥术护盾
-  | 'atk_pct';       // 攻击力百分比
+  | 'crit_rate'
+  | 'wall_bounce'
+  | 'boss_break'
+  | 'reaction_dmg'
+  | 'flank_dmg'
+  | 'ult_charge'
+  | 'wave_shield'
+  | 'atk_pct';
 
 export interface GearAffix {
   kind: GearAffixKind;
-  value: number;     // 如 0.06 表示 +6%
+  value: number;
 }
 
 export type RelicGearId =
-  | 'relic_staff_eternal'   // S级法杖：永恒双龙星杖 (首尾双龙大球伤害+35%·+100%削韧)
-  | 'relic_robe_astral'     // S级法袍：星穹涅槃法袍 (过波回血10% + 锁血触发35%圣盾与全场冰封)
-  | 'relic_ring_ouroboros'  // S级魔戒：衔尾蛇噬魔戒 (每15连击天降噬魔落雷+汲取6%奥义魔力)
-  | 'relic_crown_solstice'  // S级头冠：日月交辉圣冠 (开局充能+50% + 200%超载奥义返还45%魔力)
-  | 'relic_bracer_thunder'  // S级护腕：雷铸龙鳞护腕 (每颗球首次撞墙反弹迸射85%攻击连锁电弧)
-  | 'relic_boots_phantom';  // S级战靴：幻影神行战靴 (背刺+25% + 穿虫洞/倍增门伤害+22%·暴击+20%)
+  | 'relic_staff_eternal'
+  | 'relic_robe_astral'
+  | 'relic_ring_ouroboros'
+  | 'relic_crown_solstice'
+  | 'relic_bracer_thunder'
+  | 'relic_boots_phantom';
 
 export interface GearItemData {
   uid: string;
   slot: GearSlotId;
   tier: GearTier;
   level: number;
-  locked?: boolean;      // 🔒 锁定防熔炼/防误合
-  setId?: GearSetId;     // 套装共鸣印记 (Tier >= 2 自带，可转换)
-  affixes?: GearAffix[]; // 随机战术词条 (Tier >= 2 解锁 1~3 条，可洗练)
-  relicId?: RelicGearId; // S级传世神装专属标识 (独立高清图标 + 改变弹道/机制特效)
+  locked?: boolean;
+  setId?: GearSetId;
+  affixes?: GearAffix[];
+  relicId?: RelicGearId;
 }
 
 // ============================================================================
@@ -380,22 +388,22 @@ export interface GearItemData {
 // ============================================================================
 
 export type TalentNodeId =
-  | 'might'        // ⚔️ 魔力本源 (+基础攻击) —— 毁灭系
-  | 'precision'    // 💥 致命奥术 (+基础暴击率) —— 毁灭系
-  | 'giant_slayer' // 👑 弑王威压 (+首领与精英伤害) —— 毁灭系
-  | 'arsenal'      // 🔮 魔球扩容 (+开局连发球数) —— 诡术系
-  | 'ricochet'     // 🔀 弹射增幅 (+墙体反弹增伤) —— 诡术系
-  | 'mana_flow'    // ❄️ 奥义充能 (+开局奥义能量) —— 诡术系
-  | 'vitality'     // ❤️ 生命源泉 (+基础血量) —— 守护系
-  | 'aegis'        // 🛡️ 护盾结界 (+开局奥术护盾) —— 守护系
-  | 'fortune';     // 🪙 秘宝嗅觉 (+金币掉落加成) —— 守护系
+  | 'might'
+  | 'precision'
+  | 'giant_slayer'
+  | 'arsenal'
+  | 'ricochet'
+  | 'mana_flow'
+  | 'vitality'
+  | 'aegis'
+  | 'fortune';
 
 export type TalentBranchId = 'destruction' | 'trickery' | 'guardian';
 
 export type TalentKeystoneId =
-  | 'keystone_overdrive'     // 毁灭基石【终焉超载】：飞行超3.2秒后弹珠进入狂暴超载，伤害+35%且削韧翻倍
-  | 'keystone_chain_bloom'   // 诡术基石【星轨裂变】：每回合首颗撞击机关或背刺的弹珠自动分裂1颗迷你奥术球
-  | 'keystone_aegis_riposte';// 守护基石【圣盾反震】：回合结束若仍有护盾，下回合全弹暴击+20%并对前排震荡反伤
+  | 'keystone_overdrive'
+  | 'keystone_chain_bloom'
+  | 'keystone_aegis_riposte';
 
 export type SummonBannerId = 'banner_archmages' | 'banner_relics' | 'banner_sanctuary';
 
@@ -407,12 +415,12 @@ export interface SummonRollItem {
   rarity: 3 | 4 | 5;
   isNew: boolean;
   isRateUp: boolean;
-  isSparkFlip: boolean;       // ⚡ 秘银阵纹骤然崩裂化作璀璨金光反转演出！
-  shardsGranted?: number;     // 重复法师或碎片出货转化的法师魂晶
-  petUpgradedTo?: number;     // 抽到魔宠解锁或直升等级
-  embersGranted: number;      // 附赠星辉余烬 (保底商店自由兑换)
-  gearGranted?: GearItemData; // 抽出的S级传世神装或高阶套装装备
-  subLabel: string;           // 结算卡底部简短标签（如“S级传世法杖”/“魂晶+30”）
+  isSparkFlip: boolean;
+  shardsGranted?: number;
+  petUpgradedTo?: number;
+  embersGranted: number;
+  gearGranted?: GearItemData;
+  subLabel: string;
 }
 
 // ============================================================================
@@ -422,18 +430,18 @@ export interface SummonRollItem {
 export type ElementalReactionKind = 'melt' | 'superconduct' | 'swirl';
 
 export type RunRelicId =
-  | 'relic_prism_core'       // 🔮 棱镜核心：折射棱镜与倍增门持续+2回合，触发时暴击+18%
-  | 'relic_storm_coil'       // 🧲 磁暴星环：闪电链弹跳目标+2，超导碎甲易伤提升至+40%
-  | 'relic_ember_tinder'     // 🔥 灰烬火种：灼烧怪物死亡时，向最近敌人传染剩余灼烧并爆燃
-  | 'relic_backstab_dagger'  // 🗡️ 暗影背刺刃：从棋盘顶壁折返向下命中怪物背部必定暴击
-  | 'relic_aegis_crest'      // 🛡️ 不屈圣徽：每进入新波次获得12%最大生命护盾
-  | 'relic_chrono_hourglass' // ⏳ 时光沙漏：每第3回合发射时，本回合额外追加+3颗连发弹珠
-  | 'relic_frost_crown'      // ❄️ 永冻冰冠：冰冻概率额外+15%，对冰冻怪伤害+30%
-  | 'relic_split_prism'      // ✨ 双生魔镜：分裂球与觉醒陨星额外多分裂+1颗迷你弹珠
-  | 'relic_breaker_hammer'   // 🔨 碎星重锤：对首领韧性条削韧效率+60%，破防瘫痪增伤提升至205%
-  | 'relic_vampire_fang'     // 🩸 猩红圣爵：每击杀1名精英或6名普通怪恢复6%最大生命
-  | 'relic_mana_chalice'     // 🏆 星涌圣杯：奥义充能获取效率+35%，释放奥义后立回12%护盾
-  | 'relic_portal_compass';  // 🧭 次元罗盘：每2波自动在棋盘铺设1对【空间虫洞】或【圣泉水晶】
+  | 'relic_prism_core'
+  | 'relic_storm_coil'
+  | 'relic_ember_tinder'
+  | 'relic_backstab_dagger'
+  | 'relic_aegis_crest'
+  | 'relic_chrono_hourglass'
+  | 'relic_frost_crown'
+  | 'relic_split_prism'
+  | 'relic_breaker_hammer'
+  | 'relic_vampire_fang'
+  | 'relic_mana_chalice'
+  | 'relic_portal_compass';
 
 export interface ArcaneEventChoice {
   id: string;
@@ -453,13 +461,23 @@ export interface PendingArcaneEvent {
 }
 
 export type CodexCategoryId =
-  | 'rules'      // 📜 实战法则
-  | 'balls'      // 🔮 魔球配方
-  | 'reactions'  // ⚗️ 元素反应
-  | 'bestiary'   // 👹 魔物首领
-  | 'mechanics'  // 🔀 机关词缀
-  | 'roguelike'  // ✨ 技能遗物
-  | 'arsenal';   // 🧙 法师神装
+  | 'rules'
+  | 'balls'
+  | 'reactions'
+  | 'bestiary'
+  | 'mechanics'
+  | 'roguelike'
+  | 'arsenal';
+
+export type DamageSourceKey =
+  | BallKind
+  | 'reaction_melt'
+  | 'reaction_superconduct'
+  | 'reaction_swirl'
+  | 'mage_ultimate'
+  | 'companion_pet'
+  | 'board_prop'
+  | 'relic_proc';
 
 export type SimVisualEvent =
   | { type: 'mage_cast_ball'; x: number; y: number; aimAngle: number; kind: BallKind }
@@ -524,10 +542,14 @@ export interface CombatRunState {
   modifierId: ChapterModifierId;
   boardBgPath: string;
   wave: number;
-  maxWaves: number; // 无尽模式下为 999
+  maxWaves: number;
   phase: CombatPhase;
   phaseElapsedMs: number;
   phaseDurationMs: number;
+
+  dailyBountyId?: DailyBountyBossId;
+  dailyBountyTier?: DailyBountyTier;
+  dailyBountyDayKey?: string;
 
   heroX: number;
   heroPrevX: number;
@@ -541,13 +563,13 @@ export interface CombatRunState {
   wallBounceBonus: number;
   bossDamageBonus: number;
   vampireComboHeal: boolean;
+  vampireHealStacks?: number;
   manaOnKillBonus: number;
   robeWaveHealRatio: number;
   goldDropMultiplier: number;
   clutchGateAvailable: boolean;
   chilledBallPenalty: number;
 
-  // 出战秘术法师、装备套装共鸣、S级神装与基石天赋运行时状态
   activeMageId: MageHeroId;
   mageStars: 1 | 2 | 3 | 4 | 5;
   activeSetCounts?: Partial<Record<GearSetId, number>>;
@@ -555,7 +577,6 @@ export interface CombatRunState {
   activeKeystoneIds?: TalentKeystoneId[];
   runRelics: RunRelicId[];
 
-  // 战术属性加成（由法师被动、套装、洗练词条与局内遗物汇总）
   freezeChanceBonus?: number;
   reactionDamageBonus?: number;
   flankDamageBonus?: number;
@@ -564,7 +585,6 @@ export interface CombatRunState {
   waveStartShieldRatio?: number;
   launchIntervalMs?: number;
 
-  // 局内动态状态位（全部纯 JSON 可序列化，100% 保障中途存档恢复一致性！）
   evadeCharges?: number;
   overchargeTempLightning?: boolean;
   overchargePierceCrit?: boolean;
@@ -580,6 +600,8 @@ export interface CombatRunState {
   volleyHourglassStartIdx?: number | null;
   pendingArcaneEvent?: PendingArcaneEvent | null;
   lastDamageCause?: 'ranged' | 'breach' | 'boss_slam' | 'frost';
+  tacticalStepsLeft?: number;
+  damageBreakdown?: Partial<Record<DamageSourceKey, number>>;
 
   activePetId: PetId | null;
   petLevel: number;
@@ -592,7 +614,7 @@ export interface CombatRunState {
   skillChoices: SkillUpgradeDef[];
   ownedSkills: Record<string, number>;
 
-  manaCharge: number; // 0..200 (100% 释放专属奥义，200% 触发超载解放！)
+  manaCharge: number;
   ballDeck: BallKind[];
   launchQueue: BallKind[];
   launchAimDir: Vec2;
@@ -612,6 +634,7 @@ export interface CombatRunState {
 
   hasDeathBlast: boolean;
   hasTurnShield: boolean;
+  turnShieldRatio?: number;
   goldCollected: number;
   gemsCollected: number;
   crystalsCollected: number;
@@ -621,10 +644,24 @@ export interface CombatRunState {
   events: SimVisualEvent[];
 }
 
+export interface AimAoeHighlightCell {
+  col: number;
+  row: number;
+  kind: 'powder_keg' | 'star_mirror' | 'gravity_well';
+}
+
+export interface AimSecondaryRay {
+  from: Vec2;
+  to: Vec2;
+  kind: 'portal_exit' | 'clone_split';
+}
+
 export interface AimLinePreview {
   origin: Vec2;
   aimDir: Vec2;
   segments: Vec2[];
+  secondaryRays?: AimSecondaryRay[];
+  aoeCells?: AimAoeHighlightCell[];
 }
 
 export type TutorialStepId =
@@ -635,34 +672,69 @@ export type TutorialStepId =
   | 'step5_gear_upgrade'
   | 'completed';
 
+export interface PendingReforgePreview {
+  targetUid: string;
+  slot: GearSlotId;
+  oldAffixes: GearAffix[];
+  newAffixes: GearAffix[];
+}
+
+export interface PatrolPersistenceState {
+  lastClaimAtMs: number;
+  quickPatrolDayKey: string;
+  quickPatrolsUsed: number;
+}
+
+export interface SweepPersistenceState {
+  dayKey: string;
+  sweepsUsed: number;
+}
+
+export interface DailyBountyPersistenceState {
+  dayKey: string;
+  ticketsUsed: number;
+  clearedTiers: DailyBountyTier[];
+}
+
 export interface PersistentSave {
-  schemaVersion?: number; // 显式存档结构版本号（v5.0 为 5）
-  updatedAt?: number;     // 存档写入毫秒时间戳（用于原生存储与缓存双向比对）
+  schemaVersion?: number;
+  updatedAt?: number;
+  metaRngState?: number;
+  gachaRngState?: number;
   gold: number;
   gems: number;
-  crystals: number; // 秘术晶石
+  crystals: number;
   unlockedChapter: number;
   selectedChapter: number;
   bestWaves: Record<number, number>;
   chapterStars: Record<number, number>;
   claimedStarMilestones: number[];
+  claimedWaveChests?: Record<number, number[]>;
   endlessBestWave: number;
 
   equipped: Record<GearSlotId, GearItemData>;
   inventory: GearItemData[];
   autoSmeltTier1WhenFull?: boolean;
+  relicAscendCores?: number;
+  pendingReforgePreview?: PendingReforgePreview | null;
 
   activePetId: PetId;
-  unlockedPets: Record<PetId, number>;   // petId -> level (0表示未解锁，>=1表示等级)
-  talents: Record<TalentNodeId, number>;  // talentId -> level (0..30)
-  unlockedKeystones?: TalentKeystoneId[]; // 已解锁的三系法则基石
+  unlockedPets: Record<PetId, number>;
+  talents: Record<TalentNodeId, number>;
+  unlockedKeystones?: TalentKeystoneId[];
+  paragonLevel?: number;
 
   activeMageId?: MageHeroId;
   mages?: Partial<Record<MageHeroId, OwnedMageState>>;
-  wishScrolls?: number;         // 秘术祈愿券
-  astralEmbers?: number;        // 星辉余烬
-  pityCounter?: number;         // 50抽保底计数 (0..49)
+  wishScrolls?: number;
+  astralEmbers?: number;
+  pityCounter?: number;
   totalSummons?: number;
+
+  patrolState?: PatrolPersistenceState;
+  sweepState?: SweepPersistenceState;
+  dailyChestDayKey?: string;
+  dailyBountyState?: DailyBountyPersistenceState;
 
   discoveredCodexIds?: string[];
   claimedCodexIds?: string[];
@@ -671,6 +743,9 @@ export interface PersistentSave {
 
   tutorialStep: TutorialStepId;
   soundMuted: boolean;
+  bgmMuted?: boolean;
+  sfxMuted?: boolean;
+  lowVfxMode?: boolean;
   hapticsEnabled: boolean;
   showDamageNumbers?: boolean;
   reducedScreenShake?: boolean;

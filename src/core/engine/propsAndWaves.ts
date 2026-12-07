@@ -17,6 +17,7 @@ import {
   type HandcraftedPropSpec,
   getHandcraftedWaveBlueprint,
 } from '../handcraftedWaves';
+import { getDailyBountyById } from '../mageArsenalCatalog';
 import {
   BASELINE_HERO_ATK,
   BASELINE_HERO_MAX_HP,
@@ -29,6 +30,7 @@ import {
   forceClearBossFootprint,
   getCounters,
   getEffectiveChapterConfig,
+  getWaveTacticalSteps,
   hasRunRelic,
   isCellOccupiedByMonster,
   isPassThroughProp,
@@ -293,7 +295,10 @@ export function spawnWaveProps(state: CombatRunState, wave: number): void {
     state.activeMageId === 'ember_pyromancer' &&
     state.mageStars >= 3 &&
     wave % 2 === 1 &&
-    (state.mode === 'endless_tower' || state.chapterId >= 2 || wave >= 3)
+    (state.mode === 'endless_tower' ||
+      state.mode === 'daily_bounty' ||
+      state.chapterId >= 2 ||
+      wave >= 3)
   ) {
     spawnBoardPropDeterministic(state, 'powder_keg', 911 + wave, 2, 5, true);
   }
@@ -308,6 +313,7 @@ export function spawnWaveProps(state: CombatRunState, wave: number): void {
   // Skip natural prop spawns in Ch.1 and Ch.2 Wave 1 to keep onboarding waves uncluttered
   const allowProps =
     state.mode === 'endless_tower' ||
+    state.mode === 'daily_bounty' ||
     state.chapterId >= 3 ||
     (state.mode === 'campaign' && state.chapterId === 2 && wave >= 2);
   if (!allowProps) {
@@ -315,6 +321,11 @@ export function spawnWaveProps(state: CombatRunState, wave: number): void {
   }
   if (state.props.length >= MAX_ACTIVE_PROPS) {
     return;
+  }
+
+  if (state.mode === 'daily_bounty' && wave >= state.maxWaves) {
+    spawnPortalPairDeterministic(state, 520 + wave, false);
+    spawnBoardPropDeterministic(state, 'powder_keg', 521 + wave, 3, 5, false);
   }
 
   const chapter = getEffectiveChapterConfig(state, wave);
@@ -351,74 +362,88 @@ export function spawnWaveProps(state: CombatRunState, wave: number): void {
   }
 }
 
-function buildChapter1Blueprint(wave: number, chapter: ChapterConfig): WaveSpawnSpec[] {
+function isCampaignMiniBossWave(wave: number, maxWaves: number): boolean {
+  if (wave >= maxWaves || maxWaves <= 6) return false;
+  if (maxWaves <= 12) return wave === 6;
+  return wave === 8;
+}
+
+function buildDailyBountyWaveBlueprint(
+  state: CombatRunState,
+  wave: number,
+  chapter: ChapterConfig,
+): WaveSpawnSpec[] {
+  const bounty = getDailyBountyById(state.dailyBountyId ?? 'bounty_frost_dragon');
+  const sigKind: MonsterKind =
+    REALM_CONFIGS[Math.max(0, bounty.realmId - 1)]?.signatureMonsterKind ?? 'jailer_warden';
+  const sigIsBackline = sigKind === 'blood_cultist' || sigKind === 'tide_siren';
+  const sigRow = sigIsBackline ? 0 : 2;
+  const sigActionCd = sigIsBackline ? 2 : undefined;
+
   switch (wave) {
     case 1:
       return [
-        { kind: 'slime', col: 1, row: 1 },
-        { kind: 'slime', col: 3, row: 1 },
-        { kind: 'slime', col: 4, row: 1 },
+        {
+          kind: sigKind,
+          col: 1,
+          row: sigRow,
+          actionCd: sigActionCd,
+          isElite: true,
+          affixes: ['aegis_shield'],
+        },
+        { kind: 'orc_shield', col: 4, row: 2 },
+        { kind: 'archer', col: 2, row: 0, actionCd: 1 },
+        { kind: 'fire_bat', col: 3, row: 1 },
+        { kind: 'slime', col: 0, row: 1 },
       ];
     case 2:
       return [
-        { kind: 'fire_bat', col: 2, row: 1 },
-        { kind: 'slime', col: 1, row: 1 },
-        { kind: 'slime', col: 3, row: 1 },
-        { kind: 'slime', col: 2, row: 0 },
+        {
+          kind: 'gargoyle',
+          col: 2,
+          row: 2,
+          isElite: true,
+          affixes: ['berserk'],
+        },
+        { kind: sigKind, col: 4, row: sigRow, actionCd: sigActionCd },
+        { kind: 'frost_witch', col: 1, row: 0, actionCd: 1 },
+        { kind: 'void_assassin', col: 5, row: 1 },
+        { kind: 'fire_bat', col: 3, row: 1 },
       ];
     case 3:
       return [
-        { kind: 'archer', col: 3, row: 0, actionCd: 1 },
-        { kind: 'slime', col: 1, row: 1 },
-        { kind: 'slime', col: 4, row: 1 },
+        {
+          kind: sigKind,
+          col: 2,
+          row: sigRow,
+          actionCd: sigActionCd,
+          isElite: true,
+          affixes: ['vampiric'],
+        },
+        { kind: 'orc_shield', col: 4, row: 2 },
+        { kind: 'shaman', col: 1, row: 0, actionCd: 1 },
+        { kind: 'archer', col: 5, row: 0, actionCd: 2 },
+        { kind: 'fire_bat', col: 0, row: 1 },
       ];
     case 4:
       return [
-        { kind: 'orc_shield', col: 2, row: 2 },
-        { kind: 'archer', col: 2, row: 1, actionCd: 1 },
-        { kind: 'slime', col: 0, row: 1 },
-        { kind: 'slime', col: 5, row: 1 },
+        {
+          kind: bounty.bossKind,
+          col: 2,
+          row: 1,
+          gridW: 2,
+          gridH: 2,
+          isMiniBoss: true,
+          isElite: true,
+          affixes: ['berserk'],
+          customName: `${bounty.name}·亲卫统领`,
+          actionCd: 2,
+        },
+        { kind: 'orc_shield', col: 0, row: 2 },
+        { kind: sigKind, col: 5, row: sigRow, actionCd: sigActionCd },
+        { kind: 'frost_witch', col: 1, row: 0, actionCd: 1 },
       ];
     case 5:
-      return [
-        { kind: 'fire_bat', col: 2, row: 2 },
-        { kind: 'slime', col: 1, row: 1 },
-        { kind: 'slime', col: 2, row: 1 },
-        { kind: 'slime', col: 3, row: 1 },
-        { kind: 'slime', col: 1, row: 2 },
-        { kind: 'slime', col: 3, row: 2 },
-      ];
-    case 6:
-      return [
-        { kind: 'orc_shield', col: 1, row: 2 },
-        { kind: 'orc_shield', col: 4, row: 2 },
-        { kind: 'shaman', col: 2, row: 1, actionCd: 1 },
-        { kind: 'slime', col: 3, row: 2 },
-      ];
-    case 7:
-      return [
-        { kind: 'orc_shield', col: 1, row: 2 },
-        { kind: 'orc_shield', col: 4, row: 2 },
-        { kind: 'archer', col: 1, row: 1, actionCd: 1 },
-        { kind: 'archer', col: 4, row: 1, actionCd: 2 },
-        { kind: 'fire_bat', col: 2, row: 2 },
-      ];
-    case 8:
-      return [
-        { kind: 'fire_bat', col: 3, row: 2 },
-        { kind: 'slime', col: 1, row: 2 },
-        { kind: 'slime', col: 2, row: 1 },
-        { kind: 'slime', col: 3, row: 1 },
-        { kind: 'slime', col: 4, row: 2 },
-      ];
-    case 9:
-      return [
-        { kind: 'necromancer', col: 4, row: 1, actionCd: 2 },
-        { kind: 'archer', col: 1, row: 1, actionCd: 1 },
-        { kind: 'orc_shield', col: 4, row: 2 },
-        { kind: 'slime', col: 2, row: 2 },
-      ];
-    case 10:
     default:
       return [
         {
@@ -431,18 +456,12 @@ function buildChapter1Blueprint(wave: number, chapter: ChapterConfig): WaveSpawn
           customName: chapter.bossName,
           actionCd: 2,
         },
-        { kind: 'orc_shield', col: 0, row: 2 },
-        { kind: 'archer', col: 5, row: 1, actionCd: 1 },
+        { kind: 'gargoyle', col: 0, row: 2 },
+        { kind: sigKind, col: 1, row: sigRow, actionCd: sigActionCd },
+        { kind: 'frost_witch', col: 5, row: 1, actionCd: 1 },
+        { kind: 'shaman', col: 4, row: 0, actionCd: 2 },
       ];
   }
-}
-
-function isCampaignMiniBossWave(wave: number, maxWaves: number): boolean {
-  if (wave >= maxWaves) return false;
-  if (maxWaves <= 15) return wave === 8;
-  if (maxWaves <= 20) return wave === 10;
-  if (maxWaves <= 25) return wave === 12;
-  return wave === 12 || wave === 20;
 }
 
 export function buildDynamicWaveBlueprint(
@@ -450,6 +469,10 @@ export function buildDynamicWaveBlueprint(
   wave: number,
   chapter: ChapterConfig,
 ): WaveSpawnSpec[] {
+  if (state.mode === 'daily_bounty') {
+    return buildDailyBountyWaveBlueprint(state, wave, chapter);
+  }
+
   const isEndless = state.mode === 'endless_tower';
   const chId = isEndless ? Math.max(4, Math.ceil(wave / 2)) : state.chapterId;
 
@@ -587,42 +610,53 @@ export function buildDynamicWaveBlueprint(
     ];
   }
 
-  const pattern = (wave + chId) % 8;
+  // 24 realm-aware tactical formations across Ch.2..100 and Endless Tower
+  const heavyVanguard: MonsterKind = chId >= 5 ? 'gargoyle' : 'orc_shield';
+  const eliteSniper: MonsterKind = chId >= 2 ? 'frost_witch' : 'archer';
+  const swiftFlanker: MonsterKind = chId >= 3 ? 'void_assassin' : 'fire_bat';
+  const realmSupport: MonsterKind =
+    chapter.realmId === 7 && chId >= 61
+      ? 'tide_siren'
+      : chapter.realmId === 5 && chId >= 41
+        ? 'blood_cultist'
+        : 'shaman';
+
+  const pattern = (wave * 5 + chId * 3 + chapter.realmId) % 24;
   const specs: WaveSpawnSpec[] = [];
 
   switch (pattern) {
-    case 0:
+    case 0: // 1. Pincer Shield Phalanx
       specs.push(
         { kind: sigKind, col: 1, row: sigRow, actionCd: sigActionCd },
         { kind: 'orc_shield', col: 4, row: 2 },
-        { kind: chId >= 2 ? 'frost_witch' : 'archer', col: 2, row: 0, actionCd: 1 },
-        { kind: 'shaman', col: 4, row: 0, actionCd: 2 },
+        { kind: eliteSniper, col: 2, row: 0, actionCd: 1 },
+        { kind: realmSupport, col: 5, row: 0, actionCd: 2 },
         { kind: 'fire_bat', col: 3, row: 1 },
-        { kind: chId >= 3 ? 'void_assassin' : 'slime', col: 0, row: 1 },
+        { kind: swiftFlanker, col: 0, row: 1 },
       );
       break;
-    case 1:
+    case 1: // 2. Center Bastion & Wing Snipers
       specs.push(
         { kind: 'orc_shield', col: 2, row: 2 },
         { kind: sigKind, col: 3, row: sigRow, actionCd: sigActionCd },
-        { kind: chId >= 2 ? 'void_assassin' : 'slime', col: 0, row: 1 },
+        { kind: swiftFlanker, col: 0, row: 1 },
         { kind: 'archer', col: 5, row: 0, actionCd: 1 },
-        { kind: 'frost_witch', col: 1, row: 0, actionCd: 2 },
+        { kind: eliteSniper, col: 1, row: 0, actionCd: 2 },
         { kind: 'fire_bat', col: 4, row: 1 },
       );
       break;
-    case 2:
+    case 2: // 3. Sanctuary Support Corridor
       specs.push(
         { kind: 'orc_shield', col: 1, row: 2 },
         { kind: sigKind, col: 4, row: sigRow, actionCd: sigActionCd },
-        { kind: 'shaman', col: 2, row: 0, actionCd: 1 },
-        { kind: chId >= 2 ? 'frost_witch' : 'archer', col: 5, row: 0, actionCd: 2 },
-        { kind: 'void_assassin', col: 0, row: 1 },
+        { kind: realmSupport, col: 2, row: 0, actionCd: 1 },
+        { kind: eliteSniper, col: 5, row: 0, actionCd: 2 },
+        { kind: swiftFlanker, col: 0, row: 1 },
       );
       break;
-    case 3:
+    case 3: // 4. Necromancer Summon Altar
       specs.push(
-        { kind: 'necromancer', col: 1, row: 0, actionCd: 1 },
+        { kind: 'necromancer', col: 0, row: 0, actionCd: 1 },
         { kind: sigKind, col: 3, row: sigRow, actionCd: sigActionCd },
         { kind: 'orc_shield', col: 1, row: 2 },
         { kind: 'archer', col: 4, row: 0, actionCd: 2 },
@@ -630,44 +664,202 @@ export function buildDynamicWaveBlueprint(
         { kind: 'fire_bat', col: 5, row: 1 },
       );
       break;
-    case 4:
+    case 4: // 5. Gargoyle Demolition Wedge
       specs.push(
-        { kind: chId >= 2 ? 'gargoyle' : 'orc_shield', col: 2, row: 2 },
+        { kind: heavyVanguard, col: 2, row: 2 },
         { kind: sigKind, col: 3, row: sigRow, actionCd: sigActionCd },
         { kind: 'fire_bat', col: 1, row: 1 },
         { kind: 'fire_bat', col: 4, row: 1 },
-        { kind: chId >= 2 ? 'void_assassin' : 'slime', col: 0, row: 1 },
-        { kind: 'frost_witch', col: 5, row: 0, actionCd: 1 },
+        { kind: swiftFlanker, col: 0, row: 1 },
+        { kind: eliteSniper, col: 5, row: 0, actionCd: 1 },
       );
       break;
-    case 5:
+    case 5: // 6. Dual Caster Crossfire
       specs.push(
-        { kind: chId >= 2 ? 'frost_witch' : 'archer', col: 1, row: 0, actionCd: 1 },
+        { kind: eliteSniper, col: 1, row: 0, actionCd: 1 },
         { kind: 'necromancer', col: 4, row: 0, actionCd: 2 },
         { kind: 'orc_shield', col: 2, row: 2 },
         { kind: sigKind, col: 3, row: sigRow, actionCd: sigActionCd },
-        { kind: chId >= 3 ? 'void_assassin' : 'fire_bat', col: 5, row: 1 },
+        { kind: swiftFlanker, col: 5, row: 1 },
       );
       break;
-    case 6:
+    case 6: // 7. Wide Flank Gatekeepers
       specs.push(
         { kind: sigKind, col: 0, row: sigRow, actionCd: sigActionCd },
         { kind: 'orc_shield', col: 5, row: 2 },
         { kind: 'slime', col: 2, row: 2 },
-        { kind: 'shaman', col: 3, row: 0, actionCd: 1 },
+        { kind: realmSupport, col: 3, row: 0, actionCd: 1 },
         { kind: 'archer', col: 1, row: 0, actionCd: 2 },
-        { kind: chId >= 2 ? 'void_assassin' : 'fire_bat', col: 4, row: 1 },
+        { kind: swiftFlanker, col: 4, row: 1 },
       );
       break;
-    case 7:
-    default:
+    case 7: // 8. Twin Sniper Overwatch
       specs.push(
         { kind: 'archer', col: 0, row: 0, actionCd: 1 },
-        { kind: chId >= 2 ? 'frost_witch' : 'archer', col: 5, row: 0, actionCd: 2 },
-        { kind: 'orc_shield', col: 2, row: 2 },
+        { kind: eliteSniper, col: 5, row: 0, actionCd: 2 },
+        { kind: 'orc_shield', col: 1, row: 2 },
         { kind: sigKind, col: 4, row: sigRow, actionCd: sigActionCd },
         { kind: 'fire_bat', col: 3, row: 1 },
-        { kind: 'shaman', col: 2, row: 0, actionCd: 2 },
+        { kind: realmSupport, col: 2, row: 0, actionCd: 2 },
+      );
+      break;
+    case 8: // 9. Left Echelon Blitz
+      specs.push(
+        { kind: 'orc_shield', col: 0, row: 2 },
+        { kind: heavyVanguard, col: 1, row: 2 },
+        { kind: sigKind, col: 2, row: sigRow, actionCd: sigActionCd },
+        { kind: 'fire_bat', col: 3, row: 1 },
+        { kind: 'archer', col: 4, row: 0, actionCd: 1 },
+        { kind: eliteSniper, col: 5, row: 0, actionCd: 2 },
+      );
+      break;
+    case 9: // 10. Right Echelon Blitz
+      specs.push(
+        { kind: eliteSniper, col: 0, row: 0, actionCd: 2 },
+        { kind: 'archer', col: 1, row: 0, actionCd: 1 },
+        { kind: 'fire_bat', col: 2, row: 1 },
+        { kind: sigKind, col: 3, row: sigRow, actionCd: sigActionCd },
+        { kind: heavyVanguard, col: 4, row: 2 },
+        { kind: 'orc_shield', col: 5, row: 2 },
+      );
+      break;
+    case 10: // 11. Center Ricochet Funnel
+      specs.push(
+        { kind: 'orc_shield', col: 0, row: 2 },
+        { kind: 'orc_shield', col: 5, row: 2 },
+        { kind: sigKind, col: 2, row: sigRow, actionCd: sigActionCd },
+        { kind: 'fire_bat', col: 3, row: 2 },
+        { kind: realmSupport, col: 1, row: 0, actionCd: 2 },
+        { kind: eliteSniper, col: 4, row: 0, actionCd: 1 },
+      );
+      break;
+    case 11: // 12. Volatile Bat Cluster
+      specs.push(
+        { kind: 'fire_bat', col: 2, row: 2 },
+        { kind: 'fire_bat', col: 3, row: 1 },
+        { kind: 'slime', col: 1, row: 1 },
+        { kind: sigKind, col: 4, row: sigRow, actionCd: sigActionCd },
+        { kind: heavyVanguard, col: 0, row: 2 },
+        { kind: 'archer', col: 5, row: 0, actionCd: 1 },
+      );
+      break;
+    case 12: // 13. Shadow Assassin Ambush
+      specs.push(
+        { kind: swiftFlanker, col: 1, row: 2 },
+        { kind: swiftFlanker, col: 4, row: 1 },
+        { kind: sigKind, col: 2, row: sigRow, actionCd: sigActionCd },
+        { kind: 'orc_shield', col: 3, row: 2 },
+        { kind: eliteSniper, col: 0, row: 0, actionCd: 1 },
+        { kind: realmSupport, col: 5, row: 0, actionCd: 2 },
+      );
+      break;
+    case 13: // 14. Iron Wall Citadel
+      specs.push(
+        { kind: 'orc_shield', col: 1, row: 2 },
+        { kind: heavyVanguard, col: 2, row: 2 },
+        { kind: 'orc_shield', col: 4, row: 2 },
+        { kind: sigKind, col: 5, row: sigRow, actionCd: sigActionCd },
+        { kind: 'archer', col: 3, row: 0, actionCd: 1 },
+      );
+      break;
+    case 14: // 15. Frost & Shadow Backline
+      specs.push(
+        { kind: eliteSniper, col: 1, row: 0, actionCd: 1 },
+        { kind: 'necromancer', col: 3, row: 0, actionCd: 2 },
+        { kind: realmSupport, col: 5, row: 0, actionCd: 2 },
+        { kind: sigKind, col: 0, row: sigRow, actionCd: sigActionCd },
+        { kind: 'orc_shield', col: 2, row: 2 },
+        { kind: 'fire_bat', col: 4, row: 1 },
+      );
+      break;
+    case 15: // 16. Split Column Crossway
+      specs.push(
+        { kind: heavyVanguard, col: 1, row: 2 },
+        { kind: 'slime', col: 1, row: 1 },
+        { kind: sigKind, col: 4, row: sigRow, actionCd: sigActionCd },
+        { kind: 'fire_bat', col: 4, row: 1 },
+        { kind: 'archer', col: 0, row: 0, actionCd: 1 },
+        { kind: eliteSniper, col: 5, row: 0, actionCd: 2 },
+      );
+      break;
+    case 16: // 17. Spearhead Vanguard
+      specs.push(
+        { kind: sigKind, col: 2, row: sigRow, actionCd: sigActionCd },
+        { kind: 'orc_shield', col: 3, row: 2 },
+        { kind: 'slime', col: 1, row: 1 },
+        { kind: 'slime', col: 4, row: 1 },
+        { kind: 'archer', col: 0, row: 0, actionCd: 2 },
+        { kind: eliteSniper, col: 5, row: 0, actionCd: 1 },
+      );
+      break;
+    case 17: // 18. Healer Twin Guard
+      specs.push(
+        { kind: realmSupport, col: 2, row: 0, actionCd: 1 },
+        { kind: 'shaman', col: 4, row: 0, actionCd: 2 },
+        { kind: 'orc_shield', col: 1, row: 2 },
+        { kind: sigKind, col: 3, row: sigRow, actionCd: sigActionCd },
+        { kind: swiftFlanker, col: 5, row: 1 },
+      );
+      break;
+    case 18: // 19. Checkerboard Skirmishers
+      specs.push(
+        { kind: 'slime', col: 0, row: 2 },
+        { kind: 'fire_bat', col: 2, row: 2 },
+        { kind: swiftFlanker, col: 4, row: 2 },
+        { kind: sigKind, col: 1, row: sigRow, actionCd: sigActionCd },
+        { kind: 'archer', col: 3, row: 0, actionCd: 1 },
+        { kind: eliteSniper, col: 5, row: 0, actionCd: 2 },
+      );
+      break;
+    case 19: // 20. Siege Pocket Formation
+      specs.push(
+        { kind: heavyVanguard, col: 3, row: 2 },
+        { kind: 'orc_shield', col: 4, row: 2 },
+        { kind: sigKind, col: 1, row: sigRow, actionCd: sigActionCd },
+        { kind: 'necromancer', col: 2, row: 0, actionCd: 2 },
+        { kind: 'fire_bat', col: 0, row: 1 },
+        { kind: 'archer', col: 5, row: 0, actionCd: 1 },
+      );
+      break;
+    case 20: // 21. Outer Rim Encircling
+      specs.push(
+        { kind: heavyVanguard, col: 0, row: 2 },
+        { kind: sigKind, col: 5, row: sigRow, actionCd: sigActionCd },
+        { kind: swiftFlanker, col: 1, row: 1 },
+        { kind: 'fire_bat', col: 4, row: 1 },
+        { kind: eliteSniper, col: 2, row: 0, actionCd: 1 },
+        { kind: realmSupport, col: 3, row: 0, actionCd: 2 },
+      );
+      break;
+    case 21: // 22. Arcane Battery Line
+      specs.push(
+        { kind: 'archer', col: 1, row: 0, actionCd: 1 },
+        { kind: eliteSniper, col: 2, row: 0, actionCd: 2 },
+        { kind: 'archer', col: 4, row: 0, actionCd: 2 },
+        { kind: 'orc_shield', col: 0, row: 2 },
+        { kind: sigKind, col: 3, row: sigRow, actionCd: sigActionCd },
+        { kind: 'fire_bat', col: 5, row: 2 },
+      );
+      break;
+    case 22: // 23. Dual Gargoyle Gate
+      specs.push(
+        { kind: heavyVanguard, col: 1, row: 2 },
+        { kind: heavyVanguard, col: 4, row: 2 },
+        { kind: sigKind, col: 2, row: sigRow, actionCd: sigActionCd },
+        { kind: 'fire_bat', col: 3, row: 1 },
+        { kind: realmSupport, col: 0, row: 0, actionCd: 2 },
+        { kind: eliteSniper, col: 5, row: 0, actionCd: 1 },
+      );
+      break;
+    case 23: // 24. Royal Realm Escort
+    default:
+      specs.push(
+        { kind: sigKind, col: 2, row: sigRow, actionCd: sigActionCd },
+        { kind: sigKind, col: 4, row: sigRow, actionCd: sigActionCd },
+        { kind: 'orc_shield', col: 1, row: 2 },
+        { kind: swiftFlanker, col: 0, row: 1 },
+        { kind: eliteSniper, col: 3, row: 0, actionCd: 1 },
+        { kind: realmSupport, col: 5, row: 0, actionCd: 2 },
       );
       break;
   }
@@ -675,7 +867,10 @@ export function buildDynamicWaveBlueprint(
   const shouldSpawnMimic =
     state.modifierId === 'treasure_trove'
       ? wave % 3 === 0
-      : (isEndless && wave % 4 === 0) || (!isEndless && (wave === 6 || wave === 14 || wave === 22));
+      : (isEndless && wave % 4 === 0) ||
+        (state.mode === 'campaign' &&
+          wave < state.maxWaves &&
+          (wave === 4 || wave === 9 || wave === 13));
   if (shouldSpawnMimic) {
     specs.push({ kind: 'mimic_chest', col: (wave * 2 + 1) % BOARD.cols, row: 0 });
   }
@@ -688,9 +883,6 @@ export function buildWaveBlueprint(
   wave: number,
   chapter: ChapterConfig,
 ): WaveSpawnSpec[] {
-  if (state.mode === 'campaign' && state.chapterId === 1) {
-    return buildChapter1Blueprint(wave, chapter);
-  }
   return buildDynamicWaveBlueprint(state, wave, chapter);
 }
 
@@ -701,8 +893,8 @@ export function computeMonsterStats(
   isEndless = false,
 ): { maxHp: number; atk: number; actionPeriod: number; defaultActionCd: number } {
   const isCh1Prologue = !isEndless && chapter.id === 1;
-  const ch1HpScale = isCh1Prologue ? 1.94 : 1;
-  const ch1AtkScale = isCh1Prologue ? 1.78 : 1;
+  const ch1HpScale = isCh1Prologue ? 2.16 : 1;
+  const ch1AtkScale = isCh1Prologue ? 1.86 : 1;
   const effAtkMult = chapter.atkMult * ch1AtkScale;
   const unitAtk = BASELINE_HERO_ATK * chapter.hpMult * ch1HpScale;
   const waveScale = isEndless
@@ -1015,9 +1207,32 @@ function spawnHandcraftedProps(state: CombatRunState, propSpecs: HandcraftedProp
   }
 }
 
-export function spawnWave(state: CombatRunState, wave: number, marchDropIn: boolean): void {
-  const chapter = getEffectiveChapterConfig(state, wave);
+function isArcaneWorkshopWave(state: CombatRunState, wave: number): boolean {
+  if (state.mode === 'daily_bounty') {
+    return wave === 3;
+  }
   if (state.mode === 'endless_tower') {
+    return wave >= 5 && (wave - 5) % 6 === 0;
+  }
+  if (state.chapterId < 2 || wave >= state.maxWaves) {
+    return false;
+  }
+  if (state.maxWaves <= 6) {
+    return wave === 4;
+  }
+  if (state.maxWaves <= 10) {
+    return wave === 5;
+  }
+  if (state.maxWaves === 12) {
+    return wave === 5 || wave === 9;
+  }
+  return wave === 5 || wave === 11;
+}
+
+export function spawnWave(state: CombatRunState, wave: number, marchDropIn: boolean): void {
+  state.tacticalStepsLeft = getWaveTacticalSteps(state.activeMageId);
+  const chapter = getEffectiveChapterConfig(state, wave);
+  if (state.mode === 'endless_tower' || state.mode === 'daily_bounty') {
     state.realmId = chapter.realmId;
     state.boardBgPath = chapter.boardBgPath;
   }
@@ -1068,13 +1283,18 @@ export function spawnWave(state: CombatRunState, wave: number, marchDropIn: bool
 
   // Promote one non-boss unit to elite from Ch.2 Wave 3+ or Endless Wave 2+ unless wave already defines one
   const isEndless = state.mode === 'endless_tower';
-  const allowAdvancedSystems = isEndless || state.chapterId >= 2;
+  const allowAdvancedSystems =
+    isEndless || state.mode === 'daily_bounty' || state.chapterId >= 2;
   const hasColossalBoss = spawnedInWave.some((m) => m.isBoss);
   const hasMiniBoss = spawnedInWave.some((m) => m.isMiniBoss);
   const alreadyHasHandcraftedElite = spawnedInWave.some((m) => m.isElite);
   const eliteWaveEligible =
-    (isEndless && wave >= 2 && (wave % 2 === 0 || wave % 2 === 1)) ||
-    (!isEndless && state.chapterId >= 2 && wave >= 3 && (wave % 2 === 1 || hasMiniBoss));
+    (isEndless && wave >= 2) ||
+    (state.mode === 'daily_bounty' && wave < state.maxWaves) ||
+    (state.mode === 'campaign' &&
+      state.chapterId >= 2 &&
+      wave >= 3 &&
+      (wave % 2 === 1 || hasMiniBoss));
 
   if (allowAdvancedSystems && eliteWaveEligible && !hasColossalBoss && !alreadyHasHandcraftedElite) {
     const candidates = spawnedInWave.filter((m) => !m.isBoss && m.kind !== 'mimic_chest');
@@ -1128,6 +1348,9 @@ export function spawnWave(state: CombatRunState, wave: number, marchDropIn: bool
         frontmost.frostArmorActive = false;
       } else {
         frontmost.frozenTurns = Math.max(frontmost.frozenTurns, 1);
+        if (frontmost.isBoss) {
+          frontmost.bossFreezeResistTurns = 2;
+        }
         const fc = gridCellCenter(frontmost.col, frontmost.row, frontmost.gridW, frontmost.gridH);
         state.events.push({
           type: 'monster_frozen',
@@ -1140,12 +1363,8 @@ export function spawnWave(state: CombatRunState, wave: number, marchDropIn: bool
     }
   }
 
-  // Schedule deterministic arcane workshop events at Waves 6 / 13 (and every 7 waves after 13 in Endless)
-  if (
-    allowAdvancedSystems &&
-    wave < state.maxWaves &&
-    (wave === 6 || wave === 13 || (isEndless && wave > 13 && wave % 7 === 6))
-  ) {
+  // Schedule deterministic arcane workshop events for compressed wave counts, Daily Bounty W3, and Endless
+  if (allowAdvancedSystems && isArcaneWorkshopWave(state, wave)) {
     state.pendingArcaneEvent = buildDeterministicArcaneEvent(state, wave);
   }
 
@@ -1204,9 +1423,9 @@ export function advanceWaveWithHeal(state: CombatRunState): void {
     });
   }
 
-  // shadow_trickster ★3 grants 1 evade charge (up to 4) every 3 waves
+  // shadow_trickster ★3 grants 1 evade charge (up to 3) every 3 waves
   if (state.activeMageId === 'shadow_trickster' && state.mageStars >= 3 && state.wave % 3 === 1) {
-    state.evadeCharges = Math.min(4, (state.evadeCharges ?? 0) + 1);
+    state.evadeCharges = Math.min(3, (state.evadeCharges ?? 0) + 1);
   }
 
   spawnWave(state, state.wave, true);
@@ -1233,14 +1452,29 @@ export function enterAimingPhase(state: CombatRunState): void {
     }
   }
 
-  if (state.hasTurnShield) {
-    const shieldAmt = Math.round(state.heroMaxHp * 0.12);
-    state.heroShield = Math.max(state.heroShield, shieldAmt);
-    state.events.push({
-      type: 'hero_healed',
-      amount: 0,
-      shieldGained: shieldAmt,
-    });
+  const skillTurnShieldRatio = state.turnShieldRatio ?? (state.hasTurnShield ? 0.12 : 0);
+  const warderTurnShieldRatio = state.activeMageId === 'storm_warder' ? 0.18 : 0;
+  const pyroTurnShieldRatio =
+    state.activeMageId === 'ember_pyromancer' &&
+    state.monsters.some((m) => m.hp > 0 && m.burnTurns > 0)
+      ? 0.08
+      : 0;
+  const totalTurnShieldRatio =
+    skillTurnShieldRatio + warderTurnShieldRatio + pyroTurnShieldRatio;
+  if (totalTurnShieldRatio > 0 && state.heroHp > 0) {
+    const shieldAmt = Math.round(state.heroMaxHp * totalTurnShieldRatio);
+    if (shieldAmt > 0) {
+      const prevShield = state.heroShield;
+      state.heroShield = Math.max(state.heroShield, shieldAmt);
+      const gained = Math.max(0, state.heroShield - prevShield);
+      if (gained > 0 || state.hasTurnShield) {
+        state.events.push({
+          type: 'hero_healed',
+          amount: 0,
+          shieldGained: gained > 0 ? gained : shieldAmt,
+        });
+      }
+    }
   }
 
   if (state.wave >= state.maxWaves && state.monsters.length === 0 && state.heroHp > 0) {

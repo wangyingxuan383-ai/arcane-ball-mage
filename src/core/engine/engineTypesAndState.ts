@@ -11,9 +11,11 @@ import {
   type BoardPropKind,
   type ChapterModifierId,
   type CombatRunState,
+  type DamageSourceKey,
   type EliteAffixId,
   type GearSetId,
   type GearSlotId,
+  MAX_PET_LEVEL,
   type MageHeroId,
   type MonsterEntity,
   type MonsterKind,
@@ -32,6 +34,7 @@ import {
   MAGE_HERO_META,
   RUN_RELIC_META,
   computeEquippedSetCounts,
+  getDailyBountyById,
 } from '../mageArsenalCatalog';
 
 export const FIXED_PHYSICS_DT = 1 / 240;
@@ -86,6 +89,7 @@ export interface RunInternalCounters {
   hourglassBonusStartIdx: number;
   infernoMeteorGuard: boolean;
   marchedMonsterIdsThisPhase: Set<string>;
+  burnedMonsterIdsThisTurn: Set<string>;
 }
 
 export interface WaveSpawnSpec {
@@ -126,6 +130,8 @@ export interface DamageOptions {
   skipSchoolCounter?: boolean;
   isFireDamage?: boolean;
   isAoE?: boolean;
+  attributionSource?: DamageSourceKey;
+  meltReactionShare?: number;
 }
 
 export interface InitialRunLoadout {
@@ -221,10 +227,29 @@ export function getCounters(state: CombatRunState): RunInternalCounters {
       hourglassBonusStartIdx: restoredHourglassStart,
       infernoMeteorGuard: false,
       marchedMonsterIdsThisPhase: new Set<string>(),
+      burnedMonsterIdsThisTurn: new Set<string>(),
     };
     runtimeCounters.set(state, counters);
   }
   return counters;
+}
+
+export function getWaveTacticalSteps(activeMageId: MageHeroId): number {
+  return activeMageId === 'arcane_apprentice' ? 2 : 1;
+}
+
+export function recordDamageAttribution(
+  state: CombatRunState,
+  source: DamageSourceKey,
+  amount: number,
+): void {
+  if (!Number.isFinite(amount) || amount <= 0) return;
+  const rounded = Math.round(amount);
+  if (rounded <= 0) return;
+  if (!state.damageBreakdown) {
+    state.damageBreakdown = {};
+  }
+  state.damageBreakdown[source] = (state.damageBreakdown[source] ?? 0) + rounded;
 }
 
 export function pureHash(seed: number, a: number, b: number): number {
@@ -325,6 +350,33 @@ export function getEffectiveChapterConfig(
   wave = state.wave,
 ): ChapterConfig {
   const base = getChapterById(state.mode === 'endless_tower' ? 0 : state.chapterId);
+  if (state.mode === 'daily_bounty') {
+    const bounty = getDailyBountyById(state.dailyBountyId ?? 'bounty_frost_dragon');
+    const tier = state.dailyBountyTier ?? 1;
+    const tierCfg = bounty.tierRewards[tier] ?? bounty.tierRewards[1];
+    const realm = REALM_CONFIGS[Math.max(0, Math.min(REALM_CONFIGS.length - 1, bounty.realmId - 1))]!;
+    // Ensure Tier 1 < Tier 2 < Tier 3 even at chapterId === 1 without ch1 prologue distortion
+    const baseHpMult = state.chapterId <= 1 ? 1.85 : base.hpMult;
+    const baseAtkMult = state.chapterId <= 1 ? 1.65 : base.atkMult;
+    return {
+      ...base,
+      id: Math.max(2, state.chapterId),
+      realmId: realm.id,
+      realmName: realm.name,
+      name: bounty.title,
+      fullTitle: `每日悬赏 · ${bounty.name}`,
+      boardBgPath: bounty.boardBgPath,
+      dioramaBgPath: bounty.dioramaBgPath,
+      maxWaves: 5,
+      paceTag: `👑5波${tierCfg.label}`,
+      modifierId: state.modifierId ?? bounty.modifierId,
+      bossKind: bounty.bossKind,
+      bossName: bounty.name,
+      bossSpritePath: bounty.bossSpritePath,
+      hpMult: Number((baseHpMult * tierCfg.hpScale).toFixed(2)),
+      atkMult: Number((baseAtkMult * tierCfg.atkScale).toFixed(2)),
+    };
+  }
   if (state.mode !== 'endless_tower') {
     return {
       ...base,
@@ -708,11 +760,12 @@ export function buildDeterministicArcaneEvent(
   });
   const pool = candidatePool.length > 0 ? candidatePool : ARCANE_WORKSHOP_EVENTS;
   const poolLen = pool.length;
-  const wave6Idx = pureHash(state.seed, state.chapterId, 6) % poolLen;
-  let pickedIdx = wave6Idx;
-  if (wave !== 6 && poolLen > 1) {
+  const primaryWave = state.mode === 'daily_bounty' ? 3 : state.maxWaves <= 6 ? 4 : 5;
+  const primaryIdx = pureHash(state.seed, state.chapterId, primaryWave) % poolLen;
+  let pickedIdx = primaryIdx;
+  if (wave !== primaryWave && poolLen > 1) {
     const offset = 1 + (pureHash(state.seed, state.chapterId, wave) % (poolLen - 1));
-    pickedIdx = (wave6Idx + offset) % poolLen;
+    pickedIdx = (primaryIdx + offset) % poolLen;
   }
   const tpl = pool[pickedIdx]!;
   return {
@@ -749,7 +802,9 @@ export function deriveInitialRunLoadout(
   const giantSlayerLv = Math.max(0, save.talents?.giant_slayer ?? 0);
 
   const activePetId = save.activePetId ?? null;
-  const petLevel = activePetId ? Math.max(1, save.unlockedPets?.[activePetId] ?? 1) : 1;
+  const petLevel = activePetId
+    ? Math.max(1, Math.min(MAX_PET_LEVEL, save.unlockedPets?.[activePetId] ?? 1))
+    : 1;
 
   // Fallback to arcane_apprentice ★1 when loading legacy saves without mages roster
   const activeMageId: MageHeroId =
@@ -854,7 +909,13 @@ export function deriveInitialRunLoadout(
 
   // Gate arcane_apprentice ★1 wall bounce bonus on explicit v4+ mages roster to preserve legacy save baselines
   const apprenticeWallAdd =
-    activeMageId === 'arcane_apprentice' && (hasExplicitMageRoster || mageStars >= 2) ? 0.08 : 0;
+    activeMageId === 'arcane_apprentice'
+      ? mageStars >= 2
+        ? 0.14
+        : hasExplicitMageRoster
+          ? 0.08
+          : 0
+      : 0;
   const stormSetWallAdd = (activeSetCounts.arcane_storm ?? 0) >= 2 ? 0.12 : 0;
   const wallBounceBonus = Number(
     (
@@ -882,7 +943,9 @@ export function deriveInitialRunLoadout(
 
   const waveStartShieldRatio = Number(
     (
-      (activeMageId === 'storm_warder' ? 0.14 : 0) +
+      (activeMageId === 'storm_warder' ? 0.18 : 0) +
+      (activeMageId === 'ember_pyromancer' ? 0.16 : 0) +
+      (activeMageId === 'arcane_apprentice' && mageStars >= 3 ? 0.05 : 0) +
       affixWaveShieldAdd
     ).toFixed(4),
   );

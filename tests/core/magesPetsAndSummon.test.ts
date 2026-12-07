@@ -16,6 +16,7 @@ import {
 } from '../../src/core/combatEngine';
 import {
   BOARD,
+  MAX_PET_LEVEL,
   type MonsterEntity,
   type MonsterKind,
   gridCellCenter,
@@ -75,7 +76,7 @@ function makeMonster(
   };
 }
 
-describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Pets, 3 Keystones, 42 Skills & 12 Workshops', () => {
+describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3 Keystones, 45 Skills & 12 Workshops', () => {
   beforeEach(() => {
     useGameStore.setState({
       save: createStarterSave(),
@@ -255,25 +256,27 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Pets, 3 Keyst
     expect(useGameStore.getState().save.inventory.some((it) => Boolean(it.relicId))).toBe(true);
   });
 
-  it('supports 3-stage Pet Evolution (Lv.1 / Lv.5 / Lv.10) and all 3 Talent Keystones in store and combat', () => {
+  it('supports 3-stage Pet Evolution (Lv.1 / Lv.5 / Lv.10, MAX_PET_LEVEL = 15) and all 3 Talent Keystones in store and combat', () => {
+    expect(MAX_PET_LEVEL).toBe(15);
     expect(getPetEvolutionStageIndex(1)).toBe(0);
     expect(getPetEvolutionStageIndex(4)).toBe(0);
     expect(getPetEvolutionStageIndex(5)).toBe(1);
     expect(getPetEvolutionStageIndex(9)).toBe(1);
     expect(getPetEvolutionStageIndex(10)).toBe(2);
+    expect(getPetEvolutionStageIndex(15)).toBe(2);
 
     for (const petId of ALL_PET_IDS) {
       expect(PET_EVOLUTION_META[petId].stageNames).toHaveLength(3);
       expect(PET_EVOLUTION_META[petId].stagePerks).toHaveLength(3);
     }
 
-    // Smooth +5%/lv pet stat scaling & store unlock/upgrade
+    // Smooth +5%/lv pet stat scaling & store unlock/upgrade up to MAX_PET_LEVEL = 15
     useGameStore.setState((s) => ({
       save: {
         ...s.save,
-        gold: 50000,
+        gold: 80000,
         gems: 1000,
-        crystals: 200,
+        crystals: 300,
         unlockedChapter: 10,
       },
     }));
@@ -283,11 +286,25 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Pets, 3 Keyst
     expect(unlockFox).toEqual({ ok: true, action: 'unlocked', newLevel: 1 });
     expect(useGameStore.getState().selectPet('ice_dragon')).toBe(true);
 
-    // Upgrade ice_dragon to Stage 3 (Lv.10) -> auto-freezes + superconducts front enemy at wave start!
+    // Upgrade ice_dragon to Stage 3 (Lv.10) and all the way to MAX_PET_LEVEL (Lv.15)
     for (let i = 0; i < 9; i += 1) {
       expect(useGameStore.getState().unlockOrUpgradePet('ice_dragon').ok).toBe(true);
     }
     expect(useGameStore.getState().save.unlockedPets.ice_dragon).toBe(10);
+
+    for (let i = 10; i < MAX_PET_LEVEL; i += 1) {
+      expect(useGameStore.getState().unlockOrUpgradePet('ice_dragon')).toEqual({
+        ok: true,
+        action: 'upgraded',
+        newLevel: i + 1,
+      });
+    }
+    expect(useGameStore.getState().save.unlockedPets.ice_dragon).toBe(15);
+    expect(useGameStore.getState().unlockOrUpgradePet('ice_dragon')).toEqual({
+      ok: false,
+      action: 'none',
+      newLevel: 15,
+    });
 
     const stage3DragonRun = createCombatRun(2, useGameStore.getState().save, 'campaign', 6201);
     expect(stage3DragonRun.monsters.some((m) => m.frozenTurns >= 1 && (m.superconductTurns ?? 0) >= 2)).toBe(true);
@@ -363,22 +380,45 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Pets, 3 Keyst
     expect(ksRun.aegisRipostePrimed).toBe(true);
   });
 
-  it('validates all 42 school-tagged skills, Awakening Combo gating, and all 12 Arcane Workshop events (including alchemist_transmute, mirror_cloning_vat, titan_anvil)', () => {
+  it('validates all 45 school-tagged skills (including frostfire_orb, railgun_pulse, magma_drill), Awakening Combo deck fusion consumption, and all 12 Arcane Workshop events', () => {
     const save = createStarterSave();
 
-    // 1. All 42 SKILL_UPGRADES respect strict badge copy caps and school tags
-    expect(SKILL_UPGRADES).toHaveLength(42);
+    // 1. All 45 SKILL_UPGRADES (37 regular + 8 Awakening Combos) respect strict badge copy caps and school tags
+    expect(SKILL_UPGRADES).toHaveLength(45);
+    const comboSkills = SKILL_UPGRADES.filter((s) => s.isAwakeningCombo);
+    expect(comboSkills).toHaveLength(8);
+    expect(comboSkills.map((s) => s.ballGrant)).toEqual(
+      expect.arrayContaining([
+        'blizzard',
+        'meteor',
+        'cross_laser',
+        'god_lance',
+        'supernova',
+        'frostfire_orb',
+        'railgun_pulse',
+        'magma_drill',
+      ]),
+    );
+
     for (const sk of SKILL_UPGRADES) {
       expect(sk.title.length).toBeLessThanOrEqual(5);
       expect(sk.deltaChip.length).toBeLessThanOrEqual(8);
       expect(sk.schoolTag).toBeDefined();
       const run = createCombatRun(2, save, 'campaign', 6300);
-      expect(applySkillChoice(run, sk.id)).toBe(true);
+      if (sk.isAwakeningCombo && sk.comboRequires) {
+        const [reqA, reqB] = sk.comboRequires;
+        run.ballDeck = ['normal', 'normal', 'normal', reqA, reqB];
+        expect(applySkillChoice(run, sk.id)).toBe(true);
+        // Awakening Combo consumes 1 copy of each required base ball and appends 1 fused mythic ball
+        expect(run.ballDeck).toEqual(['normal', 'normal', 'normal', sk.ballGrant!]);
+      } else {
+        expect(applySkillChoice(run, sk.id)).toBe(true);
+      }
     }
 
-    // Awakening Combo gating: requires both recipe balls before appearing
+    // Awakening Combo gating: requires both recipe balls before appearing (e.g. ice + fire -> frostfire_orb / lightning + ice -> blizzard)
     const gateRun = createCombatRun(2, save, 'campaign', 6301);
-    gateRun.ballDeck = ['normal', 'lightning', 'fire'];
+    gateRun.ballDeck = ['normal', 'lightning', 'drill'];
     gateRun.phase = 'enemy_march';
     gateRun.phaseElapsedMs = 380;
     gateRun.phaseDurationMs = 380;

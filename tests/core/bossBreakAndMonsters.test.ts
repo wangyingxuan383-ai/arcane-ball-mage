@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MONSTER_META } from '../../src/core/catalog';
+import { MONSTER_META, getChapterById } from '../../src/core/catalog';
 import {
   applySkillChoice,
   computeIncomingThreat,
@@ -208,24 +208,34 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     expect(p2Run.props.filter((p) => p.kind === 'powder_keg').length).toBeGreaterThanOrEqual(2);
   });
 
-  it('guarantees crowded 2x2 Boss spawn, non-overlapping Boss recoil, unique IDs after JSON round-trip, and climax ceremonies', () => {
-    // Stage 5 chapter (Ch.5, maxWaves = 20): Wave 19 -> Wave 20 Boss spawns even with 6 mobs blocking rows 0..3
-    const crowdRun = createCombatRun(5, createStarterSave(), 'campaign', 4010);
-    crowdRun.wave = 19;
-    crowdRun.monsters = [
-      makeMonster({ id: 'm_a', kind: 'slime', col: 1, row: 0 }),
-      makeMonster({ id: 'm_b', kind: 'slime', col: 3, row: 0 }),
-      makeMonster({ id: 'm_c', kind: 'slime', col: 4, row: 0 }),
-      makeMonster({ id: 'm_d', kind: 'slime', col: 1, row: 2 }),
-      makeMonster({ id: 'm_e', kind: 'slime', col: 3, row: 2 }),
-      makeMonster({ id: 'm_f', kind: 'slime', col: 4, row: 2 }),
-    ];
-    fireVolley(crowdRun, { x: 0.2, y: -1 });
-    crowdRun.balls = [];
-    crowdRun.launchQueue = [];
-    stepCombatSimulation(crowdRun, 1.8);
-    expect(crowdRun.wave).toBe(20);
-    expect(crowdRun.monsters.some((m) => m.isBoss && m.gridW === 2 && m.gridH === 2)).toBe(true);
+  it('guarantees crowded 2x2 Boss spawn across Stage 5 (12w) & Stage 10 (15w), non-overlapping Boss recoil, unique IDs after JSON round-trip, and climax ceremonies', () => {
+    const ch5MaxWaves = getChapterById(5).maxWaves;
+    const ch10MaxWaves = getChapterById(10).maxWaves;
+    expect(ch5MaxWaves).toBe(12);
+    expect(ch10MaxWaves).toBe(15);
+
+    // Stage 5 chapter (Ch.5, maxWaves = 12) & Stage 10 chapter (Ch.10, maxWaves = 15): final Boss spawns even with 6 mobs blocking rows 0..3
+    for (const [chapterId, maxWaves] of [
+      [5, ch5MaxWaves],
+      [10, ch10MaxWaves],
+    ] as const) {
+      const crowdRun = createCombatRun(chapterId, createStarterSave(), 'campaign', 4010 + chapterId);
+      crowdRun.wave = maxWaves - 1;
+      crowdRun.monsters = [
+        makeMonster({ id: 'm_a', kind: 'slime', col: 1, row: 0 }),
+        makeMonster({ id: 'm_b', kind: 'slime', col: 3, row: 0 }),
+        makeMonster({ id: 'm_c', kind: 'slime', col: 4, row: 0 }),
+        makeMonster({ id: 'm_d', kind: 'slime', col: 1, row: 2 }),
+        makeMonster({ id: 'm_e', kind: 'slime', col: 3, row: 2 }),
+        makeMonster({ id: 'm_f', kind: 'slime', col: 4, row: 2 }),
+      ];
+      fireVolley(crowdRun, { x: 0.2, y: -1 });
+      crowdRun.balls = [];
+      crowdRun.launchQueue = [];
+      stepCombatSimulation(crowdRun, 1.8);
+      expect(crowdRun.wave).toBe(maxWaves);
+      expect(crowdRun.monsters.some((m) => m.isBoss && m.gridW === 2 && m.gridH === 2)).toBe(true);
+    }
 
     // 2x2 Boss breach recoil never overlaps a monster right behind it at row 4
     const recoilRun = createCombatRun(1, createStarterSave(), 'campaign', 4011);
@@ -344,8 +354,33 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     ];
     const twoBatThreat = computeIncomingThreat(gateRun);
     expect(twoBatThreat.imminentBreachIds).toEqual(['b1', 'b2']);
-    expect(twoBatThreat.totalIncomingDamage).toBe(1352);
+    expect(twoBatThreat.totalIncomingDamage).toBe(1414);
+    expect(twoBatThreat.afterShieldHpLoss).toBe(1414);
     expect(twoBatThreat.isLethal).toBe(true);
+
+    // Non-lethal 2-bat run verifies strict 1:1 parity: actualLoss === threat.afterShieldHpLoss
+    const parityBatRun = createCombatRun(1, createStarterSave(), 'campaign', 4102);
+    parityBatRun.heroHp = 2200;
+    parityBatRun.heroMaxHp = 2500;
+    parityBatRun.heroShield = 200;
+    parityBatRun.props = [];
+    parityBatRun.monsters = [
+      makeMonster({ id: 'pb1', kind: 'fire_bat', col: 1, row: 6, hp: 500, maxHp: 500 }),
+      makeMonster({ id: 'pb2', kind: 'fire_bat', col: 4, row: 6, hp: 500, maxHp: 500 }),
+    ];
+    const parityBatThreat = computeIncomingThreat(parityBatRun);
+    const hpBeforeParityBreach = parityBatRun.heroHp;
+    fireVolley(parityBatRun, { x: -0.92, y: -0.39 });
+    recallVolleyEarly(parityBatRun);
+    stepToNextInteractivePhase(parityBatRun);
+    expect(hpBeforeParityBreach - parityBatRun.heroHp).toBe(parityBatThreat.afterShieldHpLoss);
+
+    // Lethal 2-bat run consumes Clutch Gate on 1st bat (50 HP) and kills on 2nd bat
+    fireVolley(gateRun, { x: -0.92, y: -0.39 });
+    recallVolleyEarly(gateRun);
+    stepToNextInteractivePhase(gateRun);
+    expect(gateRun.heroHp).toBe(0);
+    expect(gateRun.phase).toBe('defeat_climax');
 
     // With relic_robe_astral equipped, first ranged lethal hit triggers clutch gate + 35% Nirvana Shield + board freeze, saving from second marcher!
     const astralSave = createStarterSave();
@@ -974,8 +1009,8 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     while (blizAutoRun.balls[0]?.active && blizAutomaton.hp === 3000) {
       stepCombatSimulation(blizAutoRun, 1 / 60);
     }
-    // blizzard chain (65) + exactly ONE overload arc (115) = 180 (not 295 from double-firing!)
-    expect(3000 - blizNeighbor.hp).toBe(180);
+    // blizzard v6 +28% combo chain (84) + exactly ONE overload arc (115) = 199 (not 314 from double-firing!)
+    expect(3000 - blizNeighbor.hp).toBe(199);
 
     // V5-BUG-04: sand_scarab AoE suppression (fire direct & splash suppress minion spawn)
     const scarabFireRun = createCombatRun(8, save, 'campaign', 5505);

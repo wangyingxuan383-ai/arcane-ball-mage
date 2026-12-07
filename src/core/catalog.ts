@@ -1,10 +1,15 @@
 import {
+  type BallKind,
   type BoardPropKind,
   CHAPTERS_PER_REALM,
   type ChapterModifierId,
+  type DamageSourceKey,
+  GEAR_TIER_MAX_LEVEL,
   type GearItemData,
   type GearSlotId,
   type GearTier,
+  MAX_PARAGON_LEVEL,
+  MAX_PET_LEVEL,
   type MonsterKind,
   type PersistentSave,
   type PetId,
@@ -13,6 +18,8 @@ import {
   type TalentNodeId,
   TOTAL_CAMPAIGN_CHAPTERS,
 } from './contracts';
+
+export { GEAR_TIER_MAX_LEVEL, MAX_PARAGON_LEVEL, MAX_PET_LEVEL };
 import {
   GEAR_SET_META,
   RELIC_GEAR_META,
@@ -478,6 +485,248 @@ export const MONSTER_META: Record<MonsterKind, MonsterMetaDef> = {
   },
 };
 
+export interface BallMetaDef {
+  kind: BallKind;
+  name: string;
+  shortName: string;
+  icon: string;
+  colorHex: string;
+  tintColor: number;
+  chip: string;
+  schoolTag?: SkillSchoolTag;
+  isAwakeningCombo?: boolean;
+  comboRequires?: [BallKind, BallKind];
+}
+
+export const BALL_META: Record<BallKind, BallMetaDef> = {
+  normal: {
+    kind: 'normal',
+    name: '奥术魔球',
+    shortName: '奥术球',
+    icon: '🔮',
+    colorHex: '#60a5fa',
+    tintColor: 0x38bdf8,
+    chip: '均衡基础弹射',
+  },
+  lightning: {
+    kind: 'lightning',
+    name: '闪电魔球',
+    shortName: '闪电球',
+    icon: '⚡',
+    colorHex: '#facc15',
+    tintColor: 0xfacc15,
+    chip: '连锁弹跳3目标+麻痹',
+    schoolTag: 'thunder',
+  },
+  fire: {
+    kind: 'fire',
+    name: '爆裂火球',
+    shortName: '爆裂火球',
+    icon: '🔥',
+    colorHex: '#fb923c',
+    tintColor: 0xf97316,
+    chip: '3×3爆炸+灼烧减伤',
+    schoolTag: 'fire',
+  },
+  ice: {
+    kind: 'ice',
+    name: '冰封寒球',
+    shortName: '冰封球',
+    icon: '❄️',
+    colorHex: '#38bdf8',
+    tintColor: 0x7dd3fc,
+    chip: '概率冻结停行动',
+    schoolTag: 'frost',
+  },
+  laser_h: {
+    kind: 'laser_h',
+    name: '横扫激光',
+    shortName: '横激光',
+    icon: '💠',
+    colorHex: '#22d3ee',
+    tintColor: 0xf472b6,
+    chip: '整排激光贯穿',
+    schoolTag: 'thunder',
+  },
+  laser_v: {
+    kind: 'laser_v',
+    name: '天罚光束',
+    shortName: '纵激光',
+    icon: '🔷',
+    colorHex: '#818cf8',
+    tintColor: 0x2dd4bf,
+    chip: '整列激光贯穿',
+    schoolTag: 'thunder',
+  },
+  split: {
+    kind: 'split',
+    name: '分裂魔球',
+    shortName: '分裂球',
+    icon: '🫧',
+    colorHex: '#34d399',
+    tintColor: 0x34d399,
+    chip: '撞怪分裂2子球',
+    schoolTag: 'split',
+  },
+  drill: {
+    kind: 'drill',
+    name: '破盾钻头',
+    shortName: '钻头球',
+    icon: '🔩',
+    colorHex: '#cbd5e1',
+    tintColor: 0xfbbf24,
+    chip: '无视护盾贯穿列',
+    schoolTag: 'pierce',
+  },
+  blackhole: {
+    kind: 'blackhole',
+    name: '引力黑洞',
+    shortName: '黑洞球',
+    icon: '🌀',
+    colorHex: '#c084fc',
+    tintColor: 0xa855f7,
+    chip: '大范围引力聚爆',
+    schoolTag: 'split',
+  },
+  sniper: {
+    kind: 'sniper',
+    name: '追踪狙击',
+    shortName: '狙击球',
+    icon: '🎯',
+    colorHex: '#f43f5e',
+    tintColor: 0xf43f5e,
+    chip: '撞墙自动锁后排',
+    schoolTag: 'pierce',
+  },
+  blizzard: {
+    kind: 'blizzard',
+    name: '极寒雷暴',
+    shortName: '极寒雷暴',
+    icon: '🌨️',
+    colorHex: '#7dd3fc',
+    tintColor: 0x38bdf8,
+    chip: '⚡+❄️ 4连跳群冻麻痹',
+    schoolTag: 'frost',
+    isAwakeningCombo: true,
+    comboRequires: ['lightning', 'ice'],
+  },
+  meteor: {
+    kind: 'meteor',
+    name: '陨星子母',
+    shortName: '陨星子母',
+    icon: '☄️',
+    colorHex: '#f97316',
+    tintColor: 0xf97316,
+    chip: '🔥+🫧 爆裂分迷你火球',
+    schoolTag: 'fire',
+    isAwakeningCombo: true,
+    comboRequires: ['fire', 'split'],
+  },
+  cross_laser: {
+    kind: 'cross_laser',
+    name: '圣十字光',
+    shortName: '圣十字光',
+    icon: '💫',
+    colorHex: '#fde047',
+    tintColor: 0xf472b6,
+    chip: '💠+🔷 全屏十字圣光',
+    schoolTag: 'thunder',
+    isAwakeningCombo: true,
+    comboRequires: ['laser_h', 'laser_v'],
+  },
+  god_lance: {
+    kind: 'god_lance',
+    name: '弑神穿云',
+    shortName: '弑神穿云',
+    icon: '🏹',
+    colorHex: '#fb7185',
+    tintColor: 0xfbbf24,
+    chip: '🔩+🎯 首领280%破盾',
+    schoolTag: 'pierce',
+    isAwakeningCombo: true,
+    comboRequires: ['drill', 'sniper'],
+  },
+  supernova: {
+    kind: 'supernova',
+    name: '坍缩新星',
+    shortName: '坍缩新星',
+    icon: '🌞',
+    colorHex: '#f59e0b',
+    tintColor: 0xa855f7,
+    chip: '🌀+🔥 535%日冕漩涡',
+    schoolTag: 'fire',
+    isAwakeningCombo: true,
+    comboRequires: ['blackhole', 'fire'],
+  },
+  frostfire_orb: {
+    kind: 'frostfire_orb',
+    name: '霜火融爆球',
+    shortName: '霜火融爆',
+    icon: '🧊',
+    colorHex: '#38bdf8',
+    tintColor: 0x38bdf8,
+    chip: '❄️+🔥 3×3瞬发2.0×融化',
+    schoolTag: 'frost',
+    isAwakeningCombo: true,
+    comboRequires: ['ice', 'fire'],
+  },
+  railgun_pulse: {
+    kind: 'railgun_pulse',
+    name: '磁轨脉冲球',
+    shortName: '磁轨脉冲',
+    icon: '🌩️',
+    colorHex: '#22d3ee',
+    tintColor: 0x22d3ee,
+    chip: '⚡+💠 电磁横炮+4链超导',
+    schoolTag: 'thunder',
+    isAwakeningCombo: true,
+    comboRequires: ['lightning', 'laser_h'],
+  },
+  magma_drill: {
+    kind: 'magma_drill',
+    name: '熔芯破城钻',
+    shortName: '熔芯破城',
+    icon: '🌋',
+    colorHex: '#fb923c',
+    tintColor: 0xf97316,
+    chip: '🔩+🔥 破盾贯列+80%削韧',
+    schoolTag: 'pierce',
+    isAwakeningCombo: true,
+    comboRequires: ['drill', 'fire'],
+  },
+};
+
+export const DAMAGE_SOURCE_LABELS: Record<
+  DamageSourceKey,
+  { label: string; icon: string; colorHex: string }
+> = {
+  normal: { label: BALL_META.normal.name, icon: BALL_META.normal.icon, colorHex: BALL_META.normal.colorHex },
+  lightning: { label: BALL_META.lightning.name, icon: BALL_META.lightning.icon, colorHex: BALL_META.lightning.colorHex },
+  fire: { label: BALL_META.fire.name, icon: BALL_META.fire.icon, colorHex: BALL_META.fire.colorHex },
+  ice: { label: BALL_META.ice.name, icon: BALL_META.ice.icon, colorHex: BALL_META.ice.colorHex },
+  laser_h: { label: BALL_META.laser_h.name, icon: BALL_META.laser_h.icon, colorHex: BALL_META.laser_h.colorHex },
+  laser_v: { label: BALL_META.laser_v.name, icon: BALL_META.laser_v.icon, colorHex: BALL_META.laser_v.colorHex },
+  split: { label: BALL_META.split.name, icon: BALL_META.split.icon, colorHex: BALL_META.split.colorHex },
+  drill: { label: BALL_META.drill.name, icon: BALL_META.drill.icon, colorHex: BALL_META.drill.colorHex },
+  blackhole: { label: BALL_META.blackhole.name, icon: BALL_META.blackhole.icon, colorHex: BALL_META.blackhole.colorHex },
+  sniper: { label: BALL_META.sniper.name, icon: BALL_META.sniper.icon, colorHex: BALL_META.sniper.colorHex },
+  blizzard: { label: BALL_META.blizzard.name, icon: BALL_META.blizzard.icon, colorHex: BALL_META.blizzard.colorHex },
+  meteor: { label: BALL_META.meteor.name, icon: BALL_META.meteor.icon, colorHex: BALL_META.meteor.colorHex },
+  cross_laser: { label: BALL_META.cross_laser.name, icon: BALL_META.cross_laser.icon, colorHex: BALL_META.cross_laser.colorHex },
+  god_lance: { label: BALL_META.god_lance.name, icon: BALL_META.god_lance.icon, colorHex: BALL_META.god_lance.colorHex },
+  supernova: { label: BALL_META.supernova.name, icon: BALL_META.supernova.icon, colorHex: BALL_META.supernova.colorHex },
+  frostfire_orb: { label: BALL_META.frostfire_orb.name, icon: BALL_META.frostfire_orb.icon, colorHex: BALL_META.frostfire_orb.colorHex },
+  railgun_pulse: { label: BALL_META.railgun_pulse.name, icon: BALL_META.railgun_pulse.icon, colorHex: BALL_META.railgun_pulse.colorHex },
+  magma_drill: { label: BALL_META.magma_drill.name, icon: BALL_META.magma_drill.icon, colorHex: BALL_META.magma_drill.colorHex },
+  reaction_melt: { label: '融化核爆', icon: '💥', colorHex: '#fb923c' },
+  reaction_superconduct: { label: '超导碎甲', icon: '⚡', colorHex: '#38bdf8' },
+  reaction_swirl: { label: '烈焰扩散', icon: '🌪️', colorHex: '#34d399' },
+  mage_ultimate: { label: '秘术奥义', icon: '🌟', colorHex: '#c084fc' },
+  companion_pet: { label: '伴飞魔宠', icon: '🐾', colorHex: '#2dd4bf' },
+  board_prop: { label: '场地机关', icon: '💣', colorHex: '#f59e0b' },
+  relic_proc: { label: '神装遗物', icon: '👑', colorHex: '#f43f5e' },
+};
+
 const MODIFIER_ROTATION: readonly ChapterModifierId[] = [
   'storm_magnet',
   'lava_ember',
@@ -493,20 +742,20 @@ const CHAPTER_CURVE_ANCHORS: ReadonlyArray<{
   atk: number;
 }> = [
   { ch: 1, hp: 1.0, atk: 1.0 },
-  { ch: 2, hp: 3.65, atk: 2.05 },
-  { ch: 3, hp: 8.45, atk: 3.45 },
-  { ch: 4, hp: 9.4, atk: 3.62 },
-  { ch: 5, hp: 18.4, atk: 5.45 },
-  { ch: 8, hp: 29.5, atk: 7.2 },
-  { ch: 10, hp: 45.5, atk: 9.45 },
-  { ch: 13, hp: 62.0, atk: 11.4 },
-  { ch: 15, hp: 105.0, atk: 16.5 },
-  { ch: 20, hp: 242.0, atk: 32.5 },
-  { ch: 30, hp: 425.0, atk: 49.0 },
-  { ch: 33, hp: 448.0, atk: 52.0 },
-  { ch: 50, hp: 980.0, atk: 95.0 },
-  { ch: 80, hp: 2680.0, atk: 230.0 },
-  { ch: 100, hp: 3120.0, atk: 268.0 },
+  { ch: 2, hp: 5.0, atk: 2.35 },
+  { ch: 3, hp: 10.0, atk: 3.5 },
+  { ch: 4, hp: 16.5, atk: 4.8 },
+  { ch: 5, hp: 26.5, atk: 6.5 },
+  { ch: 8, hp: 53.0, atk: 9.3 },
+  { ch: 10, hp: 105.0, atk: 12.4 },
+  { ch: 15, hp: 252.0, atk: 20.9 },
+  { ch: 20, hp: 480.0, atk: 31.3 },
+  { ch: 25, hp: 860.0, atk: 44.2 },
+  { ch: 35, hp: 1540.0, atk: 62.2 },
+  { ch: 50, hp: 2540.0, atk: 82.8 },
+  { ch: 60, hp: 3960.0, atk: 95.0 },
+  { ch: 75, hp: 9650.0, atk: 123.0 },
+  { ch: 100, hp: 11200.0, atk: 135.5 },
 ];
 
 function computeCalibratedChapterMultipliers(
@@ -559,24 +808,30 @@ function buildSingleChapterConfig(id: number): ChapterConfig {
   const stageIdx = ((clampedId - 1) % CHAPTERS_PER_REALM) + 1; // 1..10
   const suffix = realm.stageSuffixes[stageIdx - 1] ?? `秘境第${stageIdx}层`;
 
-  // 第1章为10波瞄准实战教学；第2章起按每界10关分配突袭、标准、守关与终章波次
-  let maxWaves = 18;
-  let paceTag = '⚔️18波标准';
+  // 第1章为10波瞄准实战教学；第2章起按每界10关分配6波闪电突袭、10波标准、12波激战/守关与15波终章
+  let maxWaves = 10;
+  let paceTag = '⚔️10波标准';
   if (clampedId === 1) {
     maxWaves = 10;
     paceTag = '🎓实战教学';
   } else if (stageIdx === 10) {
-    maxWaves = 25;
-    paceTag = '👑25波终章';
-  } else if (stageIdx === 5) {
-    maxWaves = 20;
-    paceTag = '💀20波守关';
-  } else if (stageIdx === 2 || stageIdx === 7) {
     maxWaves = 15;
-    paceTag = '⚡15波突袭';
+    paceTag = '👑15波终章';
+  } else if (stageIdx === 5) {
+    maxWaves = 12;
+    paceTag = '💀12波守关';
+  } else if (stageIdx === 3 || stageIdx === 7) {
+    maxWaves = 6;
+    paceTag = '⚡6波突袭';
+  } else if (stageIdx === 6 || stageIdx === 8 || stageIdx === 9) {
+    maxWaves = 12;
+    paceTag = '🔥12波激战';
   } else if (stageIdx === 1) {
-    maxWaves = 18;
+    maxWaves = 10;
     paceTag = '🧭新界首探';
+  } else {
+    maxWaves = 10;
+    paceTag = '⚔️10波标准';
   }
 
   // 第 1 章保持无词缀教学场地，第 2 章起激活秘境词缀与场地机关
@@ -685,8 +940,45 @@ export function getChapterById(chapterId: number): ChapterConfig {
   return CHAPTER_CONFIGS[Math.max(0, Math.min(CHAPTER_CONFIGS.length - 1, chapterId - 1))]!;
 }
 
+export function getChapterWaveChestThresholds(maxWaves: number): [number, number, number] {
+  const safeMax = Math.max(3, Math.floor(maxWaves));
+  const t1 = Math.max(1, Math.floor(safeMax / 3));
+  const t2 = Math.min(safeMax - 1, Math.max(t1 + 1, Math.floor((safeMax * 2) / 3)));
+  return [t1, t2, safeMax];
+}
+
+export function getChapterWaveChestReward(
+  chapterId: number,
+  slot: 1 | 2 | 3,
+): { gold: number; gems: number; crystals: number; wishScrolls: number } {
+  const clampedCh = Math.max(1, Math.min(TOTAL_CAMPAIGN_CHAPTERS, Math.floor(chapterId || 1)));
+  const isMilestoneBoss = clampedCh % 5 === 0;
+  if (slot === 1) {
+    return {
+      gold: 120 + clampedCh * 25,
+      gems: 15 + Math.floor(clampedCh / 5) * 2,
+      crystals: 1 + Math.floor(clampedCh / 20),
+      wishScrolls: 0,
+    };
+  }
+  if (slot === 2) {
+    return {
+      gold: 200 + clampedCh * 40,
+      gems: 25 + Math.floor(clampedCh / 4) * 3,
+      crystals: 2 + Math.floor(clampedCh / 15),
+      wishScrolls: isMilestoneBoss ? 1 : 0,
+    };
+  }
+  return {
+    gold: 320 + clampedCh * 60,
+    gems: 40 + Math.floor(clampedCh / 3) * 4,
+    crystals: 3 + Math.floor(clampedCh / 10),
+    wishScrolls: 1,
+  };
+}
+
 // ============================================================================
-// 42 项局内战术升级卡池（含 5 项神话双球觉醒合体技，覆盖 6 大流派标签）
+// 45 项局内战术升级卡池（含 8 项神话双球精炼合体技，覆盖 6 大流派标签）
 // ============================================================================
 
 export const SKILL_SCHOOL_META: Record<
@@ -851,7 +1143,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     id: 'combo_supernova',
     title: '坍缩新星',
     deltaChip: '觉醒·日冕核爆',
-    subChip: '🌀+🔥 420%聚爆',
+    subChip: '🌀+🔥 535%漩涡聚爆',
     schoolTag: 'fire',
     icon: '🌞',
     archetype: 'mythic',
@@ -859,6 +1151,45 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     comboRequires: ['blackhole', 'fire'],
     ballGrant: 'supernova',
     atkMultAdd: 0.2,
+  },
+  {
+    id: 'combo_frostfire_orb',
+    title: '霜火融爆',
+    deltaChip: '觉醒·霜火融爆',
+    subChip: '❄️+🔥 2.0×瞬发融化',
+    schoolTag: 'frost',
+    icon: '🧊',
+    archetype: 'mythic',
+    isAwakeningCombo: true,
+    comboRequires: ['ice', 'fire'],
+    ballGrant: 'frostfire_orb',
+    atkMultAdd: 0.16,
+  },
+  {
+    id: 'combo_railgun_pulse',
+    title: '磁轨脉冲',
+    deltaChip: '觉醒·磁轨脉冲',
+    subChip: '⚡+💠 电磁炮+4链超导',
+    schoolTag: 'thunder',
+    icon: '🌩️',
+    archetype: 'mythic',
+    isAwakeningCombo: true,
+    comboRequires: ['lightning', 'laser_h'],
+    ballGrant: 'railgun_pulse',
+    atkMultAdd: 0.16,
+  },
+  {
+    id: 'combo_magma_drill',
+    title: '熔芯破城',
+    deltaChip: '觉醒·熔芯重钻',
+    subChip: '🔩+🔥 贯列破盾+80%削韧',
+    schoolTag: 'pierce',
+    icon: '🌋',
+    archetype: 'mythic',
+    isAwakeningCombo: true,
+    comboRequires: ['drill', 'fire'],
+    ballGrant: 'magma_drill',
+    atkMultAdd: 0.16,
   },
 
   // --- 12 经典战术被动强化 ---
@@ -926,7 +1257,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     id: 'vampire_sigil',
     title: '汲魂魔印',
     deltaChip: '连击回血3%',
-    subChip: '每25连击触发',
+    subChip: '每16连击可叠层',
     schoolTag: 'aegis',
     icon: '🩸',
     archetype: 'survival',
@@ -979,7 +1310,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     id: 'aegis_barrier',
     title: '奥术圣盾',
     deltaChip: '+12% 回合盾',
-    subChip: '每回合刷新',
+    subChip: '每回合刷新可叠加',
     schoolTag: 'aegis',
     icon: '🛡️',
     archetype: 'survival',
@@ -1157,7 +1488,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     id: 'shield_fortitude',
     title: '不动圣垒',
     deltaChip: '+20%血·圣盾',
-    subChip: '开启每回合护盾',
+    subChip: '叠加+12%回合护盾',
     schoolTag: 'aegis',
     icon: '🛡️',
     archetype: 'survival',
@@ -1501,10 +1832,10 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
     maxHp = Math.round(maxHp * (1 + bonusHpPct));
   }
 
-  // 随身出战魔宠被动加成（Lv.1 冰晶幼龙保持 1.0x 基准；显式 null 时为 1.0x）
+  // 随身出战魔宠被动加成（Lv.1 冰晶幼龙保持 1.0x 基准；显式 null 时为 1.0x，等级上限 MAX_PET_LEVEL=15）
   if (save.activePetId !== null) {
     const activePet = save.activePetId ?? 'ice_dragon';
-    const petLv = Math.max(1, save.unlockedPets?.[activePet] ?? 1);
+    const petLv = Math.max(1, Math.min(MAX_PET_LEVEL, save.unlockedPets?.[activePet] ?? 1));
     const petLevelScale = 1 + (petLv - 1) * 0.05;
 
     if (activePet === 'flame_fox') {
@@ -1519,5 +1850,13 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
     }
   }
 
-  return { atk, maxHp };
+  // 巅峰星环等级加成（每级 +1.5% 攻血，上限 MAX_PARAGON_LEVEL=100）
+  const paragonLv = Math.max(0, Math.min(MAX_PARAGON_LEVEL, Math.floor(save.paragonLevel ?? 0)));
+  if (paragonLv > 0) {
+    const paragonMult = 1 + paragonLv * 0.015;
+    atk = Math.round(atk * paragonMult);
+    maxHp = Math.round(maxHp * paragonMult);
+  }
+
+  return { atk: Math.round(atk), maxHp: Math.round(maxHp) };
 }

@@ -865,30 +865,41 @@ export const SummonAltarSheet: React.FC = () => {
                   type="button"
                   data-testid={`featured-relic-${relicId}`}
                   onClick={() => inspectFeaturedRelic(relicId)}
-                  className="flex cursor-pointer items-center gap-2 rounded-xl border-2 border-amber-400/70 bg-gradient-to-r from-[#2c1f12]/90 to-[#151b35]/95 p-1.5 text-left active:scale-96"
+                  className="relative flex cursor-pointer items-center gap-1.5 rounded-xl border-2 border-amber-400/70 bg-gradient-to-r from-[#2c1f12]/90 to-[#151b35]/95 px-2 py-2 text-left active:scale-96"
                 >
-                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-amber-300/60 bg-[#0b1024] p-1">
+                  <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-300/60 bg-[#0b1024] p-0.5">
                     <img
                       src={rMeta.spritePath}
                       alt={rMeta.name}
-                      className="h-9 w-9 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
+                      className="h-7.5 w-7.5 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
                     />
-                    <span className="sc-pill-stroke absolute -top-1 -left-1 rounded bg-amber-500 px-1 text-[7.5px] leading-tight text-white">
+                    <span className="sc-pill-stroke absolute -top-1.5 -left-1 rounded bg-amber-500 px-1 text-[7px] leading-tight text-white">
                       S神装
                     </span>
+                    {isOwned && (
+                      <span className="sc-pill-stroke absolute -right-1 -bottom-1 rounded bg-emerald-600 px-1 text-[7px] leading-tight text-white">
+                        已拥有
+                      </span>
+                    )}
                   </div>
 
                   <div className="min-w-0 flex-1 leading-tight">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="sc-pill-stroke truncate text-[10.5px] text-amber-200">
-                        {rMeta.name}
+                    <div
+                      data-testid={`featured-relic-name-${relicId}`}
+                      className="sc-pill-stroke truncate whitespace-nowrap text-[10.5px] leading-tight text-amber-200"
+                    >
+                      {rMeta.name}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span
+                        data-testid={`featured-relic-sub-${relicId}`}
+                        className="truncate whitespace-nowrap text-[9px] font-bold text-slate-200"
+                      >
+                        {rMeta.morphTitle}
                       </span>
-                      <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border border-sky-300/50 bg-black/60 text-[9.5px] font-black text-sky-200">
+                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-sky-300/50 bg-black/60 text-[9px] font-black text-sky-200">
                         ?
                       </span>
-                    </div>
-                    <div className="mt-0.5 truncate text-[9px] font-bold text-slate-200">
-                      {rMeta.morphTitle} {isOwned ? '· 已拥有' : ''}
                     </div>
                   </div>
                 </button>
@@ -905,30 +916,30 @@ export const SummonAltarSheet: React.FC = () => {
                   type="button"
                   data-testid={`featured-pet-${petId}`}
                   onClick={() => inspectFeaturedPet(petId)}
-                  className="flex cursor-pointer items-center gap-2 rounded-xl border-2 border-teal-400/65 bg-gradient-to-r from-[#112d2c]/90 to-[#141b34]/95 p-1.5 text-left active:scale-96"
+                  className="relative flex cursor-pointer items-center gap-1.5 rounded-xl border-2 border-teal-400/65 bg-gradient-to-r from-[#112d2c]/90 to-[#141b34]/95 px-2 py-2 text-left active:scale-96"
                 >
-                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-teal-300/60 bg-[#0b1024] p-1">
+                  <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-teal-300/60 bg-[#0b1024] p-0.5">
                     <img
                       src={pMeta.spritePath}
                       alt={pMeta.name}
-                      className="h-9 w-9 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
+                      className="h-7.5 w-7.5 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
                     />
-                    <span className="sc-pill-stroke absolute -top-1 -left-1 rounded bg-teal-600 px-1 text-[7.5px] leading-tight text-white">
+                    <span className="sc-pill-stroke absolute -top-1.5 -left-1 rounded bg-teal-600 px-1 text-[7px] leading-tight text-white">
                       魔宠
                     </span>
                   </div>
 
                   <div className="min-w-0 flex-1 leading-tight">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="sc-pill-stroke truncate text-[10.5px] text-teal-200">
-                        {pMeta.name}
+                    <div className="sc-pill-stroke truncate whitespace-nowrap text-[10.5px] leading-tight text-teal-200">
+                      {pMeta.name}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span className="truncate whitespace-nowrap text-[9px] font-bold text-slate-200">
+                        {petLv > 0 ? `已契约 Lv.${petLv}` : pMeta.skillTitle}
                       </span>
-                      <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border border-sky-300/50 bg-black/60 text-[9.5px] font-black text-sky-200">
+                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-sky-300/50 bg-black/60 text-[9px] font-black text-sky-200">
                         ?
                       </span>
-                    </div>
-                    <div className="mt-0.5 truncate text-[9px] font-bold text-slate-200">
-                      {petLv > 0 ? `已契约 Lv.${petLv}` : pMeta.skillTitle}
                     </div>
                   </div>
                 </button>
@@ -1275,25 +1286,28 @@ export const SummonAltarSheet: React.FC = () => {
                           : 'min-h-[112px] w-full px-1 py-1.5'
                       }`}
                     >
-                      {/* Top Row: NEW! / Spark + +X✨ */}
-                      <div className="flex w-full items-center justify-between gap-0.5">
+                      {/* Top Row: NEW / Spark / ★N + +X✨ */}
+                      <div
+                        data-testid={`summon-card-top-${idx}`}
+                        className="flex w-full min-w-0 items-center justify-between gap-0.5 overflow-hidden"
+                      >
                         {roll.isNew ? (
-                          <span className="sc-pill-stroke shrink-0 whitespace-nowrap rounded bg-emerald-500 px-1 py-0.5 text-[7.5px] leading-none text-white">
-                            NEW!
+                          <span className="sc-pill-stroke shrink-0 whitespace-nowrap rounded bg-emerald-500 px-1 py-0.5 text-[7px] leading-none text-white">
+                            NEW
                           </span>
                         ) : roll.isSparkFlip ? (
-                          <span className="sc-pill-stroke shrink-0 whitespace-nowrap rounded bg-amber-500 px-1 py-0.5 text-[7.5px] leading-none text-white">
-                            <span className="sc-emoji">⚡</span>异变
+                          <span className="sc-pill-stroke shrink-0 whitespace-nowrap rounded bg-amber-600 px-1 py-0.5 text-[7px] leading-none text-white">
+                            异变
                           </span>
                         ) : (
-                          <span className="shrink-0 whitespace-nowrap text-[7.5px] leading-none font-black text-amber-300">
-                            {'★'.repeat(roll.rarity)}
+                          <span className="sc-pill-stroke shrink-0 whitespace-nowrap text-[8px] leading-none font-black text-amber-300">
+                            ★{roll.rarity}
                           </span>
                         )}
 
-                        <span className="sc-pill-stroke shrink-0 whitespace-nowrap rounded bg-pink-800/90 px-1 py-0.5 text-[7.5px] leading-none text-pink-100">
+                        <span className="sc-pill-stroke shrink-0 whitespace-nowrap rounded bg-pink-800/90 px-0.5 py-0.5 text-[7px] leading-none text-pink-100">
                           +{roll.embersGranted}
-                          <span className="sc-emoji">✨</span>
+                          <span className="sc-emoji text-[6.5px]">✨</span>
                         </span>
                       </div>
 

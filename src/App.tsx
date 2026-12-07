@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect } from 'react';
 import { soundDirector } from './audio/SoundDirector';
+import { flushPendingSave } from './store/savePersistence';
 import { useGameStore } from './store/useGameStore';
 import { HomeLobby } from './ui/HomeLobby';
 
@@ -29,6 +30,8 @@ type NativeBridgeWindow = Window & {
 export const App: React.FC = () => {
   const screen = useGameStore((s) => s.screen);
   const soundMuted = useGameStore((s) => s.save.soundMuted);
+  const bgmMuted = useGameStore((s) => s.save.bgmMuted);
+  const sfxMuted = useGameStore((s) => s.save.sfxMuted);
   const hapticsEnabled = useGameStore((s) => s.save.hapticsEnabled);
   const tutorialStep = useGameStore((s) => s.save.tutorialStep);
   const codexOpen = useGameStore((s) => s.codexOpen);
@@ -40,21 +43,39 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    soundDirector.setConfig({ muted: soundMuted, haptics: hapticsEnabled });
-  }, [soundMuted, hapticsEnabled]);
+    soundDirector.setConfig({
+      muted: Boolean((bgmMuted ?? soundMuted) && (sfxMuted ?? soundMuted)),
+      bgmMuted: bgmMuted ?? soundMuted,
+      sfxMuted: sfxMuted ?? soundMuted,
+      haptics: hapticsEnabled,
+    });
+  }, [bgmMuted, sfxMuted, soundMuted, hapticsEnabled]);
 
   useEffect(() => {
-    soundDirector.startBgm(screen === 'battle' ? 'battle' : 'lobby');
+    if (screen === 'home') {
+      soundDirector.setLobbyMusic();
+    } else {
+      const run = useGameStore.getState().activeRun;
+      if (run) {
+        const isBossWave =
+          run.mode === 'daily_bounty' || run.monsters.some((m) => m.isBoss);
+        soundDirector.setBattleMusicContext(run.realmId, isBossWave, run.mode);
+      } else {
+        soundDirector.startBgm('battle');
+      }
+    }
   }, [screen]);
 
   useEffect(() => {
-    const unlockOnce = () => {
+    const unlockAudio = () => {
       soundDirector.unlock();
-      soundDirector.startBgm(useGameStore.getState().screen === 'battle' ? 'battle' : 'lobby');
+      if (useGameStore.getState().screen === 'home' && !soundDirector.getActiveSuite()) {
+        soundDirector.setLobbyMusic();
+      }
     };
-    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
     return () => {
-      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('pointerdown', unlockAudio);
     };
   }, []);
 
@@ -63,10 +84,13 @@ export const App: React.FC = () => {
     const win = window as NativeBridgeWindow;
 
     win.__arcaneAppVisibility = (inForeground: boolean) => {
-      soundDirector.setAppForegroundState(inForeground);
       window.dispatchEvent(
         new CustomEvent<boolean>('arcane-app-visibility', { detail: inForeground }),
       );
+      if (!inForeground) {
+        flushPendingSave();
+      }
+      soundDirector.setAppForegroundState(inForeground);
     };
 
     win.__arcaneHandleBack = (): boolean => {
