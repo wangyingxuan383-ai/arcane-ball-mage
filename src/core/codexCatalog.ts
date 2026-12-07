@@ -411,7 +411,7 @@ export const BOARD_PROP_META: Record<BoardPropKind, BoardPropGuideDef> = {
     name: '圣泉水晶',
     icon: '💚',
     chip: '碰撞回4%血(溢转盾)+8%魔力',
-    mechanic: '弹珠每次撞击圣泉水晶恢复法师 4% 最大生命（满血溢出转化为护盾）并充能 +8% 奥义',
+    mechanic: '弹珠每次撞击圣泉水晶恢复法师 4% 最大生命（满血溢出转化为护盾）并充能 +4% 奥义',
     tip: '高压波次瞄准圣泉水晶连续弹射，快速稳住血盾并积蓄 200% 超载奥义。',
     formula: {
       leftIcon: '🔮',
@@ -419,7 +419,7 @@ export const BOARD_PROP_META: Record<BoardPropKind, BoardPropGuideDef> = {
       rightIcon: '💚',
       rightLabel: '回4%血转护盾',
       resultIcon: '⚡',
-      resultLabel: '+8%魔力充能',
+      resultLabel: '+4%魔力充能',
     },
   },
   spike_grate: {

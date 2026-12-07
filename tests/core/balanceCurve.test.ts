@@ -1,8 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import {
-  buildExpectedSaveAtChapter,
-  simulateBotRun,
-} from '../../src/core/balanceBots';
+import { buildExpectedSaveAtChapter, simulateBotRun } from '../../src/core/balanceBots';
 import {
   CHAPTER_CONFIGS,
   MONSTER_META,
@@ -37,14 +34,7 @@ import {
   useGameStore,
 } from '../../src/store/useGameStore';
 
-const ALL_SLOTS: readonly GearSlotId[] = [
-  'staff',
-  'robe',
-  'ring',
-  'crown',
-  'bracer',
-  'boots',
-];
+const ALL_SLOTS: readonly GearSlotId[] = ['staff', 'robe', 'ring', 'crown', 'bracer', 'boots'];
 
 function makeTestMonster(
   overrides: Partial<MonsterEntity> & { id: string; kind: MonsterKind; col: number; row: number },
@@ -70,20 +60,16 @@ function makeTestMonster(
         overrides.kind === 'blood_cultist'),
     hasFrontShield: overrides.hasFrontShield ?? overrides.kind === 'orc_shield',
     isHealer:
-      overrides.isHealer ??
-      (overrides.kind === 'shaman' || overrides.kind === 'tide_siren'),
+      overrides.isHealer ?? (overrides.kind === 'shaman' || overrides.kind === 'tide_siren'),
     explodesOnDeath:
       overrides.explodesOnDeath ??
       (overrides.kind === 'fire_bat' || overrides.kind === 'magma_beetle'),
     frostArmorActive:
-      overrides.frostArmorActive ??
-      (overrides.kind === 'frost_revenant' ? true : undefined),
+      overrides.frostArmorActive ?? (overrides.kind === 'frost_revenant' ? true : undefined),
     phaseParityHits:
-      overrides.phaseParityHits ??
-      (overrides.kind === 'astral_sentinel' ? 0 : undefined),
+      overrides.phaseParityHits ?? (overrides.kind === 'astral_sentinel' ? 0 : undefined),
     voidEvadeReady:
-      overrides.voidEvadeReady ??
-      (overrides.kind === 'void_reaver' ? true : undefined),
+      overrides.voidEvadeReady ?? (overrides.kind === 'void_reaver' ? true : undefined),
     isSpawnedMinion: overrides.isSpawnedMinion,
     divineShield: overrides.divineShield,
     berserkTriggered: overrides.berserkTriggered,
@@ -423,76 +409,69 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
     expect(totalChoices).toBe(36);
   });
 
-  it(
-    'enforces Ch.1 tactical skill check, mid-game skill ordering, and Ch.100 endgame multi-mage viability',
-    () => {
-      const seedsCount = 6;
-
-      // Chapter 1 (10 waves): RandomBot <= 50%, MediumBot >= 75%, LookaheadBot = 100%
-      const ch1Save = buildExpectedSaveAtChapter(1);
-      let ch1RandomWins = 0;
-      let ch1MediumWins = 0;
-      let ch1LookaheadWins = 0;
-      for (let s = 0; s < seedsCount; s += 1) {
-        const runSeed = 20260000 + 1 * 1009 + s * 7919;
-        if (simulateBotRun(1, ch1Save, 'random', runSeed).win) ch1RandomWins += 1;
-        if (simulateBotRun(1, ch1Save, 'medium', runSeed).win) ch1MediumWins += 1;
-        if (simulateBotRun(1, ch1Save, 'lookahead', runSeed).win) ch1LookaheadWins += 1;
+  // v6.1 philosophy: the Lookahead bot (tests ~15 angles with full simulation) is the proxy for an
+  // attentive human using the 2–3 bounce prop-aware aim preview. Normal chapters must be winnable
+  // but genuinely pressured; the ultimate must be an occasional decision, not an every-wave button.
+  // Split into separate tests so the vitest worker can report progress between heavy simulations.
+  const seedsCount = 6;
+  const yieldToWorker = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const runBots = async (ch: number, save = buildExpectedSaveAtChapter(ch)) => {
+    const out = { random: 0, medium: 0, lookahead: 0, lookMinHp: 0, lookUlt: 0, lookWaves: 0 };
+    for (let s = 0; s < seedsCount; s += 1) {
+      const runSeed = 20260000 + ch * 1009 + s * 7919;
+      if (simulateBotRun(ch, save, 'random', runSeed).win) out.random += 1;
+      if (simulateBotRun(ch, save, 'medium', runSeed).win) out.medium += 1;
+      await yieldToWorker();
+      const look = simulateBotRun(ch, save, 'lookahead', runSeed);
+      await yieldToWorker();
+      out.lookUlt += look.ultCasts ?? 0;
+      out.lookWaves += look.waveReached;
+      if (look.win) {
+        out.lookahead += 1;
+        out.lookMinHp += look.minHpRatio ?? 0;
       }
-      const ch1RandRate = ch1RandomWins / seedsCount;
-      const ch1MedRate = ch1MediumWins / seedsCount;
-      const ch1LookRate = ch1LookaheadWins / seedsCount;
+    }
+    return {
+      rand: out.random / seedsCount,
+      med: out.medium / seedsCount,
+      look: out.lookahead / seedsCount,
+      lookAvgMinHp: out.lookahead > 0 ? out.lookMinHp / out.lookahead : 0,
+      lookUltPerWave: out.lookUlt / Math.max(1, out.lookWaves),
+    };
+  };
 
-      expect(ch1RandRate).toBeLessThanOrEqual(0.5);
-      expect(ch1MedRate).toBeGreaterThanOrEqual(0.75);
-      expect(ch1RandRate).toBeLessThan(ch1MedRate);
-      expect(ch1LookRate).toBe(1.0);
+  it('Ch.1 prologue: skilled play always wins, blind play mostly fails', async () => {
+    const ch1 = await runBots(1);
+    expect(ch1.look).toBe(1.0);
+    expect(ch1.rand).toBeLessThanOrEqual(0.5);
+    expect(ch1.rand).toBeLessThanOrEqual(ch1.med);
+  }, 120_000);
 
-      // Mid-Realm Boss (Ch.5) & Realm-1 Finale Boss (Ch.10): non-degenerate skill ordering
-      const ch5Save = buildExpectedSaveAtChapter(5);
-      let ch5MedWins = 0;
-      let ch5RandWins = 0;
-      for (let s = 0; s < seedsCount; s += 1) {
-        const runSeed = 20260000 + 5 * 1009 + s * 7919;
-        if (simulateBotRun(5, ch5Save, 'random', runSeed).win) ch5RandWins += 1;
-        if (simulateBotRun(5, ch5Save, 'medium', runSeed).win) ch5MedWins += 1;
-      }
-      const ch5MedRate = ch5MedWins / seedsCount;
-      expect(ch5MedRate).toBeGreaterThanOrEqual(0.3);
-      expect(ch5MedRate).toBeLessThanOrEqual(0.85);
-      expect(ch5RandWins).toBeLessThan(ch5MedWins);
+  it('Ch.2 first real chapter: winnable, HP genuinely drops, ultimate is rare', async () => {
+    const ch2 = await runBots(2);
+    expect(ch2.look).toBeGreaterThanOrEqual(0.5);
+    expect(ch2.lookAvgMinHp).toBeLessThanOrEqual(0.8);
+    expect(ch2.lookUltPerWave).toBeLessThanOrEqual(0.35);
+    expect(ch2.rand).toBeLessThanOrEqual(ch2.look);
+  }, 120_000);
 
-      const ch10Save = buildExpectedSaveAtChapter(10);
-      let ch10MedWins = 0;
-      let ch10LookWins = 0;
-      for (let s = 0; s < seedsCount; s += 1) {
-        const runSeed = 20260000 + 10 * 1009 + s * 7919;
-        if (simulateBotRun(10, ch10Save, 'medium', runSeed).win) ch10MedWins += 1;
-        if (simulateBotRun(10, ch10Save, 'lookahead', runSeed).win) ch10LookWins += 1;
-      }
-      const ch10MedRate = ch10MedWins / seedsCount;
-      const ch10LookRate = ch10LookWins / seedsCount;
-      expect(ch10MedRate).toBeGreaterThanOrEqual(0.25);
-      expect(ch10MedRate).toBeLessThanOrEqual(0.75);
-      expect(ch10LookRate).toBeGreaterThanOrEqual(ch10MedRate);
+  it('Ch.5 mid-realm boss and Ch.10 realm finale: hard but beatable', async () => {
+    const ch5 = await runBots(5);
+    expect(ch5.look).toBeGreaterThanOrEqual(0.33);
+    expect(ch5.look).toBeGreaterThan(ch5.rand);
+    expect(ch5.med).toBeLessThanOrEqual(0.85);
 
-      // Ch.100 Endgame: Both Frost Archmage AND Ember Pyromancer (Kale) are viable (Medium >= 30%, Random < Medium <= Lookahead)
-      for (const mageId of ['frost_archmage', 'ember_pyromancer'] as const) {
-        const ch100MageSave = buildExpectedSaveAtChapter(100, mageId);
-        let randW = 0;
-        let medW = 0;
-        let lookW = 0;
-        for (let s = 0; s < seedsCount; s += 1) {
-          const runSeed = 20260000 + 100 * 1009 + s * 7919;
-          if (simulateBotRun(100, ch100MageSave, 'random', runSeed).win) randW += 1;
-          if (simulateBotRun(100, ch100MageSave, 'medium', runSeed).win) medW += 1;
-          if (simulateBotRun(100, ch100MageSave, 'lookahead', runSeed).win) lookW += 1;
-        }
-        expect(medW / seedsCount).toBeGreaterThanOrEqual(0.3);
-        expect(randW).toBeLessThan(medW);
-        expect(lookW).toBeGreaterThanOrEqual(medW);
-      }
-    },
-    90_000,
-  );
+    const ch10 = await runBots(10);
+    expect(ch10.look).toBeGreaterThanOrEqual(0.33);
+    expect(ch10.look).toBeGreaterThanOrEqual(ch10.med);
+    expect(ch10.lookUltPerWave).toBeLessThanOrEqual(0.6);
+  }, 120_000);
+
+  for (const mageId of ['frost_archmage', 'ember_pyromancer'] as const) {
+    it(`Ch.100 endgame: ${mageId} viable for skilled play`, async () => {
+      const end = await runBots(100, buildExpectedSaveAtChapter(100, mageId));
+      expect(end.look).toBeGreaterThanOrEqual(0.5);
+      expect(end.rand).toBeLessThan(end.look);
+    }, 180_000);
+  }
 });

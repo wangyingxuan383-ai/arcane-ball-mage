@@ -31,6 +31,7 @@ import {
   hasRunRelic,
   isWithinTileRadius,
   nextRandom,
+  MAX_SHIELD_RATIO,
 } from './engineTypesAndState';
 import {
   advanceWaveWithHeal,
@@ -41,6 +42,9 @@ import {
 } from './propsAndWaves';
 
 export { computeBossSlamColumns };
+
+/** Max living monsters before the next wave is held back (6×8 board). */
+export const BOARD_CROWD_HOLD_THRESHOLD = 15;
 
 export function applyMonsterAilmentAtkMultiplier(
   rawDamage: number,
@@ -201,7 +205,7 @@ export function applyHeroHit(
   // relic_robe_astral grants 35% max HP shield and freezes enemies for 1 full player turn on clutch save
   if (result.clutchGateSaved && hasRelicGear(state, 'relic_robe_astral')) {
     const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
-    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + nirvanaShield);
+    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + nirvanaShield);
     state.events.push({
       type: 'hero_healed',
       amount: 0,
@@ -929,7 +933,11 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
       (m) => (m.isBoss || m.isMiniBoss) && m.hp > 0,
     );
     const holdForBoss = Boolean(activeBossOrMini && activeBossOrMini.bossTurnCounter < 3);
-    if (!holdForBoss) {
+    // Board-flood guard: when the board is already crowded, hold the next wave instead of stacking
+    // 25–30 monsters (which turned difficulty into "trivial, trivial, instantly dead").
+    const aliveCount = state.monsters.reduce((n, m) => (m.hp > 0 ? n + 1 : n), 0);
+    const holdForCrowd = aliveCount >= BOARD_CROWD_HOLD_THRESHOLD;
+    if (!holdForBoss && !holdForCrowd) {
       advanceWaveWithHeal(state);
     }
   }
@@ -1149,7 +1157,7 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
     const res = simulateSingleHeroHit(sim, state.heroMaxHp, dmg);
     if (res.clutchGateSaved && hasAstralRobe) {
       const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
-      sim.shield = Math.min(state.heroMaxHp * 2, sim.shield + nirvanaShield);
+      sim.shield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), sim.shield + nirvanaShield);
       astralRobeFrozeMarchers = true;
     }
   }
@@ -1158,7 +1166,7 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
       const res = simulateSingleHeroHit(sim, state.heroMaxHp, dmg);
       if (res.clutchGateSaved && hasAstralRobe) {
         const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
-        sim.shield = Math.min(state.heroMaxHp * 2, sim.shield + nirvanaShield);
+        sim.shield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), sim.shield + nirvanaShield);
         break;
       }
     }

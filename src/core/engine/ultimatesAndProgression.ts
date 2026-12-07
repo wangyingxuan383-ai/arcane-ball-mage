@@ -31,15 +31,34 @@ import {
   hasRunRelic,
   nextRandom,
   pureHash,
+  MAX_SHIELD_RATIO,
+  BOSS_DAMAGE_OFFER_THRESHOLD,
 } from './engineTypesAndState';
 import {
-  advanceWaveWithHeal,
   enterAimingPhase,
   spawnBoardPropDeterministic,
   spawnPortalPairDeterministic,
 } from './propsAndWaves';
 
 export { buildDeterministicArcaneEvent };
+
+/** Extra-ball cards stop being offered once the deck has grown this many balls over its starting size. */
+const MAX_EXTRA_BALL_DECK_GROWTH = 6;
+/** Big multi-ball cards can only be picked once per run. */
+const ONCE_PER_RUN_SKILL_IDS: ReadonlySet<string> = new Set(['extra_volley', 'triple_volley']);
+/** Max-HP cards are limited so HP doesn't snowball. */
+const MAX_HP_SKILL_IDS: ReadonlySet<string> = new Set(['vital_surge', 'frost_glacier_wall']);
+const MAX_HP_SKILL_PICK_LIMIT = 2;
+/** Vampire combo-heal stacks are capped (skill roll + workshop events share this). */
+const MAX_VAMPIRE_HEAL_STACKS = 2;
+/** Evade charges are capped from every source. */
+const MAX_EVADE_CHARGES = 3;
+
+/** Adds evade charges up to MAX_EVADE_CHARGES (never removes charges already above the cap). */
+function grantCappedEvadeCharges(state: CombatRunState, amount: number): void {
+  const prev = state.evadeCharges ?? 0;
+  state.evadeCharges = Math.max(prev, Math.min(MAX_EVADE_CHARGES, prev + amount));
+}
 
 function shuffleInPlace<T>(items: T[], state: CombatRunState): void {
   for (let i = items.length - 1; i > 0; i -= 1) {
@@ -104,6 +123,8 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
 
   const eligibleCombos: SkillUpgradeDef[] = [];
   const regularPool: SkillUpgradeDef[] = [];
+  const ballDeckGrowth =
+    state.ballDeck.length - (state.startingBallDeckSize ?? state.ballDeck.length);
 
   for (const s of SKILL_UPGRADES) {
     if (s.isAwakeningCombo) {
@@ -121,8 +142,12 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
 
     if (s.enableDeathBlast && state.hasDeathBlast) continue;
     if (s.enableTurnShield && ((state.ownedSkills[s.id] ?? 0) >= 1 || (state.turnShieldRatio ?? 0) >= 0.24)) continue;
-    if (s.vampireComboHeal && (state.vampireHealStacks ?? 0) >= 2) continue;
+    if (s.vampireComboHeal && (state.vampireHealStacks ?? 0) >= MAX_VAMPIRE_HEAL_STACKS) continue;
     if (s.critAdd && state.critRate >= 0.85) continue;
+    if (s.bossDmgAdd && state.bossDamageBonus >= BOSS_DAMAGE_OFFER_THRESHOLD) continue;
+    if (s.extraBalls && s.extraBalls > 0 && ballDeckGrowth >= MAX_EXTRA_BALL_DECK_GROWTH) continue;
+    if (ONCE_PER_RUN_SKILL_IDS.has(s.id) && (state.ownedSkills[s.id] ?? 0) >= 1) continue;
+    if (MAX_HP_SKILL_IDS.has(s.id) && (state.ownedSkills[s.id] ?? 0) >= MAX_HP_SKILL_PICK_LIMIT) continue;
     regularPool.push(s);
   }
 
@@ -195,7 +220,8 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
   let totalHealed = 0;
   let shieldGained = 0;
   if (def.maxHpAddRatio) {
-    const hpBoost = Math.round(state.heroMaxHp * def.maxHpAddRatio);
+    // Scale off run-start max HP so stacked max-HP cards add linearly instead of compounding
+    const hpBoost = Math.round((state.baseHeroMaxHp ?? state.heroMaxHp) * def.maxHpAddRatio);
     state.heroMaxHp += hpBoost;
     state.heroHp = Math.min(state.heroMaxHp, state.heroHp + hpBoost);
     totalHealed += hpBoost;
@@ -214,8 +240,9 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
     state.hasTurnShield = true;
     state.turnShieldRatio = Number((prevRatio + 0.12).toFixed(4));
     const shieldAmt = Math.round(state.heroMaxHp * state.turnShieldRatio);
+    const prevShield = state.heroShield;
     state.heroShield = Math.max(state.heroShield, shieldAmt);
-    shieldGained = Math.round(state.heroMaxHp * 0.12);
+    shieldGained = Math.max(0, state.heroShield - prevShield);
   }
 
   if (totalHealed > 0 || shieldGained > 0) {
@@ -255,12 +282,12 @@ export function castActiveMageNova(state: CombatRunState): boolean {
   const meta = MAGE_HERO_META[mageId];
   const starSteps = Math.max(0, (state.mageStars ?? 1) - 1);
 
-  state.manaCharge = isOvercharged && hasRelicGear(state, 'relic_crown_solstice') ? 45 : 0;
+  state.manaCharge = isOvercharged && hasRelicGear(state, 'relic_crown_solstice') ? 20 : 0;
   state.chilledBallPenalty = 0;
 
   if (hasRunRelic(state, 'relic_mana_chalice')) {
     const chaliceShield = Math.max(1, Math.round(state.heroMaxHp * 0.12));
-    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + chaliceShield);
+    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + chaliceShield);
     state.events.push({
       type: 'hero_healed',
       amount: 0,
@@ -381,7 +408,7 @@ export function castActiveMageNova(state: CombatRunState): boolean {
 
     case 'ember_pyromancer': {
       const flameWardGain = Math.max(1, Math.round(state.heroMaxHp * 0.16));
-      state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + flameWardGain);
+      state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + flameWardGain);
       state.events.push({
         type: 'hero_healed',
         amount: 0,
@@ -425,10 +452,9 @@ export function castActiveMageNova(state: CombatRunState): boolean {
 
       if (isOvercharged) {
         const freeCount = Math.min(8, Math.max(5, state.ballDeck.length));
+        // The ult is a free action. Never advance the wave from here: if the meteors cleared the board, the
+        // shared tail below (aiming) or the landing of the current volley (shooting) runs the normal wave-clear path.
         if (state.phase === 'aiming') {
-          if (state.monsters.length === 0 && state.wave < state.maxWaves) {
-            advanceWaveWithHeal(state);
-          }
           if (state.monsters.length > 0) {
             const originX = Math.max(
               BOARD.left + BOARD.ballRadius + 6,
@@ -476,9 +502,6 @@ export function castActiveMageNova(state: CombatRunState): boolean {
             state.phase = 'shooting';
           }
         } else if (state.phase === 'shooting') {
-          if (state.monsters.length === 0 && state.wave < state.maxWaves) {
-            advanceWaveWithHeal(state);
-          }
           if (state.monsters.length > 0) {
             for (let i = 0; i < freeCount; i += 1) {
               state.launchQueue.push('meteor');
@@ -532,7 +555,7 @@ export function castActiveMageNova(state: CombatRunState): boolean {
 
     case 'storm_warder': {
       const shieldGain = Math.max(1, Math.round(state.heroMaxHp * 0.35));
-      state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldGain);
+      state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGain);
       state.events.push({
         type: 'hero_healed',
         amount: 0,
@@ -681,7 +704,7 @@ function healHeroAndShieldFromEvent(
   let shieldGain = 0;
   if (shieldRatio > 0 && state.heroHp > 0) {
     shieldGain = Math.max(1, Math.round(state.heroMaxHp * shieldRatio));
-    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldGain);
+    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGain);
   }
   if (actualHeal > 0 || shieldGain > 0) {
     state.events.push({
@@ -774,7 +797,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
         }
       }
       spawnBoardPropDeterministic(state, 'clone_gate', 502, 2, 4, true);
-      state.manaCharge = Math.min(200, state.manaCharge + 80);
+      state.manaCharge = Math.min(200, state.manaCharge + 50);
       break;
     }
 
@@ -799,7 +822,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     }
 
     case 'obs_evade_cloak': {
-      state.evadeCharges = (state.evadeCharges ?? 0) + 2;
+      grantCappedEvadeCharges(state, 2);
       state.bossBreakMultiplier = Number(((state.bossBreakMultiplier ?? 1) + 0.3).toFixed(4));
       break;
     }
@@ -851,7 +874,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     }
 
     case 'mirror_calm_ward': {
-      state.evadeCharges = (state.evadeCharges ?? 0) + 1;
+      grantCappedEvadeCharges(state, 1);
       healHeroAndShieldFromEvent(state, 0.35, 0);
       break;
     }
@@ -872,7 +895,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
       state.heroMaxHp += hpBoost;
       state.heroHp = Math.min(state.heroMaxHp, state.heroHp + hpBoost);
       const shieldGain = Math.max(1, Math.round(state.heroMaxHp * 0.35));
-      state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldGain);
+      state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGain);
       state.events.push({
         type: 'hero_healed',
         amount: hpBoost,
@@ -893,7 +916,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     }
 
     case 'shadow_smoke_veil': {
-      state.evadeCharges = (state.evadeCharges ?? 0) + 2;
+      grantCappedEvadeCharges(state, 2);
       state.critRate = Math.min(0.95, Number((state.critRate + 0.08).toFixed(4)));
       break;
     }
@@ -909,7 +932,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
         state.atkMultiplier = Number((state.atkMultiplier + 0.14).toFixed(4));
       }
       state.ballDeck.push('lightning');
-      state.manaCharge = Math.min(200, state.manaCharge + 80);
+      state.manaCharge = Math.min(200, state.manaCharge + 50);
       break;
     }
 
@@ -925,7 +948,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
       state.atkMultiplier = Number((state.atkMultiplier + 0.25).toFixed(4));
       const prevStacks = state.vampireHealStacks ?? (state.vampireComboHeal ? 1 : 0);
       state.vampireComboHeal = true;
-      state.vampireHealStacks = prevStacks + 1;
+      state.vampireHealStacks = Math.min(MAX_VAMPIRE_HEAL_STACKS, prevStacks + 1);
       break;
     }
 
@@ -960,8 +983,8 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     }
 
     case 'loom_mana_weave': {
-      state.ultChargeMultiplier = Number(((state.ultChargeMultiplier ?? 1) + 0.3).toFixed(4));
-      state.manaCharge = Math.min(200, state.manaCharge + 30);
+      state.ultChargeMultiplier = Number(((state.ultChargeMultiplier ?? 1) + 0.2).toFixed(4));
+      state.manaCharge = Math.min(200, state.manaCharge + 20);
       healHeroAndShieldFromEvent(state, 0.25, 0);
       break;
     }

@@ -38,6 +38,8 @@ import {
   recordDamageAttribution,
   rectsOverlap,
   redirectSniperBall,
+  MAX_SHIELD_RATIO,
+  MAX_BOSS_DAMAGE_BONUS,
 } from './engineTypesAndState';
 import {
   createMonsterFromSpec,
@@ -45,6 +47,9 @@ import {
   spawnBoardPropDeterministic,
   spawnPortalPairDeterministic,
 } from './propsAndWaves';
+
+/** Regular kills per wave that grant full ult charge; later kills in the same wave grant half. */
+const FULL_CHARGE_KILLS_PER_WAVE = 6;
 
 export function applyFrostCrownIfFrozen(
   state: CombatRunState,
@@ -171,7 +176,7 @@ export function shredBossBreakGauge(
       state.isFreeUltVolley
         ? state.turnsPlayed - 1
         : state.turnsPlayed;
-    addManaCharge(state, 25);
+    addManaCharge(state, 12);
     const center = gridCellCenter(monster.col, monster.row, monster.gridW, monster.gridH);
     state.events.push({
       type: 'boss_break_shattered',
@@ -566,7 +571,7 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
       }
 
       if (petLv >= 10) {
-        addManaCharge(state, 15);
+        addManaCharge(state, 6);
       }
 
       state.events.push({
@@ -600,7 +605,7 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
 
       const shieldRatio = petLv >= 10 ? 0.24 : 0.15;
       const shieldAmt = Math.max(1, Math.round(state.heroMaxHp * shieldRatio));
-      state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldAmt);
+      state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldAmt);
       let healAmt = 0;
       if (petLv >= 5 && state.heroHp < state.heroMaxHp) {
         healAmt = Math.min(state.heroMaxHp - state.heroHp, Math.round(state.heroMaxHp * 0.05));
@@ -945,7 +950,7 @@ export function damageMonster(
 
   const bossMult =
     (monster.isBoss || monster.isMiniBoss || monster.isElite) && state.bossDamageBonus > 0
-      ? 1 + state.bossDamageBonus
+      ? 1 + Math.min(MAX_BOSS_DAMAGE_BONUS, state.bossDamageBonus)
       : 1;
   const superconductMult =
     (monster.superconductTurns ?? 0) > 0
@@ -971,9 +976,9 @@ export function damageMonster(
       rawDamage *
         bossMult *
         schoolMult *
-        superconductMult *
+        // superconduct and break-stun are both "vulnerable" windows: take the stronger, don't stack
+        Math.max(superconductMult, breakStunMult) *
         arcaneVulnMult *
-        breakStunMult *
         treantFireVulnMult,
     ),
   );
@@ -1018,15 +1023,15 @@ export function damageMonster(
     }
   }
 
-  // relic_ring_ouroboros strikes for 110% ATK every 15 combo hits and grants +6 mana (up to 4 mana procs/turn)
+  // relic_ring_ouroboros strikes for 110% ATK every 15 combo hits and grants +3 mana (up to 2 mana procs/turn)
   if (
     hasRelicGear(state, 'relic_ring_ouroboros') &&
     state.combo > 0 &&
     state.combo % 15 === 0 &&
     !opts.skipSchoolCounter
   ) {
-    if (state.combo <= 60) {
-      addManaCharge(state, 6);
+    if (state.combo <= 30) {
+      addManaCharge(state, 3);
     }
     const aliveTarget =
       (monster.hp > 0 ? monster : null) ?? state.monsters.find((m) => m.hp > 0) ?? null;
@@ -1182,12 +1187,26 @@ function handleMonsterDeath(
   state.monstersKilled += 1;
 
   const mageKillManaAdd =
-    state.activeMageId === 'arcane_apprentice' && (state.mageStars ?? 1) >= 4 ? 5 : 0;
+    state.activeMageId === 'arcane_apprentice' && (state.mageStars ?? 1) >= 4 ? 2 : 0;
   const baseManaDelta =
-    (dead.isBoss ? 50 : dead.isMiniBoss ? 30 : 12) +
+    (dead.isBoss
+      ? 18
+      : dead.isMiniBoss
+        ? 10
+        : dead.isSpawnedMinion
+          ? 1
+          : (state.waveKillChargeCount ?? 0) < FULL_CHARGE_KILLS_PER_WAVE
+            ? 4
+            : 2) +
     (state.manaOnKillBonus || 0) +
     mageKillManaAdd;
-  addManaCharge(state, baseManaDelta);
+  // Kills dealt by the ultimate itself don't refund charge (prevents ult chaining)
+  if (!opts?.fromUltimate && opts?.attributionSource !== 'mage_ultimate') {
+    addManaCharge(state, baseManaDelta);
+  }
+  if (!dead.isBoss && !dead.isMiniBoss && !dead.isSpawnedMinion) {
+    state.waveKillChargeCount = (state.waveKillChargeCount ?? 0) + 1;
+  }
 
   state.events.push({
     type: 'monster_died',
@@ -1265,13 +1284,13 @@ function handleMonsterDeath(
     }
   }
 
-  // frost_archmage ★3 shatters frozen enemies on death for 95% ATK AoE and +8 mana
+  // frost_archmage ★3 shatters frozen enemies on death for 95% ATK AoE and +1 mana
   if (
     state.activeMageId === 'frost_archmage' &&
     state.mageStars >= 3 &&
     dead.frozenTurns > 0
   ) {
-    addManaCharge(state, 8);
+    addManaCharge(state, 1);
     const shatterDmg = Math.max(1, Math.round(0.95 * state.baseBallAtk * state.atkMultiplier));
     state.events.push({
       type: 'vfx_explosion',
@@ -1695,14 +1714,14 @@ export function resolvePropCollision(
     const overflowShield = Math.max(0, rawHeal - actualHeal);
     state.heroHp += actualHeal;
     if (overflowShield > 0) {
-      state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + overflowShield);
+      state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + overflowShield);
     }
     state.events.push({
       type: 'hero_healed',
       amount: actualHeal,
       shieldGained: overflowShield,
     });
-    addManaCharge(state, 8);
+    addManaCharge(state, 4);
 
     prop.hp -= 1;
     if (prop.hp <= 0) {
@@ -1715,7 +1734,7 @@ export function resolvePropCollision(
     prop.hp -= 1;
     if (prop.hp <= 0) {
       removePropWithLinkedPartner(state, prop.id);
-      addManaCharge(state, 12);
+      addManaCharge(state, 5);
 
       const effectiveChap =
         state.mode === 'endless_tower'
@@ -1776,7 +1795,7 @@ export function resolvePropCollision(
       const overflowShield = Math.max(0, rawHeal - actualHeal);
       state.heroHp += actualHeal;
       if (overflowShield > 0) {
-        state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + overflowShield);
+        state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + overflowShield);
       }
       state.events.push({
         type: 'hero_healed',

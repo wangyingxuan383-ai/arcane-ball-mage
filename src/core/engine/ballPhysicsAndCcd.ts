@@ -56,9 +56,13 @@ import {
   nextRandom,
   normalizeAimVector,
   redirectSniperBall,
+  MAX_SHIELD_RATIO,
 } from './engineTypesAndState';
 
 export { applyShallowBounceGuard, applyVerticalColumnGuard, redirectSniperBall };
+
+/** Bounce-based ult charge per volley is capped so huge late-game decks don't make the ult near-permanent. */
+const MAX_VOLLEY_BOUNCE_MANA = 4;
 
 export function rayVsExpandedRoundedRect(
   px: number,
@@ -790,7 +794,7 @@ export function checkFieldPropsAlongSegment(
 function grantStormWarderLaserShield(state: CombatRunState): void {
   if (state.activeMageId === 'storm_warder' && state.mageStars >= 3 && state.heroHp > 0) {
     const shieldAmt = Math.max(1, Math.round(state.heroMaxHp * 0.015));
-    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldAmt);
+    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldAmt);
   }
 }
 
@@ -2295,7 +2299,8 @@ export function stepSingleBallCCD(
       }
 
       ball.bounces += 1;
-      if (ball.bounces % 4 === 0) {
+      if (ball.bounces % 16 === 0 && (state.volleyBounceMana ?? 0) < MAX_VOLLEY_BOUNCE_MANA) {
+        state.volleyBounceMana = (state.volleyBounceMana ?? 0) + 1;
         addManaCharge(state, 1);
       }
 
@@ -3246,6 +3251,7 @@ export function fireVolley(state: CombatRunState, rawAimVec: Vec2): boolean {
   }
   counters.launchedInVolley = 0;
   state.volleyLaunchedCount = 0;
+  state.volleyBounceMana = 0;
 
   state.isFreeUltVolley = false;
   state.isFreeWaveAdvance = false;
@@ -3326,8 +3332,8 @@ export function recallVolleyEarly(state: CombatRunState): boolean {
 
   state.launchQueue = [];
   if (state.firstLandedBallX === null) {
-    const refBall = state.balls.find((b) => b.active);
-    state.firstLandedBallX = clampLandingX(refBall ? refBall.x : state.heroX);
+    // No ball has landed yet: stay put. Using an in-flight ball's x would let recall relocate the hero freely.
+    state.firstLandedBallX = clampLandingX(state.heroX);
   }
 
   for (const ball of state.balls) {

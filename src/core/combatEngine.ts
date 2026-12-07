@@ -25,6 +25,7 @@ import {
   applyTurnEndMageAndKeystoneEffects,
   computeIncomingThreat,
   enterEnemyAttackPhase,
+  enterEnemyMarchPhase,
   stepEnemyProjectiles,
 } from './engine/enemyPhaseAndThreat';
 import {
@@ -140,6 +141,7 @@ export function createCombatRun(
     firstLandedBallX: null,
     heroHp: heroStats.maxHp,
     heroMaxHp: heroStats.maxHp,
+    baseHeroMaxHp: heroStats.maxHp,
     heroShield: loadout.starterShield,
     baseBallAtk: heroStats.atk,
     atkMultiplier: 1.0,
@@ -199,6 +201,7 @@ export function createCombatRun(
 
     manaCharge: loadout.manaCharge,
     ballDeck: loadout.starterDeck,
+    startingBallDeckSize: loadout.starterDeck.length,
     launchQueue: [],
     launchAimDir: { x: 0, y: -1 },
     launchTimerMs: 0,
@@ -284,6 +287,7 @@ export function createDailyBountyCombatRun(
     firstLandedBallX: null,
     heroHp: heroStats.maxHp,
     heroMaxHp: heroStats.maxHp,
+    baseHeroMaxHp: heroStats.maxHp,
     heroShield: loadout.starterShield,
     baseBallAtk: heroStats.atk,
     atkMultiplier: 1.0,
@@ -343,6 +347,7 @@ export function createDailyBountyCombatRun(
 
     manaCharge: loadout.manaCharge,
     ballDeck: loadout.starterDeck,
+    startingBallDeckSize: loadout.starterDeck.length,
     launchQueue: [],
     launchAimDir: { x: 0, y: -1 },
     launchTimerMs: 0,
@@ -502,13 +507,17 @@ export function stepCombatSimulation(state: CombatRunState, dtSec: number): void
         state.balls = [];
 
         if (state.isFreeUltVolley) {
+          // Free ult volley (Ember overcharge) is a free action: no turn is consumed and enemies don't act.
+          // A board cleared by it takes the same free wave-advance path as other ults' instant damage.
           state.isFreeUltVolley = false;
           if (state.wave >= state.maxWaves && state.monsters.length === 0 && state.heroHp > 0) {
             enterBossDeathClimax(state);
             return;
           }
           if (state.monsters.length === 0 && state.wave < state.maxWaves) {
-            advanceWaveWithHeal(state);
+            state.isFreeWaveAdvance = true;
+            if (enterEnemyMarchPhase(state)) return;
+            continue;
           }
           if (state.pendingLevelUps > 0) {
             state.skillChoices = rollSkillChoices(state);

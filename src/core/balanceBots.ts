@@ -61,6 +61,10 @@ export interface BotRunSummary {
   turns: number;
   goldEarned: number;
   finalHpRatio: number;
+  /** Number of ultimates the bot actually cast during the run. */
+  ultCasts?: number;
+  /** Lowest hero HP ratio observed at any decision point (0..1). */
+  minHpRatio?: number;
 }
 
 const EQUIP_SLOTS: readonly GearSlotId[] = [
@@ -965,6 +969,7 @@ export function simulateBotRun(
   save: PersistentSave,
   policy: BotPolicy,
   seed: number,
+  observer?: (state: CombatRunState) => void,
 ): BotRunSummary {
   const state = createCombatRun(chapterId, save, 'campaign', seed);
   state.userSpeedScale = 2;
@@ -972,10 +977,16 @@ export function simulateBotRun(
   const rng = createDeterministicPrng((seed ^ Math.imul(chapterId + 17, 0x85ebca6b)) >>> 0);
   const maxSafetyActions = Math.max(160, state.maxWaves * 12);
   let actions = 0;
+  let ultCasts = 0;
+  let minHpRatio = 1;
 
   while (actions < maxSafetyActions) {
     actions += 1;
+    observer?.(state);
     state.events.length = 0;
+    if (state.heroMaxHp > 0) {
+      minHpRatio = Math.min(minHpRatio, Math.max(0, state.heroHp) / state.heroMaxHp);
+    }
 
     if (state.phase === 'boss_death_climax') {
       stepCombatSimulation(state, 1.5);
@@ -993,6 +1004,8 @@ export function simulateBotRun(
         goldEarned: state.goldCollected,
         finalHpRatio:
           state.heroMaxHp > 0 ? Number((Math.max(0, state.heroHp) / state.heroMaxHp).toFixed(4)) : 0,
+        ultCasts,
+        minHpRatio: Number(minHpRatio.toFixed(4)),
       };
     }
 
@@ -1004,6 +1017,8 @@ export function simulateBotRun(
         turns: state.turnsPlayed,
         goldEarned: state.goldCollected,
         finalHpRatio: 0,
+        ultCasts,
+        minHpRatio: 0,
       };
     }
 
@@ -1035,6 +1050,7 @@ export function simulateBotRun(
 
     if (shouldCastUltimate(state, policy, rng)) {
       castActiveMageNova(state);
+      ultCasts += 1;
       if (state.phase !== 'aiming') {
         stepUntilDecisionOrTerminal(state);
         continue;
@@ -1070,6 +1086,8 @@ export function simulateBotRun(
       won && state.heroMaxHp > 0
         ? Number((Math.max(0, state.heroHp) / state.heroMaxHp).toFixed(4))
         : 0,
+    ultCasts,
+    minHpRatio: won ? Number(minHpRatio.toFixed(4)) : 0,
   };
 }
 

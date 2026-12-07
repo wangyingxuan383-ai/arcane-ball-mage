@@ -486,12 +486,12 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
     const relicRun = createCombatRun(3, relicSave, 'campaign', 5200);
     expect(relicRun.activeRelicGearIds).toHaveLength(6);
     expect(relicRun.robeWaveHealRatio).toBe(0.1);
-    expect(relicRun.manaCharge).toBeGreaterThanOrEqual(100); // crown + solstice +50%!
+    expect(relicRun.manaCharge).toBe(80); // purple crown 40% floor + solstice +40% (v6.1 ult charge pacing)
 
-    // 1. relic_crown_solstice refunds 45 mana after 200% Overcharge Ultimate
+    // 1. relic_crown_solstice refunds 20 mana after 200% Overcharge Ultimate
     relicRun.manaCharge = 200;
     expect(castActiveMageNova(relicRun)).toBe(true);
-    expect(relicRun.manaCharge).toBe(45);
+    expect(relicRun.manaCharge).toBe(20);
 
     // 2. relic_staff_eternal (isRelicDragonShot radius 16), relic_boots_phantom (clone_gate +22% dmg + hasPhantomCrit),
     //    relic_bracer_thunder (wall bounce lightning), relic_ring_ouroboros (15-combo lightning + 6 mana)

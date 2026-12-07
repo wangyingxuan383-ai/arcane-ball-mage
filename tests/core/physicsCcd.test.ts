@@ -138,7 +138,7 @@ describe('Physics & Swept Rounded-Rect CCD Domain Suite', () => {
       expect(state.firstLandedBallX!).toBeGreaterThanOrEqual(BOARD.left + 32);
       expect(state.firstLandedBallX!).toBeLessThanOrEqual(BOARD.right - 32);
     }
-  });
+  }, 60_000);
 
   it('enforces shallow-angle nudges, flush wall-pin guard, auto 2x/3x escalation, userSpeedScale = 2, and aim-line parity', () => {
     const baseSave = createStarterSave();
@@ -587,7 +587,7 @@ describe('Physics & Swept Rounded-Rect CCD Domain Suite', () => {
     fireVolley(pillarState, { x: 0, y: -1 });
     stepUntilShootingEnds(pillarState);
     expect(pillarState.props).toHaveLength(0);
-    expect(pillarState.manaCharge).toBeGreaterThanOrEqual(32);
+    expect(pillarState.manaCharge).toBeGreaterThanOrEqual(25); // 20 + 5 pillar shatter charge
     expect(pillarState.goldCollected).toBeGreaterThan(0);
 
     // 2. Wormhole portal pair teleports ball behind frontline

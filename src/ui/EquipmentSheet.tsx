@@ -52,7 +52,7 @@ const SLOT_AWAKEN_SHORT: Record<GearSlotId, { emoji: string; label: string }> = 
   staff: { emoji: '⚡', label: '开局闪电球' },
   robe: { emoji: '💚', label: '过波回血6%' },
   ring: { emoji: '💥', label: '暴击+10%' },
-  crown: { emoji: '❄️', label: '开局70%能量' },
+  crown: { emoji: '❄️', label: '开局40%能量' },
   bracer: { emoji: '🔀', label: '墙反伤+20%' },
   boots: { emoji: '🔮', label: '开局魔球+1' },
 };

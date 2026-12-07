@@ -37,6 +37,8 @@ import {
   nextRandom,
   pureHash,
   rectsOverlap,
+  MAX_SHIELD_RATIO,
+  MAX_TURN_SHIELD_REFILL_RATIO,
 } from './engineTypesAndState';
 
 export function createPropEntity(
@@ -886,7 +888,75 @@ export function buildWaveBlueprint(
   return buildDynamicWaveBlueprint(state, wave, chapter);
 }
 
+/**
+ * v6.1 difficulty reshape: enemies are tankier (waves take 2–3 volleys instead of being one-shot)
+ * but hit softer per attack, so pressure builds up gradually and readably instead of
+ * "trivial, trivial, suddenly dead". Piecewise-linear by chapter.
+ */
+const ENEMY_HP_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
+  [1, 1.0],
+  [2, 1.2],
+  [4, 1.3],
+  [8, 1.35],
+  [10, 1.05],
+  [15, 1.2],
+  [20, 1.05],
+  [30, 0.95],
+  [50, 0.85],
+  [65, 1.15],
+  [75, 1.25],
+  [100, 1.08],
+];
+const ENEMY_ATK_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
+  [1, 1.0],
+  [8, 1.0],
+  [10, 0.92],
+  [20, 0.9],
+  [30, 0.88],
+  [50, 1.0],
+  [65, 1.05],
+  [75, 1.1],
+  [100, 1.05],
+];
+
+function samplePiecewise(anchors: ReadonlyArray<readonly [number, number]>, x: number): number {
+  if (x <= anchors[0]![0]) return anchors[0]![1];
+  for (let i = 0; i < anchors.length - 1; i += 1) {
+    const [x0, y0] = anchors[i]!;
+    const [x1, y1] = anchors[i + 1]!;
+    if (x <= x1) return y0 + ((y1 - y0) * (x - x0)) / Math.max(1e-6, x1 - x0);
+  }
+  return anchors[anchors.length - 1]![1];
+}
+
+export function getEnemyDifficultyScales(
+  chapterId: number,
+  isEndless = false,
+): { hp: number; atk: number } {
+  // Endless tower floors map to an equivalent campaign chapter (2 floors per chapter)
+  const ch = Math.max(1, chapterId);
+  return {
+    hp: samplePiecewise(ENEMY_HP_SCALE_ANCHORS, isEndless ? Math.max(2, ch) : ch),
+    atk: samplePiecewise(ENEMY_ATK_SCALE_ANCHORS, isEndless ? Math.max(2, ch) : ch),
+  };
+}
+
 export function computeMonsterStats(
+  spec: WaveSpawnSpec,
+  wave: number,
+  chapter: ChapterConfig,
+  isEndless = false,
+): { maxHp: number; atk: number; actionPeriod: number; defaultActionCd: number } {
+  const raw = computeMonsterStatsBase(spec, wave, chapter, isEndless);
+  const scales = getEnemyDifficultyScales(chapter.id, isEndless);
+  return {
+    ...raw,
+    maxHp: Math.max(1, Math.round(raw.maxHp * scales.hp)),
+    atk: Math.max(1, Math.round(raw.atk * scales.atk)),
+  };
+}
+
+function computeMonsterStatsBase(
   spec: WaveSpawnSpec,
   wave: number,
   chapter: ChapterConfig,
@@ -1231,6 +1301,7 @@ function isArcaneWorkshopWave(state: CombatRunState, wave: number): boolean {
 
 export function spawnWave(state: CombatRunState, wave: number, marchDropIn: boolean): void {
   state.tacticalStepsLeft = getWaveTacticalSteps(state.activeMageId);
+  state.waveKillChargeCount = 0;
   const chapter = getEffectiveChapterConfig(state, wave);
   if (state.mode === 'endless_tower' || state.mode === 'daily_bounty') {
     state.realmId = chapter.realmId;
@@ -1412,7 +1483,7 @@ export function advanceWaveWithHeal(state: CombatRunState): void {
   }
   if (waveShieldRatio > 0 && state.heroHp > 0) {
     shieldGained = Math.max(1, Math.round(state.heroMaxHp * waveShieldRatio));
-    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldGained);
+    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGained);
   }
 
   if (healedAmt > 0 || shieldGained > 0) {
@@ -1459,8 +1530,11 @@ export function enterAimingPhase(state: CombatRunState): void {
     state.monsters.some((m) => m.hp > 0 && m.burnTurns > 0)
       ? 0.08
       : 0;
-  const totalTurnShieldRatio =
-    skillTurnShieldRatio + warderTurnShieldRatio + pyroTurnShieldRatio;
+  // Per-turn refill stacks from several sources; clamp so it can't refill most of an HP bar every turn
+  const totalTurnShieldRatio = Math.min(
+    MAX_TURN_SHIELD_REFILL_RATIO,
+    skillTurnShieldRatio + warderTurnShieldRatio + pyroTurnShieldRatio,
+  );
   if (totalTurnShieldRatio > 0 && state.heroHp > 0) {
     const shieldAmt = Math.round(state.heroMaxHp * totalTurnShieldRatio);
     if (shieldAmt > 0) {

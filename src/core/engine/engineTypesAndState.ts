@@ -283,14 +283,28 @@ export function getSetCount(state: CombatRunState, setId: GearSetId): number {
   return state.activeSetCounts?.[setId] ?? 0;
 }
 
+export const ULT_CHARGE_EFFICIENCY_CAP = 1.2;
+/** Hero shield can never exceed this fraction of max HP, so shields can't bank an extra health bar. */
+export const MAX_SHIELD_RATIO = 0.6;
+/** Upper bound on the combined per-turn shield refill ratio (skills + mage passives). */
+export const MAX_TURN_SHIELD_REFILL_RATIO = 0.3;
+/** Effective boss/elite damage bonus is capped at +100%. */
+export const MAX_BOSS_DAMAGE_BONUS = 1.0;
+/** Boss-damage skill cards stop being offered once the run's bonus reaches this. */
+export const BOSS_DAMAGE_OFFER_THRESHOLD = 0.8;
+
 export function addManaCharge(
   state: CombatRunState,
   baseDelta: number,
   applyEfficiency = true,
 ): void {
   if (baseDelta <= 0) return;
+  // Total charge efficiency is capped so stacked affixes/sets/relics can't make the ult near-permanent
   const effMult = applyEfficiency
-    ? (state.ultChargeMultiplier ?? 1) * (hasRunRelic(state, 'relic_mana_chalice') ? 1.35 : 1)
+    ? Math.min(
+        ULT_CHARGE_EFFICIENCY_CAP,
+        (state.ultChargeMultiplier ?? 1) * (hasRunRelic(state, 'relic_mana_chalice') ? 1.35 : 1),
+      )
     : 1;
   const gain = Math.max(1, Math.round(baseDelta * effMult));
   state.manaCharge = Math.min(200, state.manaCharge + gain);
@@ -335,7 +349,7 @@ export function grantRunRelicDeterministic(
 
   if (picked === 'relic_aegis_crest') {
     const shieldGain = Math.round(state.heroMaxHp * 0.12);
-    state.heroShield = Math.min(state.heroMaxHp * 2, state.heroShield + shieldGain);
+    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGain);
     state.events.push({
       type: 'hero_healed',
       amount: 0,
@@ -935,23 +949,24 @@ export function deriveInitialRunLoadout(
       : 0;
 
   const hasSolsticeCrown = activeRelicGearIds.includes('relic_crown_solstice');
-  const rawBaseMana = 35 + manaFlowLv * 6;
-  const crownBoostedMana = crownTier >= 3 ? Math.max(70, rawBaseMana) : rawBaseMana;
+  const rawBaseMana = manaFlowLv * 6;
+  const crownBoostedMana = crownTier >= 3 ? Math.max(40, rawBaseMana) : rawBaseMana;
   const manaCharge = hasSolsticeCrown
-    ? Math.min(200, crownBoostedMana + 50)
+    ? Math.min(200, crownBoostedMana + 40)
     : Math.min(100, crownBoostedMana);
 
   const waveStartShieldRatio = Number(
     (
-      (activeMageId === 'storm_warder' ? 0.18 : 0) +
       (activeMageId === 'ember_pyromancer' ? 0.16 : 0) +
       (activeMageId === 'arcane_apprentice' && mageStars >= 3 ? 0.05 : 0) +
       affixWaveShieldAdd
     ).toFixed(4),
   );
-  const starterShield =
+  const starterShield = Math.min(
+    Math.floor(heroMaxHp * MAX_SHIELD_RATIO),
     (aegisLv > 0 ? Math.round(heroMaxHp * aegisLv * 0.04) : 0) +
-    (waveStartShieldRatio > 0 ? Math.round(heroMaxHp * waveStartShieldRatio) : 0);
+      (waveStartShieldRatio > 0 ? Math.round(heroMaxHp * waveStartShieldRatio) : 0),
+  );
 
   const modifierId = chapter.modifierId;
   const goldDropMultiplier = Number(

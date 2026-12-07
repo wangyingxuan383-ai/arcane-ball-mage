@@ -118,7 +118,7 @@ export type BoardPropKind =
   | 'stone_pillar' // 远古石柱：3次撞击击碎，制造弹射走廊并掉金币能量
   | 'portal_in'    // 空间虫洞入口：射入传送至后排虫洞出口
   | 'portal_out'   // 空间虫洞出口：位于后排上方斜向喷射
-  | 'heal_crystal' // 圣泉水晶：每次撞击恢复4%生命(溢出转盾)并充能+8%
+  | 'heal_crystal' // 圣泉水晶：每次撞击恢复4%生命(溢出转盾)并充能+4%
   | 'spike_grate'  // 第1界专属·地刺铁栅(穿透)：怪物行军踏入受穿刺伤害并削韧
   | 'ice_wall'     // 第2界专属·极寒冰墙(2耐久实体)：撞击反弹并赋予弹珠本回合寒冰冻结附魔
   | 'lava_vent'    // 第3界专属·熔岩喷口(穿透)：穿过赋予弹珠烈焰溅射，回合末灼烧邻格怪
@@ -556,6 +556,8 @@ export interface CombatRunState {
   firstLandedBallX: number | null;
   heroHp: number;
   heroMaxHp: number;
+  /** Max HP at run start; max-HP skill boosts scale off this so they don't compound. */
+  baseHeroMaxHp?: number;
   heroShield: number;
   baseBallAtk: number;
   atkMultiplier: number;
@@ -616,6 +618,12 @@ export interface CombatRunState {
 
   manaCharge: number;
   ballDeck: BallKind[];
+  /** Ball deck size at run start; used to cap extra-ball skill offers. */
+  startingBallDeckSize?: number;
+  /** Ult charge gained from wall/ball bounces during the current volley (capped per volley). */
+  volleyBounceMana?: number;
+  /** Regular kills this wave that already granted full ult charge (tapers in crowded waves). */
+  waveKillChargeCount?: number;
   launchQueue: BallKind[];
   launchAimDir: Vec2;
   launchTimerMs: number;

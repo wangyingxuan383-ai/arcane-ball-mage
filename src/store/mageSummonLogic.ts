@@ -1611,6 +1611,24 @@ export function collectDiscoveredIdsFromRun(save: PersistentSave, run: CombatRun
   return Array.from(set);
 }
 
+/** Gold paid per boss/mini-boss chest gem when replaying an already-cleared campaign chapter. */
+export const REPLAY_CHEST_GEM_GOLD_RATE = 40;
+
+/**
+ * Campaign chest gems are first-clear loot: on a chapter already cleared before this run they are
+ * converted to gold so replays can't farm gems.
+ */
+function settleCampaignChestGems(
+  save: PersistentSave,
+  run: CombatRunState,
+): { gems: number; gold: number } {
+  const chestGems = Math.max(0, Math.round(run.gemsCollected ?? 0));
+  const wasClearedBeforeRun = (save.chapterStars[run.chapterId] ?? 0) > 0;
+  return wasClearedBeforeRun
+    ? { gems: 0, gold: chestGems * REPLAY_CHEST_GEM_GOLD_RATE }
+    : { gems: chestGems, gold: 0 };
+}
+
 export function salvageUnsettledRunIntoSave(
   save: PersistentSave,
   run: CombatRunState | null,
@@ -1664,8 +1682,9 @@ export function salvageUnsettledRunIntoSave(
     };
   }
 
-  const goldGain = Math.max(0, Math.round(run.goldCollected ?? 0));
-  const gemGain = Math.max(0, Math.round(run.gemsCollected ?? 0));
+  const chestLoot = settleCampaignChestGems(save, run);
+  const goldGain = Math.max(0, Math.round((run.goldCollected ?? 0) + chestLoot.gold));
+  const gemGain = chestLoot.gems;
   const crystalGain = Math.max(0, Math.round(run.crystalsCollected ?? 0));
   const clearedWave = Math.max(0, run.wave - 1);
   const prevBest = save.bestWaves[run.chapterId] ?? 0;
@@ -1953,11 +1972,12 @@ export function computeBattleSettlement(
     repeatDropSmeltCrystals = ins.smeltCrystals;
   }
 
+  const chestLoot = settleCampaignChestGems(save, run);
   const totalGoldGain = Math.max(
     0,
-    Math.round(run.goldCollected + bonusGold + repeatDropSmeltGold),
+    Math.round(run.goldCollected + bonusGold + repeatDropSmeltGold + chestLoot.gold),
   );
-  const totalGemGain = Math.max(0, Math.round((run.gemsCollected ?? 0) + bonusGems));
+  const totalGemGain = Math.max(0, Math.round(chestLoot.gems + bonusGems));
   const totalCrystalGain = Math.max(
     0,
     Math.round((run.crystalsCollected ?? 0) + bonusCrystals + repeatDropSmeltCrystals),
