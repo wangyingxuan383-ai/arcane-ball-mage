@@ -1,4 +1,3 @@
-import { registerReferenceSaveProvider } from './engine/powerNormalization';
 import {
   ALL_PET_IDS,
   PET_META,
@@ -1576,5 +1575,3 @@ export function buildExpectedSaveAtChapter(
   };
 }
 
-// Overgear normalization reference curve (战力压制) uses the expected progression save per chapter.
-registerReferenceSaveProvider((chapterId, mageId) => buildExpectedSaveAtChapter(chapterId, mageId));

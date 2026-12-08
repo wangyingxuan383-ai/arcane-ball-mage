@@ -1205,10 +1205,8 @@ export function createMonsterFromSpec(
   const seq = counters.nextMonsterSeq++;
   const stats = computeMonsterStats(spec, wave, chapter, state.mode === 'endless_tower');
   const isElite = Boolean(spec.isElite);
-  const powerHp = state.enemyPowerHpScale ?? 1;
-  const powerAtk = state.enemyPowerAtkScale ?? 1;
-  const finalMaxHp = Math.round(stats.maxHp * powerHp * (isElite ? 1.45 : 1));
-  const finalAtk = Math.round(stats.atk * powerAtk * (isElite ? 1.18 : 1));
+  const finalMaxHp = isElite ? Math.round(stats.maxHp * 1.45) : stats.maxHp;
+  const finalAtk = isElite ? Math.round(stats.atk * 1.18) : stats.atk;
   const actionCd = spec.actionCd ?? stats.defaultActionCd;
   const affixes = spec.affixes && spec.affixes.length > 0 ? [...spec.affixes] : undefined;
 

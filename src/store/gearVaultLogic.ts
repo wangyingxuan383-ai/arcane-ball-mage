@@ -1,8 +1,4 @@
-import {
-  STAR_MILESTONES,
-  type StarMilestoneDef,
-  computePieceStat,
-} from '../core/catalog';
+import { STAR_MILESTONES, type StarMilestoneDef, computePieceStat } from '../core/catalog';
 import {
   GEAR_TIER_MAX_LEVEL,
   type GearAffix,
@@ -51,8 +47,7 @@ import {
 } from './storeSelectorsAndBadges';
 
 export type GearTargetLocation =
-  | { location: 'equipped'; slot: GearSlotId }
-  | { location: 'bag'; uid: string };
+  { location: 'equipped'; slot: GearSlotId } | { location: 'bag'; uid: string };
 
 export type FlexibleGearTarget = GearTargetLocation | string;
 
@@ -131,9 +126,9 @@ export function rollChestGearTier(unlockedChapter: number, u: number): GearTier 
     return u < 0.2 ? 1 : u < 0.68 ? 2 : 3;
   }
   if (ch >= 10) {
-    return u < 0.34 ? 1 : u < 0.78 ? 2 : 3;
+    return u < 0.4 ? 1 : u < 0.85 ? 2 : 3;
   }
-  return u < 0.48 ? 1 : u < 0.85 ? 2 : 3;
+  return u < 0.6 ? 1 : u < 0.95 ? 2 : 3;
 }
 
 export function rollScaledDropTier(realmId: number, u: number): 1 | 2 | 3 {
@@ -147,7 +142,10 @@ export function rollScaledDropTier(realmId: number, u: number): 1 | 2 | 3 {
   if (realm >= 3) {
     return u < 0.4 ? 1 : u < 0.82 ? 2 : 3;
   }
-  return u < 0.6 ? 1 : u < 0.92 ? 2 : 3;
+  if (realm >= 2) {
+    return u < 0.55 ? 1 : u < 0.92 ? 2 : 3;
+  }
+  return u < 0.7 ? 1 : u < 0.97 ? 2 : 3;
 }
 
 export function rollSeededGearDrop(
@@ -671,17 +669,11 @@ export function mergeThreeInOneState(
     removedBagIds.add(anchorPiece.uid);
   }
 
-  const maxLevel = Math.max(
-    1,
-    anchorPiece.level,
-    fodderItems[0].level,
-    fodderItems[1].level,
-  );
+  const maxLevel = Math.max(1, anchorPiece.level, fodderItems[0].level, fodderItems[1].level);
   const preservedRelicId: RelicGearId | undefined = anchorPiece.relicId;
   const preservedSetId: GearSetId | undefined =
     anchorPiece.setId ?? fodderItems.find((it) => it.setId)?.setId;
-  const preservedLocked =
-    Boolean(anchorPiece.locked) || Boolean(preservedRelicId) || undefined;
+  const preservedLocked = Boolean(anchorPiece.locked) || Boolean(preservedRelicId) || undefined;
   const baseAffixes =
     anchorPiece.affixes && anchorPiece.affixes.length > 0
       ? anchorPiece.affixes
@@ -705,10 +697,7 @@ export function mergeThreeInOneState(
 
   const forgedWithSlotLevel: GearItemData = {
     ...forgedItem,
-    level: Math.max(
-      forgedItem.level,
-      Math.min(eq.level, GEAR_TIER_MAX_LEVEL[forgedItem.tier]),
-    ),
+    level: Math.max(forgedItem.level, Math.min(eq.level, GEAR_TIER_MAX_LEVEL[forgedItem.tier])),
   };
 
   if (eqMatches) {
@@ -720,10 +709,7 @@ export function mergeThreeInOneState(
     eq.uid !== save.pendingReforgePreview?.targetUid &&
     !(eq.tier >= 3 && Boolean(eq.setId))
   ) {
-    const archivedLevel = Math.max(
-      1,
-      forgedItem.level + eq.level - forgedWithSlotLevel.level,
-    );
+    const archivedLevel = Math.max(1, forgedItem.level + eq.level - forgedWithSlotLevel.level);
     forgedItem = forgedWithSlotLevel;
     nextEquippedSlot = forgedWithSlotLevel;
     nextInventory.unshift({ ...eq, level: archivedLevel });
@@ -1421,9 +1407,7 @@ export function openTreasureChestState(
       deltaStat: candidateStat - currentEqStat,
       autoSmelted: bonusSmeltCrystals > 0,
       smeltedReward:
-        bonusSmeltCrystals > 0
-          ? { gold: bonusSmeltGold, crystals: bonusSmeltCrystals }
-          : undefined,
+        bonusSmeltCrystals > 0 ? { gold: bonusSmeltGold, crystals: bonusSmeltCrystals } : undefined,
       nextSave,
     };
   }
@@ -1447,9 +1431,7 @@ export function openTreasureChestState(
     deltaStat: 0,
     autoSmelted: bonusSmeltCrystals > 0,
     smeltedReward:
-      bonusSmeltCrystals > 0
-        ? { gold: bonusSmeltGold, crystals: bonusSmeltCrystals }
-        : undefined,
+      bonusSmeltCrystals > 0 ? { gold: bonusSmeltGold, crystals: bonusSmeltCrystals } : undefined,
     nextSave,
   };
 }
@@ -1522,10 +1504,7 @@ export function claimStarMilestoneState(
   let nextEquipped = save.equipped;
 
   if (shouldAutoEquip) {
-    const archivedLevel = Math.max(
-      1,
-      dropped.level + currentEq.level - candidateAtSlotLevel.level,
-    );
+    const archivedLevel = Math.max(1, dropped.level + currentEq.level - candidateAtSlotLevel.level);
     const archivedOld: GearItemData = { ...currentEq, level: archivedLevel };
 
     if (nextInventory.length >= MAX_INVENTORY_CAPACITY) {

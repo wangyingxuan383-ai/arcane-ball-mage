@@ -1,5 +1,3 @@
-// Registers the expected-progression reference curve used by overgear normalization (战力压制).
-import '../core/balanceBots';
 import { create } from 'zustand';
 import { soundDirector } from '../audio/SoundDirector';
 import {

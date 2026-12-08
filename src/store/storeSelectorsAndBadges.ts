@@ -122,11 +122,7 @@ export function getTalentUpgradeCost(
 export function isParagonUnlocked(save: PersistentSave): boolean {
   if ((save.paragonLevel ?? 0) > 0) return true;
   if (save.unlockedChapter >= 50) return true;
-  if (
-    Object.values(save.mages ?? {}).some(
-      (m) => Boolean(m?.unlocked) && (m?.level ?? 1) >= 60,
-    )
-  ) {
+  if (Object.values(save.mages ?? {}).some((m) => Boolean(m?.unlocked) && (m?.level ?? 1) >= 60)) {
     return true;
   }
   return TALENT_META.every((meta) => (save.talents?.[meta.id] ?? 0) >= meta.maxLevel);
@@ -177,11 +173,7 @@ export function isWaveMilestoneChestClaimable(
   chapterId: number,
   slot: 1 | 2 | 3,
 ): boolean {
-  if (
-    !Number.isInteger(chapterId) ||
-    chapterId < 1 ||
-    chapterId > TOTAL_CAMPAIGN_CHAPTERS
-  ) {
+  if (!Number.isInteger(chapterId) || chapterId < 1 || chapterId > TOTAL_CAMPAIGN_CHAPTERS) {
     return false;
   }
   const chapterCfg = getChapterById(chapterId);
@@ -219,26 +211,16 @@ export function computePatrolRewardsForMinutes(
     return { gold: 0, crystals: 0, gearDropCount: 0 };
   }
   const ch = Math.max(1, Math.min(TOTAL_CAMPAIGN_CHAPTERS, Math.floor(unlockedChapter || 1)));
-  const goldPerHour = 220 + ch * 65;
+  // v6.2: patrol is a modest top-up, not the main income (a day of patrol ≈ one chapter clear)
+  const goldPerHour = 40 + ch * 12;
   const gold =
     clampedMin >= PATROL_MIN_CLAIM_MINUTES
       ? Math.max(15, Math.floor((goldPerHour * clampedMin) / 60))
       : Math.floor((goldPerHour * clampedMin) / 60);
-  const crystalsPerHour = 0.8 + Math.floor(ch / 15) * 0.4;
+  const crystalsPerHour = 0.25 + Math.floor(ch / 15) * 0.15;
   const crystals =
-    clampedMin >= 30
-      ? Math.max(1, Math.floor((crystalsPerHour * clampedMin) / 60))
-      : 0;
-  const gearDropCount =
-    clampedMin >= 720
-      ? 4
-      : clampedMin >= 360
-        ? 3
-        : clampedMin >= 180
-          ? 2
-          : clampedMin >= 60
-            ? 1
-            : 0;
+    clampedMin >= 30 ? Math.max(1, Math.floor((crystalsPerHour * clampedMin) / 60)) : 0;
+  const gearDropCount = clampedMin >= 720 ? 2 : clampedMin >= 180 ? 1 : 0;
   return { gold, crystals, gearDropCount };
 }
 
@@ -323,9 +305,7 @@ export function countMergeableTriplets(save: PersistentSave): number {
     const eq = save.equipped[slot];
     for (const tier of tiers) {
       let count =
-        eq.tier === tier &&
-        eq.uid !== pendingReforgeUid &&
-        !(tier === 4 && Boolean(eq.relicId))
+        eq.tier === tier && eq.uid !== pendingReforgeUid && !(tier === 4 && Boolean(eq.relicId))
           ? 1
           : 0;
       for (const inv of save.inventory) {
@@ -419,11 +399,7 @@ export function getTalentAndPetNotificationCount(save: PersistentSave): number {
     }
   }
 
-  return (
-    petActions +
-    (hasAffordableTalent || hasAffordableParagon ? 1 : 0) +
-    unlockableKeystones
-  );
+  return petActions + (hasAffordableTalent || hasAffordableParagon ? 1 : 0) + unlockableKeystones;
 }
 
 export function getMageNotificationCount(save: PersistentSave): number {

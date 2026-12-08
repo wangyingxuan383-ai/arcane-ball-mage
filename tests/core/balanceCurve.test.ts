@@ -440,27 +440,6 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
     };
   };
 
-  it('overgear normalization (战力压制): absorbs power beyond the frontier pace, never punishes farming or mage choice', () => {
-    // On-pace saves are untouched for every mage
-    for (const mageId of ['arcane_apprentice', 'frost_archmage', 'ember_pyromancer'] as const) {
-      const run = createCombatRun(20, buildExpectedSaveAtChapter(20, mageId), 'campaign', 7);
-      expect(run.enemyPowerHpScale).toBe(1);
-      expect(run.enemyPowerAtkScale).toBe(1);
-    }
-
-    // Pushing Ch.10 with Ch.20-level gear: enemies absorb most of the excess
-    const overgeared = { ...buildExpectedSaveAtChapter(20), unlockedChapter: 10 };
-    const pushRun = createCombatRun(10, overgeared, 'campaign', 7);
-    expect(pushRun.enemyPowerHpScale ?? 1).toBeGreaterThan(1.8);
-    expect(pushRun.enemyPowerAtkScale ?? 1).toBeGreaterThan(1.3);
-    const baseRun = createCombatRun(10, buildExpectedSaveAtChapter(10), 'campaign', 7);
-    expect(pushRun.monsters[0]!.maxHp).toBeGreaterThan(baseRun.monsters[0]!.maxHp * 1.8);
-
-    // Replaying an old chapter with frontier-appropriate gear stays easy (farming is not punished)
-    const farmRun = createCombatRun(5, buildExpectedSaveAtChapter(20), 'campaign', 7);
-    expect(farmRun.enemyPowerHpScale).toBe(1);
-    expect(farmRun.enemyPowerAtkScale).toBe(1);
-  });
   it('Ch.1 prologue: skilled play always wins, blind play mostly fails', async () => {
     const ch1 = await runBots(1);
     expect(ch1.look).toBe(1.0);

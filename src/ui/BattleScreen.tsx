@@ -862,24 +862,6 @@ export const BattleScreen: React.FC = () => {
               </button>
             )}
 
-            {(() => {
-              const overgear = Math.max(
-                activeRun.enemyPowerHpScale ?? 1,
-                activeRun.enemyPowerAtkScale ?? 1,
-              );
-              if (overgear < 1.1 || runRelics.length >= 2) return null;
-              return (
-                <span
-                  data-testid="battle-overgear-chip"
-                  title={`战力压制：你的养成超出本章标准，敌人生命 ×${(activeRun.enemyPowerHpScale ?? 1).toFixed(2)}、攻击 ×${(activeRun.enemyPowerAtkScale ?? 1).toFixed(2)}`}
-                  className="inline-flex min-h-[30px] shrink-0 items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#5b1d1d] to-[#2a0f12] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18]"
-                >
-                  <span className="sc-emoji text-[10px]">⚖️</span>
-                  <span className="sc-pill-stroke text-rose-200">压制×{overgear.toFixed(1)}</span>
-                </span>
-              );
-            })()}
-
             {modifierId !== 'none' && (
               <button
                 type="button"
