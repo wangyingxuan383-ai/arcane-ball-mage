@@ -1836,7 +1836,7 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
   if (save.activePetId !== null) {
     const activePet = save.activePetId ?? 'ice_dragon';
     const petLv = Math.max(1, Math.min(MAX_PET_LEVEL, save.unlockedPets?.[activePet] ?? 1));
-    const petLevelScale = 1 + (petLv - 1) * 0.05;
+    const petLevelScale = 1 + (petLv - 1) * 0.03;
 
     if (activePet === 'flame_fox') {
       atk = Math.round(atk * (1.14 * petLevelScale));
@@ -1850,10 +1850,10 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
     }
   }
 
-  // 巅峰星环等级加成（每级 +1.5% 攻血，上限 MAX_PARAGON_LEVEL=100）
+  // 巅峰星环等级加成（每级 +1% 攻血，上限 MAX_PARAGON_LEVEL=100）
   const paragonLv = Math.max(0, Math.min(MAX_PARAGON_LEVEL, Math.floor(save.paragonLevel ?? 0)));
   if (paragonLv > 0) {
-    const paragonMult = 1 + paragonLv * 0.015;
+    const paragonMult = 1 + paragonLv * 0.01;
     atk = Math.round(atk * paragonMult);
     maxHp = Math.round(maxHp * paragonMult);
   }

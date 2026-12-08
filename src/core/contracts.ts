@@ -624,6 +624,9 @@ export interface CombatRunState {
   volleyBounceMana?: number;
   /** Regular kills this wave that already granted full ult charge (tapers in crowded waves). */
   waveKillChargeCount?: number;
+  /** Overgear normalization (战力压制): enemy HP / ATK multipliers fixed at run start. */
+  enemyPowerHpScale?: number;
+  enemyPowerAtkScale?: number;
   launchQueue: BallKind[];
   launchAimDir: Vec2;
   launchTimerMs: number;

@@ -311,7 +311,7 @@ export const TalentAndPetSheet: React.FC = () => {
     triggerParagonBounce();
     showToast(
       'keystone',
-      `🌟 巅峰星盘 +${res.steps} 级（Lv.${res.newLevel}/${MAX_PARAGON_LEVEL} · 全攻击 & 全生命 +${Number((res.newLevel * 1.5).toFixed(1))}%）`,
+      `🌟 巅峰星盘 +${res.steps} 级（Lv.${res.newLevel}/${MAX_PARAGON_LEVEL} · 全攻击 & 全生命 +${res.newLevel}%）`,
     );
   };
 
@@ -332,7 +332,7 @@ export const TalentAndPetSheet: React.FC = () => {
   );
   const paragonUnlocked = isParagonUnlocked(save);
   const isParagonMax = paragonLevel >= MAX_PARAGON_LEVEL;
-  const paragonBonusPct = Number((paragonLevel * 1.5).toFixed(1));
+  const paragonBonusPct = paragonLevel;
   const paragonStep1Cost = getParagonUpgradeCost(paragonLevel);
   const canUpgradeParagon1 =
     paragonUnlocked &&
@@ -559,7 +559,7 @@ export const TalentAndPetSheet: React.FC = () => {
                     data-testid={`pet-passive-chip-${petId}`}
                     className="sc-pill-stroke w-full truncate whitespace-nowrap rounded-md border border-emerald-400/35 bg-black/45 px-1.5 py-0.5 text-[9px] leading-tight text-emerald-300"
                   >
-                    {renderEmojiSafeText(`${meta.passiveChip} · 每级+5%`)}
+                    {renderEmojiSafeText(`${meta.passiveChip} · 每级+3%`)}
                   </span>
                   <span
                     data-testid={`pet-growth-chip-${petId}`}
@@ -993,7 +993,7 @@ export const TalentAndPetSheet: React.FC = () => {
               全攻击 & 全生命 +{paragonBonusPct}%
             </span>
             <span className="sc-pill-stroke rounded-full bg-indigo-950/90 px-2 py-0.5 text-[9px] leading-none text-sky-200">
-              每级 +1.5%
+              每级 +1%
             </span>
           </div>
 

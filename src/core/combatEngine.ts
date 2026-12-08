@@ -21,6 +21,7 @@ import {
   stepSingleBallCCD,
 } from './engine/ballPhysicsAndCcd';
 import { triggerCompanionPetSupport } from './engine/damageAndMonsters';
+import { computeOvergearEnemyScales } from './engine/powerNormalization';
 import {
   applyTurnEndMageAndKeystoneEffects,
   computeIncomingThreat,
@@ -120,6 +121,8 @@ export function createCombatRun(
   const heroStats = computeHeroTotalStats(save);
   const safeSeed = (seed ?? (Date.now() >>> 0)) || 135792468;
   const loadout = deriveInitialRunLoadout(save, chapter, heroStats.maxHp);
+  const overgear =
+    mode === 'campaign' ? computeOvergearEnemyScales(save, chapter.id) : { hp: 1, atk: 1 };
 
   const state: CombatRunState = {
     seed: safeSeed,
@@ -202,6 +205,8 @@ export function createCombatRun(
     manaCharge: loadout.manaCharge,
     ballDeck: loadout.starterDeck,
     startingBallDeckSize: loadout.starterDeck.length,
+    enemyPowerHpScale: overgear.hp,
+    enemyPowerAtkScale: overgear.atk,
     launchQueue: [],
     launchAimDir: { x: 0, y: -1 },
     launchTimerMs: 0,
@@ -263,6 +268,7 @@ export function createDailyBountyCombatRun(
   const heroStats = computeHeroTotalStats(save);
   const safeSeed = (seedOverride ?? (Date.now() >>> 0)) || 135792468;
   const loadout = deriveInitialRunLoadout(save, bountyChapter, heroStats.maxHp);
+  const overgear = computeOvergearEnemyScales(save, anchorChId);
 
   const state: CombatRunState = {
     seed: safeSeed,
@@ -348,6 +354,8 @@ export function createDailyBountyCombatRun(
     manaCharge: loadout.manaCharge,
     ballDeck: loadout.starterDeck,
     startingBallDeckSize: loadout.starterDeck.length,
+    enemyPowerHpScale: overgear.hp,
+    enemyPowerAtkScale: overgear.atk,
     launchQueue: [],
     launchAimDir: { x: 0, y: -1 },
     launchTimerMs: 0,

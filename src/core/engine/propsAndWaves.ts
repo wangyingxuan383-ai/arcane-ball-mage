@@ -895,28 +895,43 @@ export function buildWaveBlueprint(
  */
 const ENEMY_HP_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [1, 1.0],
-  [2, 1.2],
-  [4, 1.3],
-  [8, 1.35],
-  [10, 1.05],
-  [15, 1.2],
+  [2, 1.35],
+  [4, 1.5],
+  [6, 1.5],
+  [8, 1.65],
+  [10, 1.25],
+  [15, 1.25],
   [20, 1.05],
-  [30, 0.95],
-  [50, 0.85],
-  [65, 1.15],
-  [75, 1.25],
-  [100, 1.08],
+  [25, 0.8],
+  [30, 0.75],
+  [50, 0.6],
+  [65, 0.76],
+  [75, 0.82],
+  [100, 0.68],
 ];
+// Derived so a typical enemy hit is the same share of the expected hero HP as in Ch.2 (no one-shots
+// mid-game); challenge comes from tankier enemies and sustained attrition instead.
 const ENEMY_ATK_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [1, 1.0],
-  [8, 1.0],
-  [10, 0.92],
-  [20, 0.9],
-  [30, 0.88],
-  [50, 1.0],
-  [65, 1.05],
-  [75, 1.1],
-  [100, 1.05],
+  [2, 1.04],
+  [3, 0.86],
+  [4, 0.77],
+  [5, 0.7],
+  [6, 0.67],
+  [8, 0.7],
+  [10, 0.61],
+  [12, 0.64],
+  [15, 0.7],
+  [20, 0.61],
+  [25, 0.54],
+  [30, 0.52],
+  [40, 0.62],
+  [50, 0.65],
+  [60, 0.78],
+  [65, 0.85],
+  [75, 0.86],
+  [85, 0.88],
+  [100, 0.87],
 ];
 
 function samplePiecewise(anchors: ReadonlyArray<readonly [number, number]>, x: number): number {
@@ -1190,8 +1205,10 @@ export function createMonsterFromSpec(
   const seq = counters.nextMonsterSeq++;
   const stats = computeMonsterStats(spec, wave, chapter, state.mode === 'endless_tower');
   const isElite = Boolean(spec.isElite);
-  const finalMaxHp = isElite ? Math.round(stats.maxHp * 1.45) : stats.maxHp;
-  const finalAtk = isElite ? Math.round(stats.atk * 1.18) : stats.atk;
+  const powerHp = state.enemyPowerHpScale ?? 1;
+  const powerAtk = state.enemyPowerAtkScale ?? 1;
+  const finalMaxHp = Math.round(stats.maxHp * powerHp * (isElite ? 1.45 : 1));
+  const finalAtk = Math.round(stats.atk * powerAtk * (isElite ? 1.18 : 1));
   const actionCd = spec.actionCd ?? stats.defaultActionCd;
   const affixes = spec.affixes && spec.affixes.length > 0 ? [...spec.affixes] : undefined;
 

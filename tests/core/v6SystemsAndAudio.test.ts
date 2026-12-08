@@ -459,7 +459,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     expect(runB.finalRngState).toBe(runA.finalRngState);
   });
 
-  it('4. Safe Forge, S-Relic Ascension & Paragon: previews keep/replace affixes, 1-step converts set, ascends T4 S-Relic to T5, and scales Paragon +1.5%/lv', () => {
+  it('4. Safe Forge, S-Relic Ascension & Paragon: previews keep/replace affixes, 1-step converts set, ascends T4 S-Relic to T5, and scales Paragon +1%/lv', () => {
     const save = createStarterSave();
     save.gold = 250_000;
     save.crystals = 600;
@@ -554,14 +554,14 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
       useGameStore.getState().save.inventory.some((i) => i.uid === 's_robe_dup_unlocked'),
     ).toBe(false);
 
-    // Paragon Constellation: +1.5% ATK & MaxHP per rank
+    // Paragon Constellation: +1% ATK & MaxHP per rank
     const baseStats = computeHeroTotalStats(useGameStore.getState().save);
     const paragonUp = useGameStore.getState().upgradeParagon(4);
     expect(paragonUp.ok).toBe(true);
     expect(paragonUp.newLevel).toBe(4);
     const boostedStats = computeHeroTotalStats(useGameStore.getState().save);
-    expect(boostedStats.atk).toBe(Math.round(baseStats.atk * (1 + 4 * 0.015)));
-    expect(boostedStats.maxHp).toBe(Math.round(baseStats.maxHp * (1 + 4 * 0.015)));
+    expect(boostedStats.atk).toBe(Math.round(baseStats.atk * (1 + 4 * 0.01)));
+    expect(boostedStats.maxHp).toBe(Math.round(baseStats.maxHp * (1 + 4 * 0.01)));
   });
 
   it('5. Wave Milestone Chests, 3★ Quick Sweep, 12h Offline Patrol & Daily Elemental Boss Bounty (5 waves, 1.45× counter, featured shards)', () => {

@@ -11,12 +11,7 @@ import {
   resolveArcaneEventChoice,
   stepCombatSimulation,
 } from '../core/combatEngine';
-import {
-  BOARD,
-  type BallKind,
-  type MageHeroId,
-  type WorldLootDrop,
-} from '../core/contracts';
+import { BOARD, type BallKind, type MageHeroId, type WorldLootDrop } from '../core/contracts';
 import { getHandcraftedWaveBlueprint } from '../core/handcraftedWaves';
 import {
   MAGE_HERO_META,
@@ -24,10 +19,7 @@ import {
   computeMageSchoolVsBossMultiplier,
   getDailyBountyById,
 } from '../core/mageArsenalCatalog';
-import {
-  DungeonStageRenderer,
-  type StageRendererBridge,
-} from '../render/DungeonStageRenderer';
+import { DungeonStageRenderer, type StageRendererBridge } from '../render/DungeonStageRenderer';
 import {
   countAffordableUpgrades,
   countMergeableTriplets,
@@ -206,9 +198,7 @@ export const BattleScreen: React.FC = () => {
 
       onAimStateChange: (isAiming) => {
         setIsAimingDrag(isAiming);
-        window.dispatchEvent(
-          new CustomEvent<boolean>('arcane-aim-change', { detail: isAiming }),
-        );
+        window.dispatchEvent(new CustomEvent<boolean>('arcane-aim-change', { detail: isAiming }));
       },
 
       onInspectBoardEntity: (entryId) => {
@@ -294,9 +284,7 @@ export const BattleScreen: React.FC = () => {
           } else if (ev.type === 'boss_break_shattered') {
             soundDirector.playElementalReaction('superconduct');
             soundDirector.playStarStamp(3);
-            const breakVulnPct = run.runRelics?.includes('relic_breaker_hammer')
-              ? '205%'
-              : '175%';
+            const breakVulnPct = run.runRelics?.includes('relic_breaker_hammer') ? '205%' : '175%';
             showBattleToast(`💥 星辰韧性击碎！首领破防瘫痪 · 承伤 ${breakVulnPct}！`);
           } else if (ev.type === 'boss_phase2_enrage') {
             showHugeWaveRibbon(
@@ -318,21 +306,15 @@ export const BattleScreen: React.FC = () => {
           const bossMonster = run.monsters.find((m) => m.isBoss || m.isMiniBoss);
           if (
             Boolean(bossMonster) ||
-            (!isEndless &&
-              (run.wave === run.maxWaves || run.wave === run.maxWaves - 2))
+            (!isEndless && (run.wave === run.maxWaves || run.wave === run.maxWaves - 2))
           ) {
             showHugeWaveRibbon(run.wave, run.maxWaves, isEndless, bossMonster?.name);
           }
         }
 
         // Mid-run checkpoint auto-save upon discrete turn/resource/phase changes in aiming/skill_picker
-        if (
-          run.heroHp > 0 &&
-          (run.phase === 'aiming' || run.phase === 'skill_picker')
-        ) {
-          const bossBreakKey = Math.floor(
-            run.monsters.find((m) => m.isBoss)?.breakGauge ?? -1,
-          );
+        if (run.heroHp > 0 && (run.phase === 'aiming' || run.phase === 'skill_picker')) {
+          const bossBreakKey = Math.floor(run.monsters.find((m) => m.isBoss)?.breakGauge ?? -1);
           const key = `${run.mode}_${run.chapterId}_${run.wave}_${run.turnsPlayed}_${run.phase}_${run.pendingLevelUps}_${Math.floor(run.manaCharge)}_${run.evadeCharges ?? 0}_${bossBreakKey}_${run.runRelics.length}_${run.pendingArcaneEvent?.eventId ?? 'none'}`;
           if (lastCheckpointKeyRef.current !== key) {
             lastCheckpointKeyRef.current = key;
@@ -362,11 +344,7 @@ export const BattleScreen: React.FC = () => {
       },
     };
 
-    const renderer = new DungeonStageRenderer(
-      host,
-      bridge,
-      useGameStore.getState().activeRun,
-    );
+    const renderer = new DungeonStageRenderer(host, bridge, useGameStore.getState().activeRun);
     const curSave = useGameStore.getState().save;
     const initLowVfx = Boolean(curSave.lowVfxMode);
     renderer.setLowVfxMode(initLowVfx);
@@ -477,8 +455,7 @@ export const BattleScreen: React.FC = () => {
     isBlueprintHintStillRelevant
       ? (handcraftedBlueprint?.hintText ?? null)
       : null;
-  const isCh1WaveHintUrgent =
-    activeRun.chapterId === 1 && turnsOnCurrentWave >= 2;
+  const isCh1WaveHintUrgent = activeRun.chapterId === 1 && turnsOnCurrentWave >= 2;
   const isBoardAimTutorialActive =
     activeRun.mode === 'campaign' &&
     activeRun.chapterId === 1 &&
@@ -490,9 +467,7 @@ export const BattleScreen: React.FC = () => {
       (save.tutorialStep === 'step2_bomb_bat' && activeRun.wave === 2) ||
       (save.tutorialStep === 'step3_sniper_warning' && activeRun.wave >= 3));
 
-  const unlockedMageCount = Object.values(save.mages ?? {}).filter(
-    (m) => m?.unlocked,
-  ).length;
+  const unlockedMageCount = Object.values(save.mages ?? {}).filter((m) => m?.unlocked).length;
   const showSchoolAffinity = save.unlockedChapter >= 4 || unlockedMageCount > 1;
   const liveBoss = activeRun.monsters.find((m) => m.isBoss || m.isMiniBoss) ?? null;
   const fallbackBossKind =
@@ -501,8 +476,7 @@ export const BattleScreen: React.FC = () => {
       : chapterCfg.bossKind;
   const targetBossKind = liveBoss ? liveBoss.kind : fallbackBossKind;
   const isSchoolCountering =
-    showSchoolAffinity &&
-    computeMageSchoolVsBossMultiplier(activeMageId, targetBossKind) > 1;
+    showSchoolAffinity && computeMageSchoolVsBossMultiplier(activeMageId, targetBossKind) > 1;
 
   const manaCharge = Math.max(0, Math.min(200, activeRun.manaCharge ?? 0));
   const manaReady =
@@ -518,17 +492,11 @@ export const BattleScreen: React.FC = () => {
   const hpMax = Math.max(1, activeRun.heroMaxHp);
   const currentHpPct = Math.max(0, Math.min(100, (activeRun.heroHp / hpMax) * 100));
   const predictedLoss = Math.min(activeRun.heroHp, threat.afterShieldHpLoss);
-  const safeHpPct = Math.max(
-    0,
-    Math.min(100, ((activeRun.heroHp - predictedLoss) / hpMax) * 100),
-  );
+  const safeHpPct = Math.max(0, Math.min(100, ((activeRun.heroHp - predictedLoss) / hpMax) * 100));
   const ghostThreatPct = Math.max(0, currentHpPct - safeHpPct);
   const shieldPct = Math.max(0, Math.min(100, (activeRun.heroShield / hpMax) * 100));
 
-  const xpPct = Math.max(
-    0,
-    Math.min(100, (activeRun.xp / Math.max(1, activeRun.xpToNext)) * 100),
-  );
+  const xpPct = Math.max(0, Math.min(100, (activeRun.xp / Math.max(1, activeRun.xpToNext)) * 100));
   const wavePct = isEndlessMode
     ? ((((activeRun.wave - 1) % 5) + 1) / 5) * 100
     : Math.max(0, Math.min(100, (activeRun.wave / Math.max(1, activeRun.maxWaves)) * 100));
@@ -544,10 +512,7 @@ export const BattleScreen: React.FC = () => {
         ? 1
         : 2;
   const specialBallIcons = allSpecialBallIcons.slice(0, maxVisibleSpecialIcons);
-  const extraSpecialBallCount = Math.max(
-    0,
-    allSpecialBallIcons.length - specialBallIcons.length,
-  );
+  const extraSpecialBallCount = Math.max(0, allSpecialBallIcons.length - specialBallIcons.length);
   const isUserFastSpeed = (activeRun.userSpeedScale ?? 1) >= 2;
   const hasTopTacticalChips =
     runRelics.length > 0 || showSchoolAffinity || modifierId !== 'none' || evadeCharges > 0;
@@ -630,8 +595,7 @@ export const BattleScreen: React.FC = () => {
     soundDirector.playStarStamp(2);
     applySkillChoice(activeRun, skillId);
     if (save.tutorialStep === 'step4_skill_pick') {
-      const hasGearAction =
-        countMergeableTriplets(save) > 0 || countAffordableUpgrades(save) > 0;
+      const hasGearAction = countMergeableTriplets(save) > 0 || countAffordableUpgrades(save) > 0;
       advanceTutorial(hasGearAction ? 'step5_gear_upgrade' : 'completed');
     }
     saveMidRunCheckpoint(activeRun);
@@ -640,8 +604,7 @@ export const BattleScreen: React.FC = () => {
 
   // Boss Break Gauge state for live Boss Break Feedback Banner
   const showBossBreakStrip =
-    liveBoss !== null &&
-    ((liveBoss.breakMax ?? 0) > 0 || (liveBoss.bossStunnedTurns ?? 0) > 0);
+    liveBoss !== null && ((liveBoss.breakMax ?? 0) > 0 || (liveBoss.bossStunnedTurns ?? 0) > 0);
   const bossBreakPct =
     liveBoss && (liveBoss.breakMax ?? 0) > 0
       ? Math.max(
@@ -753,9 +716,7 @@ export const BattleScreen: React.FC = () => {
             }`}
           >
             <CoinIcon size={17} />
-            <span className="sc-text-stroke text-xs text-amber-300">
-              {activeRun.goldCollected}
-            </span>
+            <span className="sc-text-stroke text-xs text-amber-300">{activeRun.goldCollected}</span>
             {(activeRun.crystalsCollected ?? 0) > 0 && (
               <>
                 <CrystalIcon size={14} />
@@ -901,6 +862,24 @@ export const BattleScreen: React.FC = () => {
               </button>
             )}
 
+            {(() => {
+              const overgear = Math.max(
+                activeRun.enemyPowerHpScale ?? 1,
+                activeRun.enemyPowerAtkScale ?? 1,
+              );
+              if (overgear < 1.1 || runRelics.length >= 2) return null;
+              return (
+                <span
+                  data-testid="battle-overgear-chip"
+                  title={`战力压制：你的养成超出本章标准，敌人生命 ×${(activeRun.enemyPowerHpScale ?? 1).toFixed(2)}、攻击 ×${(activeRun.enemyPowerAtkScale ?? 1).toFixed(2)}`}
+                  className="inline-flex min-h-[30px] shrink-0 items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#5b1d1d] to-[#2a0f12] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18]"
+                >
+                  <span className="sc-emoji text-[10px]">⚖️</span>
+                  <span className="sc-pill-stroke text-rose-200">压制×{overgear.toFixed(1)}</span>
+                </span>
+              );
+            })()}
+
             {modifierId !== 'none' && (
               <button
                 type="button"
@@ -1025,9 +1004,7 @@ export const BattleScreen: React.FC = () => {
         {activeRun.phase === 'shooting' && activeRun.combo >= 4 && (
           <div className="pointer-events-none absolute top-3 left-3 z-20 inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#f97316] to-[#facc15] px-3 py-0.5 shadow-md">
             <span className="sc-emoji text-sm">🔥</span>
-            <span className="sc-text-stroke text-sm text-white">
-              {activeRun.combo} 连击!
-            </span>
+            <span className="sc-text-stroke text-sm text-white">{activeRun.combo} 连击!</span>
           </div>
         )}
 
@@ -1144,18 +1121,14 @@ export const BattleScreen: React.FC = () => {
               {activeRun.heroShield > 0 && (
                 <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-600/90 px-2 py-0.5 text-[10px]">
                   <span className="sc-emoji text-[10px]">🛡️</span>
-                  <span className="sc-pill-stroke text-cyan-100">
-                    +{activeRun.heroShield}
-                  </span>
+                  <span className="sc-pill-stroke text-cyan-100">+{activeRun.heroShield}</span>
                 </span>
               )}
             </div>
 
             {threat.afterShieldHpLoss > 0 && (
               <span
-                data-testid={
-                  threat.isLethal ? 'lethal-threat-pill' : 'incoming-threat-pill'
-                }
+                data-testid={threat.isLethal ? 'lethal-threat-pill' : 'incoming-threat-pill'}
                 className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ${
                   threat.isLethal
                     ? 'animate-badge-pip border border-amber-200 bg-rose-600'
@@ -1193,17 +1166,13 @@ export const BattleScreen: React.FC = () => {
           >
             <div className="flex items-center gap-0.5 whitespace-nowrap">
               <span className="sc-emoji text-sm leading-none">🔮</span>
-              <span className="sc-text-stroke text-sm text-sky-200">
-                ×{effectiveBallCount}
-              </span>
+              <span className="sc-text-stroke text-sm text-sky-200">×{effectiveBallCount}</span>
               {effectiveChilledLoss > 0 && (
                 <span
                   data-testid="chilled-ball-tag"
                   className="inline-flex items-center whitespace-nowrap rounded-full border border-cyan-300/80 bg-sky-800/95 px-1 py-0.5 text-[9px] leading-none"
                 >
-                  <span className="sc-pill-stroke text-cyan-100">
-                    -{effectiveChilledLoss}
-                  </span>
+                  <span className="sc-pill-stroke text-cyan-100">-{effectiveChilledLoss}</span>
                 </span>
               )}
             </div>
@@ -1218,11 +1187,8 @@ export const BattleScreen: React.FC = () => {
                 <span className="sc-pill-stroke rounded bg-black/55 px-1 py-0.5 text-[9.5px] leading-none text-amber-200">
                   +{extraSpecialBallCount} 构筑▾
                 </span>
-              ) : showTacticalSteps &&
-                (effectiveChilledLoss > 0 || effectiveBallCount >= 10) ? (
-                <span className="sc-pill-stroke text-[10px] leading-none text-amber-200">
-                  ▾
-                </span>
+              ) : showTacticalSteps && (effectiveChilledLoss > 0 || effectiveBallCount >= 10) ? (
+                <span className="sc-pill-stroke text-[10px] leading-none text-amber-200">▾</span>
               ) : (
                 <span className="sc-pill-stroke text-[10.5px] leading-none text-amber-200">
                   构筑▾
@@ -1290,11 +1256,7 @@ export const BattleScreen: React.FC = () => {
               </span>
               <span
                 className={`max-w-full truncate text-[9px] font-black ${
-                  isOvercharged
-                    ? 'text-rose-100'
-                    : manaReady
-                      ? 'text-amber-200'
-                      : 'text-slate-300'
+                  isOvercharged ? 'text-rose-100' : manaReady ? 'text-amber-200' : 'text-slate-300'
                 }`}
               >
                 {isOvercharged ? (
@@ -1303,7 +1265,11 @@ export const BattleScreen: React.FC = () => {
                     <span>{showTacticalSteps ? '200%超载!' : '200%超载解放!'}</span>
                   </span>
                 ) : manaReady ? (
-                  showTacticalSteps ? '点击释放' : '奥义就绪 · 点击释放'
+                  showTacticalSteps ? (
+                    '点击释放'
+                  ) : (
+                    '奥义就绪 · 点击释放'
+                  )
                 ) : showTacticalSteps ? (
                   '满100%释放'
                 ) : (
