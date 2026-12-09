@@ -54,6 +54,7 @@ export const TutorialOverlay: React.FC = () => {
     () =>
       ALL_GEAR_SLOTS.find((slot) => {
         const piece = save.equipped[slot];
+        if (!piece) return false;
         return (
           piece.level < GEAR_TIER_MAX_LEVEL[piece.tier] &&
           save.gold >= getGearUpgradeCost(piece)

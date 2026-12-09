@@ -363,7 +363,8 @@ describe('Physics & Swept Rounded-Rect CCD Domain Suite', () => {
       (e) => e.type === 'monster_damaged' && e.monsterId === 'orc_f',
     );
     expect(drillOrcHit?.type === 'monster_damaged' && drillOrcHit.isShieldBlocked).toBe(false);
-    expect(drillOrcHit?.type === 'monster_damaged' && drillOrcHit.damage).toBe(115);
+    // v7.0: Starter T1 Staff carries inherent +6% elemDmgBonus on special balls -> Math.round(100 * 1.06 * 1.15) = 122
+    expect(drillOrcHit?.type === 'monster_damaged' && drillOrcHit.damage).toBe(122);
     expect(
       drillState.events.some((e) => e.type === 'monster_damaged' && e.monsterId === 'back_a'),
     ).toBe(true);
@@ -474,7 +475,8 @@ describe('Physics & Swept Rounded-Rect CCD Domain Suite', () => {
     const bossLanceHit = lance.events.find(
       (e) => e.type === 'monster_damaged' && e.monsterId === 'glb',
     );
-    expect(bossLanceHit?.type === 'monster_damaged' && bossLanceHit.damage).toBe(280);
+    // v7.0: starter T1 Staff +6% elemDmgBonus scales god_lance 2.8x boss hit -> Math.round(100 * 1.06 * 2.8) = 297
+    expect(bossLanceHit?.type === 'monster_damaged' && bossLanceHit.damage).toBe(297);
 
     const snSide = makeMonster({ id: 'sns', kind: 'slime', col: 4, row: 3, hp: 2000, maxHp: 2000 });
     runSingleBall('supernova', [

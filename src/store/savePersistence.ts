@@ -3,6 +3,7 @@ import { strFromU8, strToU8, unzlibSync, zlibSync } from 'fflate';
 import { ALL_PET_IDS, TALENT_META } from '../core/catalog';
 import { getStarterDiscoveredCodexIds } from '../core/codexCatalog';
 import {
+  type BoardPropKind,
   CURRENT_SAVE_VERSION,
   type DailyBountyPersistenceState,
   type DailyBountyTier,
@@ -47,7 +48,7 @@ export const SAVE_PERSIST_DEBOUNCE_MS = 150;
 export const DEFAULT_META_RNG_SEED = 0x6d2b79f5;
 
 const HARD_PITY_CAP = 50;
-const INITIAL_PATROL_BACKDATE_MS = 2 * 3600 * 1000;
+const INITIAL_PATROL_BACKDATE_MS = 0;
 
 const ALL_GEAR_SLOTS: readonly GearSlotId[] = [
   'staff',
@@ -67,11 +68,28 @@ const VALID_TUTORIAL_STEPS: readonly TutorialStepId[] = [
   'completed',
 ];
 
-const VALID_BOUNTY_TIERS: readonly DailyBountyTier[] = [1, 2, 3];
+const VALID_BOUNTY_TIERS: readonly DailyBountyTier[] = [1, 2, 3, 4];
 
-type SeenTabUnlockId = 'mages' | 'summon' | 'talents';
+type SeenTabUnlockId =
+  | 'mages'
+  | 'summon'
+  | 'talents'
+  | 'pets'
+  | 'bounty'
+  | 'relic_banner'
+  | 'forge'
+  | 'endless';
 
-const VALID_SEEN_TAB_UNLOCKS: readonly SeenTabUnlockId[] = ['mages', 'summon', 'talents'];
+const VALID_SEEN_TAB_UNLOCKS: readonly SeenTabUnlockId[] = [
+  'mages',
+  'summon',
+  'talents',
+  'pets',
+  'bounty',
+  'relic_banner',
+  'forge',
+  'endless',
+];
 
 const BASE64URL_ALPHABET =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -328,12 +346,12 @@ function sanitizeAffixes(rawAffixes: unknown): GearAffix[] | undefined {
 }
 
 export function enrichGearItemIfNeeded(item: GearItemData, seedHint?: number): GearItemData {
-  if (item.tier <= 1 && !item.relicId) {
-    return item;
-  }
   const seed = seedHint ?? hashUidString(item.uid);
   const relicMeta = item.relicId ? RELIC_GEAR_META[item.relicId] : undefined;
   const setId = item.setId ?? relicMeta?.defaultSetId ?? rollDeterministicSetId(seed);
+  if (item.tier <= 1 && !item.relicId) {
+    return item.setId === setId ? item : { ...item, setId };
+  }
   const affixes =
     Array.isArray(item.affixes) && item.affixes.length > 0
       ? item.affixes
@@ -343,6 +361,17 @@ export function enrichGearItemIfNeeded(item: GearItemData, seedHint?: number): G
     setId,
     affixes,
   };
+}
+
+function sanitizeGearPieceNullable(
+  rawPiece: unknown,
+  fallbackSlot: GearSlotId,
+  fallbackUid: string,
+): GearItemData | null {
+  if (rawPiece === null || rawPiece === undefined) {
+    return null;
+  }
+  return sanitizeGearPiece(rawPiece, fallbackSlot, fallbackUid);
 }
 
 function sanitizeGearPiece(
@@ -511,9 +540,9 @@ export function createDefaultStarterSave(): PersistentSave {
   const now = Date.now();
   const initialMetaRng = deriveDeterministicMetaRngSeed({
     updatedAt: now,
-    gold: 600,
-    gems: 260,
-    crystals: 6,
+    gold: 120,
+    gems: 50,
+    crystals: 0,
     unlockedChapter: 1,
     totalSummons: 0,
     pityCounter: 0,
@@ -523,9 +552,9 @@ export function createDefaultStarterSave(): PersistentSave {
     updatedAt: now,
     metaRngState: initialMetaRng,
     gachaRngState: deriveDefaultGachaRngSeed(initialMetaRng),
-    gold: 600,
-    gems: 260,
-    crystals: 6,
+    gold: 120,
+    gems: 50,
+    crystals: 0,
     unlockedChapter: 1,
     selectedChapter: 1,
     bestWaves: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
@@ -534,23 +563,32 @@ export function createDefaultStarterSave(): PersistentSave {
     claimedWaveChests: {},
     endlessBestWave: 0,
     equipped: {
-      staff: { uid: 'starter_eq_staff', slot: 'staff', tier: 1, level: 1 },
-      robe: { uid: 'starter_eq_robe', slot: 'robe', tier: 1, level: 1 },
-      ring: { uid: 'starter_eq_ring', slot: 'ring', tier: 1, level: 1 },
-      crown: { uid: 'starter_eq_crown', slot: 'crown', tier: 1, level: 1 },
-      bracer: { uid: 'starter_eq_bracer', slot: 'bracer', tier: 1, level: 1 },
-      boots: { uid: 'starter_eq_boots', slot: 'boots', tier: 1, level: 1 },
+      staff: enrichGearItemIfNeeded({
+        uid: 'starter_eq_staff',
+        slot: 'staff',
+        tier: 1,
+        level: 1,
+        setId: 'arcane_storm',
+      }),
+      robe: enrichGearItemIfNeeded({
+        uid: 'starter_eq_robe',
+        slot: 'robe',
+        tier: 1,
+        level: 1,
+        setId: 'frost_soul',
+      }),
+      ring: null,
+      crown: null,
+      bracer: null,
+      boots: null,
     },
-    inventory: [
-      { uid: 'starter_bag_staff_1', slot: 'staff', tier: 1, level: 1 },
-      { uid: 'starter_bag_staff_2', slot: 'staff', tier: 1, level: 1 },
-    ],
+    inventory: [],
     autoSmeltTier1WhenFull: false,
     relicAscendCores: 0,
     pendingReforgePreview: null,
-    activePetId: 'ice_dragon',
+    activePetId: null,
     unlockedPets: {
-      ice_dragon: 1,
+      ice_dragon: 0,
       flame_fox: 0,
       thunder_owl: 0,
       gold_slime: 0,
@@ -570,7 +608,7 @@ export function createDefaultStarterSave(): PersistentSave {
     paragonLevel: 0,
     activeMageId: 'arcane_apprentice',
     mages: buildDefaultMagesRecord(),
-    wishScrolls: 10,
+    wishScrolls: 0,
     astralEmbers: 0,
     pityCounter: 0,
     totalSummons: 0,
@@ -592,6 +630,7 @@ export function createDefaultStarterSave(): PersistentSave {
     discoveredCodexIds: [],
     claimedCodexIds: [],
     seenTabUnlocks: [],
+    seenBattleProps: [],
     ch1MasteryShown: false,
     tutorialStep: 'step1_drag_aim',
     soundMuted: false,
@@ -835,13 +874,13 @@ export function migrateV4ToV5(raw: Record<string, unknown>): PersistentSave {
       ? (raw.equipped as Record<string, unknown>)
       : {};
 
-  const equipped: Record<GearSlotId, GearItemData> = {
+  const equipped: Record<GearSlotId, GearItemData | null> = {
     staff: sanitizeGearPiece(rawEquipped.staff, 'staff', 'starter_eq_staff'),
     robe: sanitizeGearPiece(rawEquipped.robe, 'robe', 'starter_eq_robe'),
-    ring: sanitizeGearPiece(rawEquipped.ring, 'ring', 'starter_eq_ring'),
-    crown: sanitizeGearPiece(rawEquipped.crown, 'crown', 'starter_eq_crown'),
-    bracer: sanitizeGearPiece(rawEquipped.bracer, 'bracer', 'starter_eq_bracer'),
-    boots: sanitizeGearPiece(rawEquipped.boots, 'boots', 'starter_eq_boots'),
+    ring: sanitizeGearPieceNullable(rawEquipped.ring, 'ring', 'starter_eq_ring'),
+    crown: sanitizeGearPieceNullable(rawEquipped.crown, 'crown', 'starter_eq_crown'),
+    bracer: sanitizeGearPieceNullable(rawEquipped.bracer, 'bracer', 'starter_eq_bracer'),
+    boots: sanitizeGearPieceNullable(rawEquipped.boots, 'boots', 'starter_eq_boots'),
   };
 
   const rawInventory = Array.isArray(raw.inventory) ? raw.inventory : [];
@@ -861,11 +900,13 @@ export function migrateV4ToV5(raw: Record<string, unknown>): PersistentSave {
     raw.unlockedPets && typeof raw.unlockedPets === 'object'
       ? (raw.unlockedPets as Record<string, unknown>)
       : {};
+  const legacyDefaultIceDragon =
+    raw.activePetId === 'ice_dragon' || unlockedChapter >= 6 ? 1 : 0;
   const unlockedPets: Record<PetId, number> = {
     ice_dragon:
       typeof rawPets.ice_dragon === 'number' && Number.isFinite(rawPets.ice_dragon)
-        ? Math.max(1, Math.floor(rawPets.ice_dragon))
-        : 1,
+        ? Math.max(0, Math.floor(rawPets.ice_dragon))
+        : legacyDefaultIceDragon,
     flame_fox:
       typeof rawPets.flame_fox === 'number' && Number.isFinite(rawPets.flame_fox)
         ? Math.max(0, Math.floor(rawPets.flame_fox))
@@ -881,12 +922,16 @@ export function migrateV4ToV5(raw: Record<string, unknown>): PersistentSave {
   };
 
   const candidatePet = raw.activePetId;
-  const activePetId: PetId =
-    typeof candidatePet === 'string' &&
-    ALL_PET_IDS.includes(candidatePet as PetId) &&
-    (unlockedPets[candidatePet as PetId] ?? 0) >= 1
-      ? (candidatePet as PetId)
-      : 'ice_dragon';
+  const firstUnlockedPet =
+    ALL_PET_IDS.find((pid) => (unlockedPets[pid] ?? 0) >= 1) ?? null;
+  const activePetId: PetId | null =
+    candidatePet === null
+      ? null
+      : typeof candidatePet === 'string' &&
+          ALL_PET_IDS.includes(candidatePet as PetId) &&
+          (unlockedPets[candidatePet as PetId] ?? 0) >= 1
+        ? (candidatePet as PetId)
+        : firstUnlockedPet;
 
   const rawTalents =
     raw.talents && typeof raw.talents === 'object'
@@ -973,7 +1018,14 @@ export function migrateV4ToV5(raw: Record<string, unknown>): PersistentSave {
     }
     seenTabUnlocks = Array.from(seenSet);
   } else {
-    seenTabUnlocks = unlockedChapter >= 2 ? ['mages', 'summon', 'talents'] : [];
+    const inferred: SeenTabUnlockId[] = [];
+    if (unlockedChapter >= 3) inferred.push('mages');
+    if (unlockedChapter >= 4) inferred.push('summon');
+    if (unlockedChapter >= 5) inferred.push('talents');
+    if (unlockedChapter >= 6) inferred.push('pets', 'bounty');
+    if (unlockedChapter >= 8) inferred.push('relic_banner');
+    if (unlockedChapter >= 10) inferred.push('forge', 'endless');
+    seenTabUnlocks = inferred;
   }
 
   const ch1MasteryShown =
@@ -1149,13 +1201,29 @@ export function migrateV5ToV6(
       : 0;
 
   const sanitizedPendingReforge = sanitizePendingReforgePreview(source.pendingReforgePreview);
-  const normalizedEquipped: Record<GearSlotId, GearItemData> = {
-    staff: enrichGearItemIfNeeded(prev.equipped.staff),
-    robe: enrichGearItemIfNeeded(prev.equipped.robe),
-    ring: enrichGearItemIfNeeded(prev.equipped.ring),
-    crown: enrichGearItemIfNeeded(prev.equipped.crown),
-    bracer: enrichGearItemIfNeeded(prev.equipped.bracer),
-    boots: enrichGearItemIfNeeded(prev.equipped.boots),
+  const normalizedEquipped: Record<GearSlotId, GearItemData | null> = {
+    staff: prev.equipped.staff
+      ? enrichGearItemIfNeeded(prev.equipped.staff)
+      : enrichGearItemIfNeeded({
+          uid: 'starter_eq_staff',
+          slot: 'staff',
+          tier: 1,
+          level: 1,
+          setId: 'arcane_storm',
+        }),
+    robe: prev.equipped.robe
+      ? enrichGearItemIfNeeded(prev.equipped.robe)
+      : enrichGearItemIfNeeded({
+          uid: 'starter_eq_robe',
+          slot: 'robe',
+          tier: 1,
+          level: 1,
+          setId: 'frost_soul',
+        }),
+    ring: prev.equipped.ring ? enrichGearItemIfNeeded(prev.equipped.ring) : null,
+    crown: prev.equipped.crown ? enrichGearItemIfNeeded(prev.equipped.crown) : null,
+    bracer: prev.equipped.bracer ? enrichGearItemIfNeeded(prev.equipped.bracer) : null,
+    boots: prev.equipped.boots ? enrichGearItemIfNeeded(prev.equipped.boots) : null,
   };
 
   let normalizedInventory: GearItemData[] = Array.isArray(prev.inventory)
@@ -1195,7 +1263,7 @@ export function migrateV5ToV6(
   if (pendingReforgePreview) {
     const matchedTarget =
       Object.values(normalizedEquipped).find(
-        (it) => it.uid === pendingReforgePreview!.targetUid,
+        (it) => it !== null && it.uid === pendingReforgePreview!.targetUid,
       ) ??
       normalizedInventory.find((it) => it.uid === pendingReforgePreview!.targetUid);
     if (!matchedTarget || (matchedTarget.tier < 2 && !matchedTarget.relicId)) {
@@ -1209,6 +1277,15 @@ export function migrateV5ToV6(
   const dailyChestDayKey =
     typeof source.dailyChestDayKey === 'string' ? source.dailyChestDayKey : '';
   const dailyBountyState = sanitizeDailyBountyState(source.dailyBountyState);
+  const seenBattleProps: BoardPropKind[] = Array.isArray(source.seenBattleProps)
+    ? Array.from(
+        new Set(
+          source.seenBattleProps.filter(
+            (p): p is BoardPropKind => typeof p === 'string' && p.length > 0,
+          ),
+        ),
+      )
+    : [];
 
   const bgmMuted =
     typeof source.bgmMuted === 'boolean' ? source.bgmMuted : Boolean(prev.soundMuted);
@@ -1240,6 +1317,7 @@ export function migrateV5ToV6(
     sweepState,
     dailyChestDayKey,
     dailyBountyState,
+    seenBattleProps,
     soundMuted,
     bgmMuted,
     sfxMuted,
@@ -1579,6 +1657,7 @@ function stripTransientSaveFields(save: PersistentSave): PersistentSave {
     discoveredCodexIds: save.discoveredCodexIds ?? [],
     claimedCodexIds: save.claimedCodexIds ?? [],
     seenTabUnlocks: save.seenTabUnlocks ?? [],
+    seenBattleProps: save.seenBattleProps ?? [],
     ch1MasteryShown: Boolean(save.ch1MasteryShown),
     tutorialStep: save.tutorialStep,
     soundMuted: Boolean(save.soundMuted),

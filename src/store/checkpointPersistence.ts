@@ -31,7 +31,7 @@ const VALID_DAILY_BOUNTY_IDS: readonly DailyBountyBossId[] = [
   'bounty_astral_pharaoh',
 ];
 
-const VALID_DAILY_BOUNTY_TIERS: readonly DailyBountyTier[] = [1, 2, 3];
+const VALID_DAILY_BOUNTY_TIERS: readonly DailyBountyTier[] = [1, 2, 3, 4];
 
 export interface SerializedBall extends Omit<SimBall, 'piercedIds'> {
   piercedIds: string[];
@@ -150,6 +150,19 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
           tempFrostEnchant: b.tempFrostEnchant ? true : undefined,
           tempFireEnchant: b.tempFireEnchant ? true : undefined,
           gravityRedirected: b.gravityRedirected ? true : undefined,
+          gravityPulseBounces:
+            typeof b.gravityPulseBounces === 'number' &&
+            Number.isFinite(b.gravityPulseBounces) &&
+            b.gravityPulseBounces > 0
+              ? Math.floor(b.gravityPulseBounces)
+              : undefined,
+          flightTimeMs:
+            typeof b.flightTimeMs === 'number' &&
+            Number.isFinite(b.flightTimeMs) &&
+            b.flightTimeMs > 0
+              ? b.flightTimeMs
+              : undefined,
+          windwalkerBoosted: b.windwalkerBoosted ? true : undefined,
         }))
       : [];
 
@@ -163,24 +176,19 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
         : 'arcane_apprentice';
 
     const rawSetCounts = parsed.activeSetCounts as Partial<Record<GearSetId, unknown>> | undefined;
+    const readSetCount = (k: GearSetId) =>
+      typeof rawSetCounts?.[k] === 'number' && Number.isFinite(rawSetCounts[k])
+        ? (rawSetCounts[k] as number)
+        : 0;
     const activeSetCounts: Record<GearSetId, number> = {
-      frost_soul:
-        typeof rawSetCounts?.frost_soul === 'number' && Number.isFinite(rawSetCounts.frost_soul)
-          ? rawSetCounts.frost_soul
-          : 0,
-      inferno_core:
-        typeof rawSetCounts?.inferno_core === 'number' && Number.isFinite(rawSetCounts.inferno_core)
-          ? rawSetCounts.inferno_core
-          : 0,
-      arcane_storm:
-        typeof rawSetCounts?.arcane_storm === 'number' && Number.isFinite(rawSetCounts.arcane_storm)
-          ? rawSetCounts.arcane_storm
-          : 0,
-      shadow_stalker:
-        typeof rawSetCounts?.shadow_stalker === 'number' &&
-        Number.isFinite(rawSetCounts.shadow_stalker)
-          ? rawSetCounts.shadow_stalker
-          : 0,
+      frost_soul: readSetCount('frost_soul'),
+      inferno_core: readSetCount('inferno_core'),
+      arcane_storm: readSetCount('arcane_storm'),
+      shadow_stalker: readSetCount('shadow_stalker'),
+      radiant_aegis: readSetCount('radiant_aegis'),
+      titan_breaker: readSetCount('titan_breaker'),
+      chrono_weaver: readSetCount('chrono_weaver'),
+      verdant_pact: readSetCount('verdant_pact'),
     };
 
     const activeRelicGearIds: RelicGearId[] = Array.isArray(parsed.activeRelicGearIds)
@@ -197,13 +205,13 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
       : [];
 
     const resolvedActivePetId: PetId | null =
-      parsed.activePetId === undefined
-        ? 'ice_dragon'
-        : parsed.activePetId === null
-          ? null
+      parsed.activePetId === null
+        ? null
+        : parsed.activePetId === undefined
+          ? (typeof parsed.petLevel === 'number' && parsed.petLevel <= 0 ? null : 'ice_dragon')
           : ALL_PET_IDS.includes(parsed.activePetId)
             ? parsed.activePetId
-            : 'ice_dragon';
+            : null;
 
     const resolvedMode: BattleMode =
       parsed.mode === 'daily_bounty' ||
@@ -260,6 +268,43 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
       dailyBountyId,
       dailyBountyTier,
       dailyBountyDayKey,
+      dailyBountyPowerMult:
+        typeof parsed.dailyBountyPowerMult === 'number' &&
+        Number.isFinite(parsed.dailyBountyPowerMult)
+          ? parsed.dailyBountyPowerMult
+          : undefined,
+      dailyBountyChapterAnchor:
+        typeof parsed.dailyBountyChapterAnchor === 'number' &&
+        Number.isFinite(parsed.dailyBountyChapterAnchor)
+          ? Math.max(1, Math.floor(parsed.dailyBountyChapterAnchor))
+          : undefined,
+      gearArmorReduction:
+        typeof parsed.gearArmorReduction === 'number' &&
+        Number.isFinite(parsed.gearArmorReduction)
+          ? parsed.gearArmorReduction
+          : 0,
+      gearElemDmgBonus:
+        typeof parsed.gearElemDmgBonus === 'number' && Number.isFinite(parsed.gearElemDmgBonus)
+          ? parsed.gearElemDmgBonus
+          : 0,
+      gearCritDmgBonus:
+        typeof parsed.gearCritDmgBonus === 'number' && Number.isFinite(parsed.gearCritDmgBonus)
+          ? parsed.gearCritDmgBonus
+          : 0,
+      extraWaveTacticalSteps:
+        typeof parsed.extraWaveTacticalSteps === 'number' &&
+        Number.isFinite(parsed.extraWaveTacticalSteps)
+          ? Math.max(0, Math.floor(parsed.extraWaveTacticalSteps))
+          : 0,
+      ballTiers:
+        parsed.ballTiers && typeof parsed.ballTiers === 'object' ? { ...parsed.ballTiers } : {},
+      verdantThornTurn: Boolean(parsed.verdantThornTurn),
+      chronoFreeStepUsedWave:
+        typeof parsed.chronoFreeStepUsedWave === 'number' &&
+        Number.isFinite(parsed.chronoFreeStepUsedWave)
+          ? Math.floor(parsed.chronoFreeStepUsedWave)
+          : undefined,
+      windwalkerStepCritPrimed: Boolean(parsed.windwalkerStepCritPrimed),
       realmId: parsed.realmId ?? chapterCfg.realmId,
       modifierId: parsed.modifierId ?? chapterCfg.modifierId,
       maxWaves: parsed.maxWaves ?? chapterCfg.maxWaves,

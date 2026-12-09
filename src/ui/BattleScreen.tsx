@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
 import { BALL_META, MODIFIER_META, getChapterById } from '../core/catalog';
+import { CODEX_ENTRY_MAP } from '../core/codexCatalog';
 import {
   applySkillChoice,
   castActiveMageNova,
@@ -11,7 +12,13 @@ import {
   resolveArcaneEventChoice,
   stepCombatSimulation,
 } from '../core/combatEngine';
-import { BOARD, type BallKind, type MageHeroId, type WorldLootDrop } from '../core/contracts';
+import {
+  BOARD,
+  type BallKind,
+  type BoardPropKind,
+  type MageHeroId,
+  type WorldLootDrop,
+} from '../core/contracts';
 import { getHandcraftedWaveBlueprint } from '../core/handcraftedWaves';
 import {
   MAGE_HERO_META,
@@ -90,6 +97,7 @@ export const BattleScreen: React.FC = () => {
   const openCodex = useGameStore((s) => s.openCodex);
   const openSettings = useGameStore((s) => s.openSettings);
   const openQuickInspect = useGameStore((s) => s.openQuickInspect);
+  const markBattlePropSeen = useGameStore((s) => s.markBattlePropSeen);
   const codexOpen = useGameStore((s) => s.codexOpen);
   const settingsOpen = useGameStore((s) => s.settingsOpen);
   const quickInspectEntryId = useGameStore((s) => s.quickInspectEntryId);
@@ -103,6 +111,13 @@ export const BattleScreen: React.FC = () => {
   const [isDeckDrawerOpen, setIsDeckDrawerOpen] = useState(false);
   const [ultCutIn, setUltCutIn] = useState<UltimateCutInBannerState | null>(null);
   const [battleToast, setBattleToast] = useState<string | null>(null);
+  const [firstPropBanner, setFirstPropBanner] = useState<{
+    id: number;
+    entryId: string;
+    icon: string;
+    title: string;
+    summary: string;
+  } | null>(null);
 
   const [xpPulse, setXpPulse] = useState(false);
   const [goldPulse, setGoldPulse] = useState(false);
@@ -130,6 +145,7 @@ export const BattleScreen: React.FC = () => {
   const bannerTimerRef = useRef<number | null>(null);
   const ultCutInTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const firstPropTimerRef = useRef<number | null>(null);
 
   const showBattleToast = (msg: string) => {
     setBattleToast(msg);
@@ -145,11 +161,47 @@ export const BattleScreen: React.FC = () => {
     setIsDeckDrawerOpen(false);
     setUltCutIn(null);
     setWaveBanner(null);
+    setFirstPropBanner(null);
     setIsAimingDrag(false);
     lastCheckpointKeyRef.current = '';
     lastBannerWaveRef.current = 0;
     waveTurnStartRef.current = { waveKey: '', startTurns: 0 };
   }, [runInstanceId]);
+
+  // First-Encounter Prop Non-Blocking 4.5s Clickable Banner Toast
+  const alivePropKindsKey = activeRun
+    ? activeRun.props
+        .filter((p) => p.hp > 0)
+        .map((p) => (p.kind === 'portal_out' ? 'portal_in' : p.kind))
+        .sort()
+        .join(',')
+    : '';
+  useEffect(() => {
+    if (!activeRun || activeRun.phase !== 'aiming' || !alivePropKindsKey) return;
+    const seen = new Set<BoardPropKind>(save.seenBattleProps ?? []);
+    const kinds = alivePropKindsKey.split(',') as BoardPropKind[];
+    const unseen = kinds.find((k) => Boolean(k) && !seen.has(k));
+    if (!unseen) return;
+
+    const entryId = `prop:${unseen}`;
+    const entry = CODEX_ENTRY_MAP.get(entryId);
+    markBattlePropSeen(unseen);
+    if (!entry) return;
+
+    setFirstPropBanner({
+      id: Date.now(),
+      entryId,
+      icon: entry.icon,
+      title: entry.title,
+      summary: entry.subtitle,
+    });
+    if (firstPropTimerRef.current !== null) {
+      window.clearTimeout(firstPropTimerRef.current);
+    }
+    firstPropTimerRef.current = window.setTimeout(() => {
+      setFirstPropBanner(null);
+    }, 4500);
+  }, [activeRun?.phase, alivePropKindsKey, markBattlePropSeen, save.seenBattleProps]);
 
   const showHugeWaveRibbon = (
     wave: number,
@@ -294,6 +346,11 @@ export const BattleScreen: React.FC = () => {
               ev.bossName,
               `${ev.bossName} · 二阶段狂怒变招!`,
             );
+          } else if (ev.type === 'boss_slam_dodged') {
+            showBattleToast('⚡ 闪避首领重击！仅受 25% 震地余震！');
+          } else if (ev.type === 'boss_skill_cast') {
+            soundDirector.playWarningSiren();
+            showBattleToast(`👑 首领绝技：${ev.skillLabel}`);
           } else if (ev.type === 'relic_obtained') {
             const rl = RUN_RELIC_META[ev.relicId];
             if (rl) {
@@ -361,6 +418,7 @@ export const BattleScreen: React.FC = () => {
       if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
       if (ultCutInTimerRef.current !== null) window.clearTimeout(ultCutInTimerRef.current);
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (firstPropTimerRef.current !== null) window.clearTimeout(firstPropTimerRef.current);
       renderer.destroy();
       rendererRef.current = null;
     };
@@ -982,6 +1040,36 @@ export const BattleScreen: React.FC = () => {
           className="relative z-10 flex h-full w-full items-center justify-center overflow-hidden"
         />
 
+        {/* First-Encounter Prop 4.5s Non-Blocking Clickable Banner Toast (Tap -> QuickInspect) */}
+        {firstPropBanner && !ultCutIn && !waveBanner && (
+          <button
+            key={firstPropBanner.id}
+            type="button"
+            data-testid="first-prop-banner-toast"
+            onClick={() => {
+              soundDirector.playButtonUp();
+              setFirstPropBanner(null);
+              openQuickInspect(firstPropBanner.entryId);
+            }}
+            className="animate-ribbon-slam absolute inset-x-3 top-2.5 z-30 flex min-h-[44px] cursor-pointer items-center justify-between gap-2 rounded-2xl border-2 border-cyan-300/85 bg-[#0f172e]/95 px-3 py-1.5 text-left shadow-[0_8px_22px_rgba(0,0,0,0.85)] active:scale-97"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="sc-emoji shrink-0 text-lg">{firstPropBanner.icon}</span>
+              <div className="flex min-w-0 flex-col leading-tight">
+                <span className="sc-pill-stroke truncate text-xs text-amber-200">
+                  初遇机关 · {firstPropBanner.title}
+                </span>
+                <span className="truncate text-[10px] font-bold text-cyan-100">
+                  {renderEmojiSafeText(firstPropBanner.summary)}
+                </span>
+              </div>
+            </div>
+            <span className="sc-pill-stroke shrink-0 whitespace-nowrap rounded-full border border-sky-300/70 bg-sky-800/90 px-2 py-0.5 text-[9.5px] text-white">
+              详情 ?
+            </span>
+          </button>
+        )}
+
         {/* Combo Counter Badge */}
         {activeRun.phase === 'shooting' && activeRun.combo >= 4 && (
           <div className="pointer-events-none absolute top-3 left-3 z-20 inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#f97316] to-[#facc15] px-3 py-0.5 shadow-md">
@@ -1306,6 +1394,8 @@ export const BattleScreen: React.FC = () => {
         pendingLevelUps={pendingLevelUps}
         runInstanceId={runInstanceId}
         ownedSkills={activeRun.ownedSkills}
+        ballDeck={activeRun.ballDeck}
+        ballTiers={activeRun.ballTiers}
         skillChoices={activeRun.skillChoices}
         onApplySkill={handlePickSkill}
         onInspectEntry={openQuickInspect}

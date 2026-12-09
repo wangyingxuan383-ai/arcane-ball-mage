@@ -30,6 +30,11 @@ import {
   computeMageLevelUpCost,
   getLocalDayKey,
 } from '../core/mageArsenalCatalog';
+import {
+  isGearUpgradeUnlocked,
+  isKeystonesUnlocked,
+  isPetsUnlocked,
+} from './progressionGates';
 import { buildDefaultMagesRecord } from './savePersistence';
 
 export const CHEST_GEM_COST = 25;
@@ -40,6 +45,17 @@ export const REFORGE_GOLD_COST = 120;
 export const REFORGE_CRYSTAL_COST = 2;
 export const SET_CONVERT_GOLD_COST = 150;
 export const SET_CONVERT_CRYSTAL_COST = 2;
+// S-Relic Ascension: Route A (3-in-1 S-Relics, 1 Core substitutes 1 S-Relic) vs Route B (Double Normal Fodders = 4 + Materials)
+export const RELIC_ASCEND_RELIC_MERGE_FODDER_COUNT = 2;
+export const RELIC_ASCEND_NORMAL_FODDER_COUNT = 4;
+export const RELIC_ASCEND_T3_MERGE_GOLD_COST = 300;
+export const RELIC_ASCEND_T3_MERGE_CRYSTAL_COST = 4;
+export const RELIC_ASCEND_T4_MERGE_GOLD_COST = 600;
+export const RELIC_ASCEND_T4_MERGE_CRYSTAL_COST = 8;
+export const RELIC_ASCEND_T3_NORMAL_GOLD_COST = 800;
+export const RELIC_ASCEND_T3_NORMAL_CRYSTAL_COST = 12;
+export const RELIC_ASCEND_T4_NORMAL_GOLD_COST = 1600;
+export const RELIC_ASCEND_T4_NORMAL_CRYSTAL_COST = 24;
 
 export const PATROL_MAX_MINUTES = 720;
 export const PATROL_MIN_CLAIM_MINUTES = 5;
@@ -229,7 +245,7 @@ export function computePatrolRewardPreview(
   nowMs?: number,
 ): PatrolRewardPreview {
   const now = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
-  const fallbackLastClaim = now - 2 * 3600 * 1000;
+  const fallbackLastClaim = now;
   const lastClaim = save.patrolState?.lastClaimAtMs ?? fallbackLastClaim;
   const rawMinutes = Math.floor(Math.max(0, now - lastClaim) / 60_000);
   const elapsedMinutes = Math.max(0, Math.min(PATROL_MAX_MINUTES, rawMinutes));
@@ -266,8 +282,9 @@ export function getBatchSmeltableItems(
   if (keepMergeable) {
     for (const slot of ALL_GEAR_SLOTS) {
       const eq = save.equipped[slot];
+      if (!eq) continue;
       if (eq.uid === pendingReforgeUid) continue;
-      if (eq.tier === 4 && eq.relicId) continue;
+      if (eq.relicId) continue;
       const key = `${slot}:${eq.tier}`;
       freq.set(key, (freq.get(key) ?? 0) + 1);
     }
@@ -283,6 +300,9 @@ export function getBatchSmeltableItems(
     if (it.locked || it.relicId || it.uid === pendingReforgeUid) return false;
     if (it.tier > maxTier) return false;
     const eq = save.equipped[it.slot];
+    if (!eq) {
+      return false;
+    }
     const inheritedCandidate: GearItemData = {
       ...it,
       level: Math.max(it.level, Math.min(eq.level, GEAR_TIER_MAX_LEVEL[it.tier])),
@@ -305,9 +325,7 @@ export function countMergeableTriplets(save: PersistentSave): number {
     const eq = save.equipped[slot];
     for (const tier of tiers) {
       let count =
-        eq.tier === tier && eq.uid !== pendingReforgeUid && !(tier === 4 && Boolean(eq.relicId))
-          ? 1
-          : 0;
+        eq && eq.tier === tier && eq.uid !== pendingReforgeUid && !eq.relicId ? 1 : 0;
       for (const inv of save.inventory) {
         if (
           !inv.locked &&
@@ -326,9 +344,11 @@ export function countMergeableTriplets(save: PersistentSave): number {
 }
 
 export function countAffordableUpgrades(save: PersistentSave): number {
+  if (!isGearUpgradeUnlocked(save)) return 0;
   let count = 0;
   for (const slot of ALL_GEAR_SLOTS) {
     const piece = save.equipped[slot];
+    if (!piece) continue;
     if (piece.level >= GEAR_TIER_MAX_LEVEL[piece.tier]) continue;
     if (save.gold >= getGearUpgradeCost(piece)) {
       count += 1;
@@ -345,22 +365,29 @@ export function getGearNotificationCount(save: PersistentSave): number {
   const merges = countMergeableTriplets(save);
   const upgrades = countAffordableUpgrades(save);
   const fullAlert = save.inventory.length >= MAX_INVENTORY_CAPACITY ? 1 : 0;
-  return merges + (upgrades > 0 ? 1 : 0) + fullAlert;
+  const hasEmptySlotFill = ALL_GEAR_SLOTS.some(
+    (slot) => !save.equipped[slot] && save.inventory.some((it) => it.slot === slot),
+  )
+    ? 1
+    : 0;
+  return merges + (upgrades > 0 ? 1 : 0) + fullAlert + hasEmptySlotFill;
 }
 
 export function getTalentAndPetNotificationCount(save: PersistentSave): number {
   let petActions = 0;
-  for (const pid of ALL_PET_IDS) {
-    const lv = save.unlockedPets?.[pid] ?? 0;
-    const meta = PET_META[pid];
-    if (lv <= 0) {
-      if (save.unlockedChapter >= meta.unlockChapter) {
-        petActions += 1;
-      }
-    } else if (lv < MAX_PET_LEVEL) {
-      const { costGold, costCrystals } = getPetUpgradeCost(lv);
-      if (save.gold >= costGold && save.crystals >= costCrystals) {
-        petActions += 1;
+  if (isPetsUnlocked(save)) {
+    for (const pid of ALL_PET_IDS) {
+      const lv = save.unlockedPets?.[pid] ?? 0;
+      const meta = PET_META[pid];
+      if (lv <= 0) {
+        if (save.unlockedChapter >= meta.unlockChapter) {
+          petActions += 1;
+        }
+      } else if (lv < MAX_PET_LEVEL) {
+        const { costGold, costCrystals } = getPetUpgradeCost(lv);
+        if (save.gold >= costGold && save.crystals >= costCrystals) {
+          petActions += 1;
+        }
       }
     }
   }
@@ -388,14 +415,16 @@ export function getTalentAndPetNotificationCount(save: PersistentSave): number {
   }
 
   let unlockableKeystones = 0;
-  const unlockedKs = save.unlockedKeystones ?? [];
-  for (const br of TALENT_BRANCH_META) {
-    if (unlockedKs.includes(br.keystoneId)) continue;
-    if (
-      getBranchTotalLevels(save, br.nodeIds) >= br.unlockTotalLevels &&
-      save.crystals >= br.unlockCrystals
-    ) {
-      unlockableKeystones += 1;
+  if (isKeystonesUnlocked(save)) {
+    const unlockedKs = save.unlockedKeystones ?? [];
+    for (const br of TALENT_BRANCH_META) {
+      if (unlockedKs.includes(br.keystoneId)) continue;
+      if (
+        getBranchTotalLevels(save, br.nodeIds) >= br.unlockTotalLevels &&
+        save.crystals >= br.unlockCrystals
+      ) {
+        unlockableKeystones += 1;
+      }
     }
   }
 

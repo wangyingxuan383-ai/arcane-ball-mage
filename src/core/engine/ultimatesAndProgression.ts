@@ -42,6 +42,18 @@ import {
 
 export { buildDeterministicArcaneEvent };
 
+/** Base special ball kinds converted from normal balls and leveled Lv.1->Lv.3. */
+const BASE_CONVERTIBLE_SPECIAL_BALLS: ReadonlySet<BallKind> = new Set([
+  'lightning',
+  'fire',
+  'ice',
+  'split',
+  'laser_h',
+  'laser_v',
+  'drill',
+  'blackhole',
+  'sniper',
+]);
 /** Extra-ball cards stop being offered once the deck has grown this many balls over its starting size. */
 const MAX_EXTRA_BALL_DECK_GROWTH = 6;
 /** Big multi-ball cards can only be picked once per run. */
@@ -140,6 +152,10 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
       continue;
     }
 
+    if (s.ballGrant && !s.isAwakeningCombo && BASE_CONVERTIBLE_SPECIAL_BALLS.has(s.ballGrant)) {
+      const currentTier = state.ballTiers?.[s.ballGrant] ?? (state.ballDeck.includes(s.ballGrant) ? 1 : 0);
+      if (currentTier >= 3) continue;
+    }
     if (s.enableDeathBlast && state.hasDeathBlast) continue;
     if (s.enableTurnShield && ((state.ownedSkills[s.id] ?? 0) >= 1 || (state.turnShieldRatio ?? 0) >= 0.24)) continue;
     if (s.vampireComboHeal && (state.vampireHealStacks ?? 0) >= MAX_VAMPIRE_HEAL_STACKS) continue;
@@ -189,7 +205,19 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
   }
 
   if (def.ballGrant) {
-    state.ballDeck.push(def.ballGrant);
+    if (!def.isAwakeningCombo && BASE_CONVERTIBLE_SPECIAL_BALLS.has(def.ballGrant)) {
+      if (!state.ballTiers) state.ballTiers = {};
+      const prevTier = state.ballTiers[def.ballGrant] ?? (state.ballDeck.includes(def.ballGrant) ? 1 : 0);
+      state.ballTiers[def.ballGrant] = Math.min(3, prevTier + 1);
+      const normalIdx = state.ballDeck.indexOf('normal');
+      if (normalIdx !== -1) {
+        state.ballDeck[normalIdx] = def.ballGrant;
+      } else if (!state.ballDeck.includes(def.ballGrant)) {
+        state.ballDeck.push(def.ballGrant);
+      }
+    } else {
+      state.ballDeck.push(def.ballGrant);
+    }
   }
   if (def.extraBalls && def.extraBalls > 0) {
     for (let i = 0; i < def.extraBalls; i += 1) {
@@ -246,6 +274,7 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
   }
 
   if (totalHealed > 0 || shieldGained > 0) {
+    state.verdantThornTurn = true;
     state.events.push({
       type: 'hero_healed',
       amount: totalHealed,
@@ -707,6 +736,7 @@ function healHeroAndShieldFromEvent(
     state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGain);
   }
   if (actualHeal > 0 || shieldGain > 0) {
+    state.verdantThornTurn = true;
     state.events.push({
       type: 'hero_healed',
       amount: actualHeal,

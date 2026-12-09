@@ -93,10 +93,10 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
     });
   });
 
-  it('preserves Ellen Lv.1 ★1 starter baseline (100 ATK / 1000 HP / 6 balls), ★1->★5 awakenings, and all 6 200% Overcharge Ultimates', () => {
+  it('preserves Ellen Lv.1 ★1 starter baseline (100 ATK / 1000 HP / 5 pure normal balls), ★1->★5 awakenings, and all 6 200% Overcharge Ultimates', () => {
     const starter = useGameStore.getState().save;
     expect(computeHeroTotalStats(starter)).toEqual({ atk: 100, maxHp: 1000 });
-    expect(starter.wishScrolls).toBe(10);
+    expect(starter.wishScrolls).toBe(0);
     expect(starter.activeMageId).toBe('arcane_apprentice');
     expect(starter.mages?.arcane_apprentice).toMatchObject({
       unlocked: true,
@@ -105,8 +105,8 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
     });
 
     const ch1Run = createCombatRun(1, starter);
-    expect(ch1Run.ballDeck).toEqual(['normal', 'normal', 'normal', 'normal', 'lightning', 'fire']);
-    expect(ch1Run.ballDeck).toHaveLength(6);
+    expect(ch1Run.ballDeck).toEqual(['normal', 'normal', 'normal', 'normal', 'normal']);
+    expect(ch1Run.ballDeck).toHaveLength(5);
 
     // Unlock Frost Archmage with shards, level up, and awaken all the way ★1 -> ★5
     const totalShardsFor5Stars =
@@ -197,6 +197,13 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
   });
 
   it('executes 10-pull ★4+ guarantee, mixed scroll+gem pulls, 50-pull ★5 hard pity, and all Ember Exchange Shop rewards', () => {
+    useGameStore.setState((s) => ({
+      save: {
+        ...s.save,
+        unlockedChapter: 10,
+        wishScrolls: 10,
+      },
+    }));
     expect(getSummonNotificationCount(useGameStore.getState().save)).toBe(10);
 
     // 10-pull with 10 starter Wish Scrolls spends 0 gems and guarantees >= 1 ★4+ item
@@ -284,6 +291,9 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
 
     const unlockFox = useGameStore.getState().unlockOrUpgradePet('flame_fox');
     expect(unlockFox).toEqual({ ok: true, action: 'unlocked', newLevel: 1 });
+    // v7.0: ice_dragon starts locked at Lv.0 until Ch.6 unlock; unlock it free at unlockedChapter=10 before selecting
+    const unlockDragon = useGameStore.getState().unlockOrUpgradePet('ice_dragon');
+    expect(unlockDragon).toEqual({ ok: true, action: 'unlocked', newLevel: 1 });
     expect(useGameStore.getState().selectPet('ice_dragon')).toBe(true);
 
     // Upgrade ice_dragon to Stage 3 (Lv.10) and all the way to MAX_PET_LEVEL (Lv.15)
@@ -311,7 +321,7 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
 
     // Companion Pet kill during march triggers robeWaveHealRatio + skill_picker and casts from right side of hero
     const petKillSave = createStarterSave();
-    petKillSave.equipped.robe.tier = 3;
+    petKillSave.equipped.robe!.tier = 3;
     petKillSave.activePetId = 'thunder_owl';
     petKillSave.unlockedPets.thunder_owl = 10;
     const petRun = createCombatRun(2, petKillSave, 'campaign', 6202);

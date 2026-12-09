@@ -5,6 +5,7 @@ import {
   MODIFIER_META,
   PET_META,
   TIER_META,
+  computeDailyBountyDifficultyProfile,
   computeHeroTotalStats,
   getChapterById,
   getChapterWaveChestReward,
@@ -23,6 +24,10 @@ import {
   getDailyBountyByDayKey,
   getLocalDayKey,
 } from '../core/mageArsenalCatalog';
+import {
+  checkForAppUpdate,
+  shouldRunSilentUpdateCheck,
+} from '../platform/appUpdater';
 import { persistSaveDualLayer } from '../store/savePersistence';
 import {
   ALL_GEAR_SLOTS,
@@ -42,12 +47,21 @@ import {
   getClaimableStarMilestones,
   getClaimableWaveChestsCount,
   getCodexNotificationCount,
+  getDailyBountyTierUnlockChapter,
   getGearNotificationCount,
   getGearUpgradeCost,
   getMageNotificationCount,
   getSummonNotificationCount,
   getTalentAndPetNotificationCount,
   getTotalEarnedStars,
+  isDailyBountyTierUnlocked,
+  isDailyBountyUnlocked,
+  isEndlessTowerUnlocked,
+  isMagesTabUnlocked,
+  isPatrolUnlocked,
+  isPetsUnlocked,
+  isSummonTabUnlocked,
+  isTalentsTabUnlocked,
   isWaveMilestoneChestClaimable,
   useGameStore,
 } from '../store/useGameStore';
@@ -128,8 +142,23 @@ export const HomeLobby: React.FC = () => {
   const [isBountyModalOpen, setIsBountyModalOpen] = useState(false);
   const [patrolRefreshTick, setPatrolRefreshTick] = useState(0);
   const [lobbyToast, setLobbyToast] = useState<string | null>(null);
+  const [hasAppUpdate, setHasAppUpdate] = useState(false);
   const hopTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  // Silent background check for newer GitHub Release (throttled to once every 6 hours)
+  useEffect(() => {
+    if (!shouldRunSilentUpdateCheck()) return;
+    let cancelled = false;
+    void checkForAppUpdate().then((res) => {
+      if (!cancelled && res.ok && res.hasUpdate) {
+        setHasAppUpdate(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -219,19 +248,18 @@ export const HomeLobby: React.FC = () => {
     return sum;
   }, [chapter.realmId, save.chapterStars]);
 
-  // Progressive 5-Tab Unlock Gates
+  // Progressive 5-Tab & Mode Unlock Gates (v7.0 Ch.1 -> Ch.10 roadmap)
   const unlockedMageCount = useMemo(
     () => Object.values(save.mages ?? {}).filter((m) => m?.unlocked).length,
     [save.mages],
   );
-  const isMagesUnlocked = save.unlockedChapter >= 2 || unlockedMageCount > 1;
-  const isSummonUnlocked = save.unlockedChapter >= 3 || (save.totalSummons ?? 0) > 0;
-  const isTalentsUnlocked = useMemo(
-    () =>
-      save.unlockedChapter >= 5 ||
-      Object.values(save.talents ?? {}).some((lv) => lv > 0),
-    [save.unlockedChapter, save.talents],
-  );
+  const isMagesUnlocked = isMagesTabUnlocked(save);
+  const isSummonUnlocked = isSummonTabUnlocked(save);
+  const isTalentsUnlocked = isTalentsTabUnlocked(save);
+  const isPatrolReady = isPatrolUnlocked(save);
+  const isBountyReady = isDailyBountyUnlocked(save);
+  const isEndlessReady = isEndlessTowerUnlocked(save);
+  const isPetsReady = isPetsUnlocked(save);
 
   const effectiveTab =
     (activeTab === 'mages' && !isMagesUnlocked) ||
@@ -240,12 +268,15 @@ export const HomeLobby: React.FC = () => {
       ? 'adventure'
       : activeTab;
 
-  // Strict Red-Dot Budget (<= 1 red dot on Ch.1 onboarding; locked tabs NEVER show dots)
+  // Strict Red-Dot Budget (0 false red dots on fresh Ch.1 pure starter before Ch.2 Gear Upgrade unlocks)
   const ch1GearActionable = useMemo(() => {
     if (save.unlockedChapter !== 1) return false;
     if (countMergeableTriplets(save) > 0) return true;
+    const hasLegacyUpgradedGear = ALL_GEAR_SLOTS.some((slot) => (save.equipped[slot]?.level ?? 0) > 1);
+    if (!hasLegacyUpgradedGear) return false;
     return ALL_GEAR_SLOTS.some((slot) => {
       const piece = save.equipped[slot];
+      if (!piece) return false;
       return (
         piece.level < GEAR_TIER_MAX_LEVEL[piece.tier] &&
         save.gold >= getGearUpgradeCost(piece)
@@ -265,7 +296,6 @@ export const HomeLobby: React.FC = () => {
     save.unlockedChapter === 1
       ? 0
       : claimableMilestonesCount + claimableWaveChestsCount;
-  const isPatrolAndBountyUnlocked = save.unlockedChapter >= 2;
   const isAllAudioMuted = Boolean(
     (save.bgmMuted ?? save.soundMuted) && (save.sfxMuted ?? save.soundMuted),
   );
@@ -274,13 +304,13 @@ export const HomeLobby: React.FC = () => {
   useEffect(() => {
     const seen = save.seenTabUnlocks ?? [];
     const newlyUnlocked: Array<'mages' | 'summon' | 'talents'> = [];
-    if (save.unlockedChapter >= 2 && !seen.includes('mages')) {
+    if (isMagesUnlocked && !seen.includes('mages')) {
       newlyUnlocked.push('mages');
     }
-    if (save.unlockedChapter >= 3 && !seen.includes('summon')) {
+    if (isSummonUnlocked && !seen.includes('summon')) {
       newlyUnlocked.push('summon');
     }
-    if (save.unlockedChapter >= 5 && !seen.includes('talents')) {
+    if (isTalentsUnlocked && !seen.includes('talents')) {
       newlyUnlocked.push('talents');
     }
     if (newlyUnlocked.length === 0) return;
@@ -288,7 +318,7 @@ export const HomeLobby: React.FC = () => {
     const unlockLabels: Record<'mages' | 'summon' | 'talents', string> = {
       mages: '【法师殿堂】',
       summon: '【星界祈愿】',
-      talents: '【魔宠与天赋】',
+      talents: '【天赋石板】',
     };
     const labelText =
       newlyUnlocked.length === 1
@@ -306,7 +336,7 @@ export const HomeLobby: React.FC = () => {
       persistSaveDualLayer(nextSave);
       return { save: nextSave };
     });
-  }, [save.unlockedChapter, save.seenTabUnlocks]);
+  }, [isMagesUnlocked, isSummonUnlocked, isTalentsUnlocked, save.seenTabUnlocks]);
 
   const handleTrySwitchTab = (
     tab: 'adventure' | 'mages' | 'summon' | 'gear' | 'talents',
@@ -314,26 +344,30 @@ export const HomeLobby: React.FC = () => {
     if (tab === 'mages' && !isMagesUnlocked) {
       soundDirector.unlock();
       soundDirector.playButtonDown();
-      showToast('通关第 1 章解锁【法师殿堂】');
+      showToast('通关第 2 章解锁【法师殿堂与星界巡逻】');
       return;
     }
     if (tab === 'summon' && !isSummonUnlocked) {
       soundDirector.unlock();
       soundDirector.playButtonDown();
-      showToast('通关第 2 章解锁【星界祈愿】');
+      showToast('通关第 3 章解锁【星界祈愿】并赠 5 张祈愿券！');
       return;
     }
     if (tab === 'talents' && !isTalentsUnlocked) {
       soundDirector.unlock();
       soundDirector.playButtonDown();
-      showToast('通关第 4 章解锁【魔宠与天赋】');
+      showToast('通关第 4 章解锁【秘术天赋石板】');
       return;
     }
     setActiveTab(tab);
   };
 
-  const activePetMeta = PET_META[save.activePetId] ?? PET_META.ice_dragon;
-  const activePetLv = Math.max(1, save.unlockedPets?.[save.activePetId] ?? 1);
+  const activePetId =
+    isPetsReady && save.activePetId && (save.unlockedPets?.[save.activePetId] ?? 0) > 0
+      ? save.activePetId
+      : null;
+  const activePetMeta = activePetId ? PET_META[activePetId] : null;
+  const activePetLv = activePetId ? Math.max(1, save.unlockedPets?.[activePetId] ?? 1) : 0;
 
   const activeMageId = save.activeMageId ?? 'arcane_apprentice';
   const activeMageMeta = MAGE_HERO_META[activeMageId] ?? MAGE_HERO_META.arcane_apprentice;
@@ -387,7 +421,7 @@ export const HomeLobby: React.FC = () => {
     [save.unlockedChapter],
   );
   const hasPatrolReadyBadge =
-    isPatrolAndBountyUnlocked &&
+    isPatrolReady &&
     (patrolPreview.elapsedMinutes >= PATROL_MIN_CLAIM_MINUTES ||
       patrolPreview.freeQuickLeft > 0);
 
@@ -541,8 +575,10 @@ export const HomeLobby: React.FC = () => {
     const res = skipPrologueToChapter2();
     if (res.skipped) {
       soundDirector.playStarStamp(3);
+      const bonusPart =
+        res.scrollsGranted > 0 ? ` +${res.scrollsGranted}祈愿券` : ' +2晶石（解锁装备强化与秘宝金箱！）';
       showToast(
-        `已跳过序章前往第 2 章，发放奖励：+${res.goldGranted}金币 +${res.gemsGranted}宝石 +${res.scrollsGranted}祈愿券`,
+        `已跳过序章前往第 2 章，发放奖励：+${res.goldGranted}金币 +${res.gemsGranted}宝石${bonusPart}`,
       );
     }
   };
@@ -580,7 +616,7 @@ export const HomeLobby: React.FC = () => {
 
       {/* Safe-Area 4-Zone Supercell Shell */}
       <div className="safe-shell relative z-10 flex h-full w-full flex-col justify-between gap-1.5">
-        {/* ZONE 1: Top Safe-Area HUD (Interactive Currency Pills + Codex + Mute + Settings >=48px) */}
+        {/* ZONE 1: Top Safe-Area HUD (Interactive Currency Pills + Codex/Guide + Mute + Settings >=48px) */}
         <header className="flex items-center justify-between gap-1">
           <div className="flex min-w-0 items-center gap-1">
             {/* Gold Pill -> Quick jump to Gear */}
@@ -623,15 +659,15 @@ export const HomeLobby: React.FC = () => {
             </button>
           </div>
 
-          {/* Top-Right Controls: Codex Book + Mute Toggle + Settings Gear (All >= 48x48px!) */}
+          {/* Top-Right Controls: Codex & Guidebook + Mute Toggle + Settings Gear (All >= 48x48px!) */}
           <div className="flex shrink-0 items-center gap-1">
             <JuicyButton
               data-testid="btn-open-codex"
               variant="purple"
               size="icon"
               badgeDot={codexBadgeCount > 0 && save.unlockedChapter >= 2}
-              aria-label="秘术图鉴"
-              onClick={() => openCodex('rules')}
+              aria-label="玩法指南与秘术图鉴"
+              onClick={() => openCodex('guide')}
               className="min-h-[48px] min-w-[48px] shrink-0"
             >
               <CodexBookIcon size={21} />
@@ -652,6 +688,7 @@ export const HomeLobby: React.FC = () => {
               data-testid="btn-open-settings"
               variant="slate"
               size="icon"
+              badgeDot={hasAppUpdate}
               aria-label="偏好设置"
               onClick={openSettings}
               className="min-h-[48px] min-w-[48px] shrink-0"
@@ -690,15 +727,15 @@ export const HomeLobby: React.FC = () => {
           <>
             {/* ZONE 2: Arcane Crest + 100-Chapter Diorama Carousel + Playable Mage & Companion Pet */}
             <main className="flex min-h-0 flex-1 flex-col items-center justify-evenly gap-1">
-              {/* Studio Brand Crest + Wish Scrolls Quick Pill */}
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1.5 whitespace-nowrap rounded-full border-[2.5px] border-[#140d26] bg-gradient-to-b from-[#28355e]/95 to-[#141c36]/95 px-3.5 py-0.5 shadow-[0_4px_0_#0a0e1d,inset_0_1px_0_rgba(255,235,160,0.35)]">
+              {/* Studio Brand Crest + Guidebook Quick Pill / Wish Scrolls Pill */}
+              <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 whitespace-nowrap rounded-full border-[2.5px] border-[#140d26] bg-gradient-to-b from-[#28355e]/95 to-[#141c36]/95 px-3 py-0.5 shadow-[0_4px_0_#0a0e1d,inset_0_1px_0_rgba(255,235,160,0.35)]">
                   <span className="sc-emoji text-sm">🔮</span>
                   <h1 className="sc-title-stroke text-base tracking-widest text-amber-200">
                     秘术弹珠法师
                   </h1>
                 </div>
-                {isSummonUnlocked && (
+                {isSummonUnlocked ? (
                   <button
                     type="button"
                     data-testid="hud-tickets-pill"
@@ -709,6 +746,16 @@ export const HomeLobby: React.FC = () => {
                     <span className="sc-pill-stroke text-[11px] text-amber-100">
                       祈愿券 ×{save.wishScrolls ?? 0}
                     </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="btn-open-guidebook"
+                    onClick={() => openCodex('guide')}
+                    className="relative flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#4f46e5] to-[#7c3aed] px-2.5 py-1 shadow-[0_3px_0_#1e1b4b] active:translate-y-0.5"
+                  >
+                    <span className="sc-emoji text-xs">📘</span>
+                    <span className="sc-pill-stroke text-[11px] text-amber-100">玩法指南</span>
                   </button>
                 )}
               </div>
@@ -804,10 +851,18 @@ export const HomeLobby: React.FC = () => {
                                 <span className="sc-pill-stroke text-amber-200">
                                   {chapter.clearGems}
                                 </span>
-                                <TicketIcon size={11} />
-                                <span className="sc-pill-stroke text-amber-100">
-                                  +{chapter.stageIndexInRealm % 5 === 0 ? 2 : 1}
-                                </span>
+                                {chapter.id === 1 ? (
+                                  <span className="sc-pill-stroke text-amber-100">💍赠魔戒</span>
+                                ) : chapter.id === 2 ? (
+                                  <span className="sc-pill-stroke text-amber-100">👑赠头冠</span>
+                                ) : (
+                                  <>
+                                    <TicketIcon size={11} />
+                                    <span className="sc-pill-stroke text-amber-100">
+                                      +{chapter.id === 3 ? 6 : chapter.stageIndexInRealm % 5 === 0 ? 2 : 1}
+                                    </span>
+                                  </>
+                                )}
                               </span>
                             )}
                           </div>
@@ -1033,15 +1088,15 @@ export const HomeLobby: React.FC = () => {
                 </div>
               </div>
 
-              {/* Central Interactive Diorama: Patrol Chest (Left, Ch.2+) + Playable Mage (Center) + Companion Pet (Right) */}
+              {/* Central Interactive Diorama: Patrol Chest (Left, Ch.3+) + Playable Mage (Center) + Companion Pet (Right, Ch.6+) */}
               <div className="relative flex w-full flex-col items-center justify-center">
                 <div
                   className={`relative flex w-full max-w-[344px] items-end justify-center ${
                     isCompactLobbyStage ? 'h-22' : 'h-34'
                   }`}
                 >
-                  {/* Left: 12h Astral Patrol Chest (Gated behind save.unlockedChapter >= 2!) */}
-                  {isPatrolAndBountyUnlocked && (
+                  {/* Left: 12h Astral Patrol Chest (Gated behind Ch.3+) */}
+                  {isPatrolReady && (
                     <button
                       type="button"
                       data-testid="btn-open-patrol"
@@ -1124,28 +1179,30 @@ export const HomeLobby: React.FC = () => {
                     )}
                   </button>
 
-                  {/* Right: Single Companion Pet (Clickable -> Talents/Pet Sheet) */}
-                  <button
-                    type="button"
-                    data-testid="home-companion-pet"
-                    onClick={() => handleTrySwitchTab('talents')}
-                    className={`absolute right-0 z-20 flex min-h-[54px] min-w-[68px] cursor-pointer flex-col items-center justify-end border-0 bg-transparent p-0 active:scale-95 ${
-                      isCompactLobbyStage ? 'bottom-0.5' : 'bottom-2'
-                    }`}
-                  >
-                    <img
-                      src={activePetMeta.spritePath}
-                      alt={activePetMeta.name}
-                      className={`${
-                        isCompactLobbyStage ? 'h-12 w-12' : 'h-14 w-14'
-                      } object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.75)] ${
-                        mageHopping ? 'animate-mage-hop' : 'animate-ghost-tap'
+                  {/* Right: Single Companion Pet (Visible once Pets unlocked at Ch.6+ & pet equipped) */}
+                  {activePetMeta && (
+                    <button
+                      type="button"
+                      data-testid="home-companion-pet"
+                      onClick={() => handleTrySwitchTab('talents')}
+                      className={`absolute right-0 z-20 flex min-h-[54px] min-w-[68px] cursor-pointer flex-col items-center justify-end border-0 bg-transparent p-0 active:scale-95 ${
+                        isCompactLobbyStage ? 'bottom-0.5' : 'bottom-2'
                       }`}
-                    />
-                    <span className="sc-pill-stroke relative z-10 -mt-0.5 whitespace-nowrap rounded-full border border-black/85 bg-[#121a34]/95 px-1.5 py-0.5 text-[9px] leading-none text-cyan-200 shadow-sm">
-                      {activePetMeta.name} Lv.{activePetLv}
-                    </span>
-                  </button>
+                    >
+                      <img
+                        src={activePetMeta.spritePath}
+                        alt={activePetMeta.name}
+                        className={`${
+                          isCompactLobbyStage ? 'h-12 w-12' : 'h-14 w-14'
+                        } object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.75)] ${
+                          mageHopping ? 'animate-mage-hop' : 'animate-ghost-tap'
+                        }`}
+                      />
+                      <span className="sc-pill-stroke relative z-10 -mt-0.5 whitespace-nowrap rounded-full border border-black/85 bg-[#121a34]/95 px-1.5 py-0.5 text-[9px] leading-none text-cyan-200 shadow-sm">
+                        {activePetMeta.name} Lv.{activePetLv}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Crisp Playable Mage Name + ★Stars + School Pill (Tapping switches to mages tab!) */}
@@ -1256,38 +1313,74 @@ export const HomeLobby: React.FC = () => {
                 </span>
               </JuicyButton>
 
-              {isPatrolAndBountyUnlocked ? (
+              {isBountyReady || isEndlessReady ? (
                 <div className="grid w-full max-w-[360px] grid-cols-2 gap-1.5">
-                  <JuicyButton
-                    data-testid="btn-start-endless"
-                    variant="purple"
-                    size="sm"
-                    onClick={startEndlessTower}
-                    className="min-h-[44px] w-full"
-                    faceClassName="px-2 py-1.5 whitespace-nowrap"
-                    labelClassName="gap-1 text-xs whitespace-nowrap"
-                  >
-                    <span className="sc-emoji">🗼</span>
-                    <span>无尽塔 · {save.endlessBestWave}层</span>
-                  </JuicyButton>
+                  {isEndlessReady ? (
+                    <JuicyButton
+                      data-testid="btn-start-endless"
+                      variant="purple"
+                      size="sm"
+                      onClick={startEndlessTower}
+                      className="min-h-[44px] w-full"
+                      faceClassName="px-2 py-1.5 whitespace-nowrap"
+                      labelClassName="gap-1 text-xs whitespace-nowrap"
+                    >
+                      <span className="sc-emoji">🗼</span>
+                      <span>无尽塔 · {save.endlessBestWave}层</span>
+                    </JuicyButton>
+                  ) : (
+                    <JuicyButton
+                      data-testid="btn-start-endless"
+                      variant="slate"
+                      size="sm"
+                      onClick={() => {
+                        soundDirector.playButtonDown();
+                        showToast('通关第 9 章解锁【无尽魔塔与秘术安全洗练】');
+                      }}
+                      className="min-h-[44px] w-full opacity-85"
+                      faceClassName="px-2 py-1.5 whitespace-nowrap"
+                      labelClassName="gap-1 text-xs whitespace-nowrap"
+                    >
+                      <span className="sc-emoji">🔒</span>
+                      <span>无尽塔 (第10章)</span>
+                    </JuicyButton>
+                  )}
 
-                  <JuicyButton
-                    data-testid="btn-open-daily-bounty"
-                    variant="crimson"
-                    size="sm"
-                    badgeCount={freeBountyTicketsLeft}
-                    onClick={() => {
-                      soundDirector.unlock();
-                      soundDirector.playButtonUp();
-                      setIsBountyModalOpen(true);
-                    }}
-                    className="min-h-[44px] w-full"
-                    faceClassName="px-2 py-1.5 whitespace-nowrap"
-                    labelClassName="gap-1 text-xs whitespace-nowrap"
-                  >
-                    <span className="sc-emoji">{todayBounty.icon}</span>
-                    <span>元素悬赏</span>
-                  </JuicyButton>
+                  {isBountyReady ? (
+                    <JuicyButton
+                      data-testid="btn-open-daily-bounty"
+                      variant="crimson"
+                      size="sm"
+                      badgeCount={freeBountyTicketsLeft}
+                      onClick={() => {
+                        soundDirector.unlock();
+                        soundDirector.playButtonUp();
+                        setIsBountyModalOpen(true);
+                      }}
+                      className="min-h-[44px] w-full"
+                      faceClassName="px-2 py-1.5 whitespace-nowrap"
+                      labelClassName="gap-1 text-xs whitespace-nowrap"
+                    >
+                      <span className="sc-emoji">{todayBounty.icon}</span>
+                      <span>元素悬赏</span>
+                    </JuicyButton>
+                  ) : (
+                    <JuicyButton
+                      data-testid="btn-open-daily-bounty"
+                      variant="slate"
+                      size="sm"
+                      onClick={() => {
+                        soundDirector.playButtonDown();
+                        showToast('通关第 5 章解锁【每日元素霸主悬赏】');
+                      }}
+                      className="min-h-[44px] w-full opacity-85"
+                      faceClassName="px-2 py-1.5 whitespace-nowrap"
+                      labelClassName="gap-1 text-xs whitespace-nowrap"
+                    >
+                      <span className="sc-emoji">🔒</span>
+                      <span>元素悬赏 (第6章)</span>
+                    </JuicyButton>
+                  )}
                 </div>
               ) : (
                 <JuicyButton
@@ -1295,14 +1388,15 @@ export const HomeLobby: React.FC = () => {
                   variant="slate"
                   size="sm"
                   onClick={() => {
-                    showToast('通关第 1 章后解锁【无尽魔塔】');
+                    soundDirector.playButtonDown();
+                    showToast('第 6 章开启【每日元素悬赏】，第 10 章开启【无尽魔塔】');
                   }}
                   className="min-h-[44px] w-full max-w-[360px]"
                   faceClassName="px-3 py-1.5 whitespace-nowrap"
                   labelClassName="text-xs whitespace-nowrap"
                 >
                   <span className="sc-emoji">🔒</span>
-                  <span>无尽魔塔（通关第 1 章解锁）</span>
+                  <span>元素悬赏(第6章) · 无尽魔塔(第10章)</span>
                 </JuicyButton>
               )}
             </div>
@@ -1401,8 +1495,8 @@ export const HomeLobby: React.FC = () => {
         </Suspense>
       )}
 
-      {/* 12h Astral Patrol & Quick Patrol Modal (Gated behind Ch.2+) */}
-      {isPatrolModalOpen && isPatrolAndBountyUnlocked && (
+      {/* 12h Astral Patrol & Quick Patrol Modal (Gated behind Ch.3+) */}
+      {isPatrolModalOpen && isPatrolReady && (
         <div
           data-testid="patrol-modal"
           onClick={() => setIsPatrolModalOpen(false)}
@@ -1586,229 +1680,281 @@ export const HomeLobby: React.FC = () => {
         </div>
       )}
 
-      {/* Daily Elemental Boss Bounty Modal (Gated behind Ch.2+) */}
-      {isBountyModalOpen && isPatrolAndBountyUnlocked && (
-        <div
-          data-testid="daily-bounty-modal"
-          onClick={() => setIsBountyModalOpen(false)}
-          className="safe-modal-overlay fixed inset-0 z-50 mx-auto flex h-full w-full max-w-[480px] items-center justify-center bg-[#060914]/88 px-3 backdrop-blur-xs"
-        >
+      {/* Daily Elemental Boss Bounty Modal (4-Tier Composite Scaling — BOUNTY ONLY, Gated behind Ch.6+) */}
+      {isBountyModalOpen && isBountyReady && (() => {
+        const tier1Profile = computeDailyBountyDifficultyProfile(save, todayBounty.id, 1);
+        return (
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="animate-modal-pop sc-card relative flex max-h-full w-full max-w-[392px] flex-col gap-2.5 overflow-y-auto p-3.5"
+            data-testid="daily-bounty-modal"
+            onClick={() => setIsBountyModalOpen(false)}
+            className="safe-modal-overlay fixed inset-0 z-50 mx-auto flex h-full w-full max-w-[480px] items-center justify-center bg-[#060914]/88 px-3 backdrop-blur-xs"
           >
-            {/* Header */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 whitespace-nowrap">
-                <span className="sc-emoji text-lg">{todayBounty.icon}</span>
-                <h2 className="sc-title-stroke text-lg text-amber-200">
-                  每日元素霸主悬赏
-                </h2>
-              </div>
-
-              <JuicyButton
-                data-testid="btn-close-daily-bounty"
-                variant="crimson"
-                size="icon"
-                aria-label="关闭悬赏弹窗"
-                onClick={() => setIsBountyModalOpen(false)}
-                className="min-h-[46px] min-w-[46px] shrink-0"
-              >
-                ✕
-              </JuicyButton>
-            </div>
-
-            {/* Today's Boss Showcase Banner + Weakness Counter + 1-Tap Switch Mage */}
-            <div className="relative flex flex-col gap-2 overflow-hidden rounded-2xl border-2 border-amber-400/75 bg-gradient-to-br from-[#23193f] via-[#151c38] to-[#0d1226] p-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-amber-300/80 bg-[#0b1022]/90 p-1.5 shadow-md">
-                  <img
-                    src={todayBounty.bossSpritePath}
-                    alt={todayBounty.name}
-                    className="h-13 w-13 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.85)]"
-                  />
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="animate-modal-pop sc-card relative flex max-h-full w-full max-w-[396px] flex-col gap-2.5 overflow-y-auto p-3.5"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="sc-emoji text-lg">{todayBounty.icon}</span>
+                  <h2 className="sc-title-stroke text-lg text-amber-200">
+                    每日元素霸主悬赏
+                  </h2>
                 </div>
 
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="sc-pill-stroke rounded-full border border-black/80 bg-purple-700/90 px-2 py-0.5 text-[10px] text-amber-200">
-                      {todayBounty.title}
-                    </span>
-                    <span className="sc-pill-stroke whitespace-nowrap rounded-full border border-sky-400/50 bg-sky-950/85 px-2 py-0.5 text-[10px] text-sky-200">
-                      免费讨伐 {freeBountyTicketsLeft}/{DAILY_BOUNTY_FREE_TICKETS}
-                    </span>
+                <JuicyButton
+                  data-testid="btn-close-daily-bounty"
+                  variant="crimson"
+                  size="icon"
+                  aria-label="关闭悬赏弹窗"
+                  onClick={() => setIsBountyModalOpen(false)}
+                  className="min-h-[46px] min-w-[46px] shrink-0"
+                >
+                  ✕
+                </JuicyButton>
+              </div>
+
+              {/* Today's Boss Showcase Banner + Weakness Counter + Composite Power Scaling Transparency Strip */}
+              <div className="relative flex flex-col gap-2 overflow-hidden rounded-2xl border-2 border-amber-400/75 bg-gradient-to-br from-[#23193f] via-[#151c38] to-[#0d1226] p-2.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-amber-300/80 bg-[#0b1022]/90 p-1.5 shadow-md">
+                    <img
+                      src={todayBounty.bossSpritePath}
+                      alt={todayBounty.name}
+                      className="h-13 w-13 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.85)]"
+                    />
                   </div>
-                  <h3 className="sc-title-stroke truncate text-base text-white">
-                    {todayBounty.name}
-                  </h3>
-                  <p className="text-[10.5px] leading-snug font-bold text-slate-300">
-                    {todayBounty.subtitle}
-                  </p>
-                </div>
-              </div>
 
-              {/* Weakness Counter Chip + 1-Tap Quick Switch Recommended Mage */}
-              <div className="flex flex-col gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-950/40 px-2.5 py-2">
-                <div className="flex items-center gap-1.5 text-[11px]">
-                  <span className="sc-emoji text-xs">⚡</span>
-                  <span className="sc-pill-stroke text-emerald-200">
-                    {todayBounty.weaknessChip}
-                  </span>
-                </div>
-
-                {activeMageId === todayBounty.featuredMageId ? (
-                  <div className="flex items-center justify-center gap-1 rounded-lg border border-amber-300/60 bg-emerald-800/75 px-2.5 py-1 text-[11px]">
-                    <span className="sc-emoji text-xs">👑</span>
-                    <span className="sc-pill-stroke text-amber-200">
-                      已派推荐克制法师【{featuredBountyMageMeta.shortName}】上场
-                    </span>
-                  </div>
-                ) : ownsFeaturedBountyMage ? (
-                  <JuicyButton
-                    data-testid="btn-bounty-switch-mage"
-                    variant="green"
-                    size="sm"
-                    onClick={() => {
-                      soundDirector.unlock();
-                      if (selectMage(todayBounty.featuredMageId)) {
-                        soundDirector.playStarStamp(2);
-                        showToast(
-                          `已切换推荐克制法师【${featuredBountyMageMeta.name}】上场！`,
-                        );
-                      }
-                    }}
-                    className="min-h-[44px] w-full"
-                    faceClassName="px-3 py-1 whitespace-nowrap"
-                    labelClassName="gap-1 text-xs whitespace-nowrap"
-                  >
-                    <span className="sc-emoji">⚡</span>
-                    <span>一键切换推荐法师 ({featuredBountyMageMeta.shortName})</span>
-                  </JuicyButton>
-                ) : (
-                  <span className="text-[10px] font-bold text-amber-200/90">
-                    讨伐可定向获取【{featuredBountyMageMeta.shortName}魂晶】解锁克制大魔导
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* 3 Difficulty Tiers (1: 先锋悬赏, 2: 大师悬赏, 3: 炼狱霸主) */}
-            <div className="flex flex-col gap-2">
-              {([1, 2, 3] as const).map((tier) => {
-                const rw = todayBounty.tierRewards[tier];
-                const isClearedToday = bountyClearedTiers.includes(tier);
-                const costGemsNow =
-                  freeBountyTicketsLeft > 0 ? 0 : DAILY_BOUNTY_EXTRA_GEM_COST;
-
-                return (
-                  <div
-                    key={tier}
-                    data-testid={`bounty-tier-card-${tier}`}
-                    className={`flex items-center justify-between gap-2 rounded-2xl border-2 p-2.5 ${
-                      tier === 3
-                        ? 'border-[#ffe066] bg-gradient-to-r from-[#45101a] via-[#32122f] to-[#1e1538]'
-                        : tier === 2
-                          ? 'border-purple-400/70 bg-gradient-to-r from-[#281847] to-[#151c36]'
-                          : 'border-sky-400/65 bg-gradient-to-r from-[#17284a] to-[#111930]'
-                    }`}
-                  >
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="sc-pill-stroke text-sm text-amber-200">
-                          {tier}阶 · {rw.label}
-                        </span>
-                        {isClearedToday ? (
-                          <span className="sc-pill-stroke rounded-full bg-emerald-700/90 px-2 py-0.5 text-[9.5px] text-emerald-100">
-                            今日已首通 ✓
-                          </span>
-                        ) : (
-                          <span className="sc-pill-stroke rounded-full bg-amber-600/85 px-2 py-0.5 text-[9.5px] text-white">
-                            首通额外钻/神石
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Targeted Rewards: Mage Shard + Crystal + Ember + Ascend Core (+ Gold/Gems) */}
-                      <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                        <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-400/45 bg-black/50 px-1.5 py-0.5">
-                          <SoulShardIcon size={12} />
-                          <span className="sc-pill-stroke text-sky-200">
-                            {featuredBountyMageMeta.shortName}+{rw.mageShards}
-                          </span>
-                        </span>
-
-                        <span className="inline-flex items-center gap-0.5 rounded-full border border-fuchsia-400/40 bg-black/50 px-1.5 py-0.5">
-                          <CrystalIcon size={12} />
-                          <span className="sc-pill-stroke text-fuchsia-200">
-                            +{rw.crystals}
-                          </span>
-                        </span>
-
-                        <span className="inline-flex items-center gap-0.5 rounded-full border border-pink-400/40 bg-black/50 px-1.5 py-0.5">
-                          <AstralEmberIcon size={12} />
-                          <span className="sc-pill-stroke text-amber-100">
-                            +{rw.astralEmbers}
-                          </span>
-                        </span>
-
-                        {rw.ascendCores > 0 && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full border border-[#ffe066] bg-gradient-to-r from-[#dc2626] to-[#b45309] px-1.5 py-0.5">
-                            <span className="sc-emoji text-[10px]">👑</span>
-                            <span className="sc-pill-stroke text-amber-100">
-                              神石+{rw.ascendCores}
-                            </span>
-                          </span>
-                        )}
-
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5">
-                          <CoinIcon size={11} />
-                          <span className="sc-pill-stroke text-amber-300">
-                            +{rw.gold}
-                          </span>
-                        </span>
-
-                        {!isClearedToday && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5">
-                            <GemIcon size={11} />
-                            <span className="sc-pill-stroke text-sky-200">
-                              +{rw.gems}
-                            </span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <JuicyButton
-                      data-testid={`btn-start-bounty-tier-${tier}`}
-                      variant={tier === 3 ? 'gold' : 'crimson'}
-                      size="sm"
-                      onClick={() => handleStartBountyTier(tier)}
-                      className="min-h-[48px] min-w-[78px] shrink-0"
-                      faceClassName="px-2.5 py-1 whitespace-nowrap"
-                      labelClassName="flex-col gap-0.5 text-xs whitespace-nowrap"
-                    >
-                      <span className="inline-flex items-center gap-1">
-                        <span className="sc-emoji text-xs">⚔️</span>
-                        <span>讨伐</span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="sc-pill-stroke rounded-full border border-black/80 bg-purple-700/90 px-2 py-0.5 text-[10px] text-amber-200">
+                        {todayBounty.title}
                       </span>
-                      {costGemsNow === 0 ? (
-                        <span className="rounded-full bg-black/45 px-1.5 py-0.5 text-[9.5px] text-emerald-200">
-                          免费
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5 text-[9.5px]">
-                          <GemIcon size={10} />
-                          <span className="text-sky-200">{costGemsNow}</span>
-                        </span>
-                      )}
-                    </JuicyButton>
+                      <span className="sc-pill-stroke whitespace-nowrap rounded-full border border-sky-400/50 bg-sky-950/85 px-2 py-0.5 text-[10px] text-sky-200">
+                        免费讨伐 {freeBountyTicketsLeft}/{DAILY_BOUNTY_FREE_TICKETS}
+                      </span>
+                    </div>
+                    <h3 className="sc-title-stroke truncate text-base text-white">
+                      {todayBounty.name}
+                    </h3>
+                    <p className="text-[10.5px] leading-snug font-bold text-slate-300">
+                      {todayBounty.subtitle}
+                    </p>
                   </div>
-                );
-              })}
+                </div>
+
+                {/* Transparent Composite Scaling Strip (Daily Bounty ONLY) */}
+                <div
+                  data-testid="bounty-composite-scaling-banner"
+                  className="flex flex-wrap items-center justify-between gap-1 rounded-xl border border-cyan-400/45 bg-cyan-950/45 px-2.5 py-1.5 text-[10px]"
+                >
+                  <span className="sc-pill-stroke text-cyan-200">
+                    ⚔️ 战力 {tier1Profile.heroPower.toLocaleString()} · 第{tier1Profile.anchorChapter}章进度 · 动态适配 {tier1Profile.powerHpMult}×
+                  </span>
+                  <span className="font-bold text-amber-200">
+                    收益同步 ×{tier1Profile.rewardScale}（仅悬赏生效）
+                  </span>
+                </div>
+
+                {/* Weakness Counter Chip + 1-Tap Quick Switch Recommended Mage */}
+                <div className="flex flex-col gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-950/40 px-2.5 py-2">
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <span className="sc-emoji text-xs">⚡</span>
+                    <span className="sc-pill-stroke text-emerald-200">
+                      {todayBounty.weaknessChip}
+                    </span>
+                  </div>
+
+                  {activeMageId === todayBounty.featuredMageId ? (
+                    <div className="flex items-center justify-center gap-1 rounded-lg border border-amber-300/60 bg-emerald-800/75 px-2.5 py-1 text-[11px]">
+                      <span className="sc-emoji text-xs">👑</span>
+                      <span className="sc-pill-stroke text-amber-200">
+                        已派推荐克制法师【{featuredBountyMageMeta.shortName}】上场
+                      </span>
+                    </div>
+                  ) : ownsFeaturedBountyMage ? (
+                    <JuicyButton
+                      data-testid="btn-bounty-switch-mage"
+                      variant="green"
+                      size="sm"
+                      onClick={() => {
+                        soundDirector.unlock();
+                        if (selectMage(todayBounty.featuredMageId)) {
+                          soundDirector.playStarStamp(2);
+                          showToast(
+                            `已切换推荐克制法师【${featuredBountyMageMeta.name}】上场！`,
+                          );
+                        }
+                      }}
+                      className="min-h-[44px] w-full"
+                      faceClassName="px-3 py-1 whitespace-nowrap"
+                      labelClassName="gap-1 text-xs whitespace-nowrap"
+                    >
+                      <span className="sc-emoji">⚡</span>
+                      <span>一键切换推荐法师 ({featuredBountyMageMeta.shortName})</span>
+                    </JuicyButton>
+                  ) : (
+                    <span className="text-[10px] font-bold text-amber-200/90">
+                      讨伐可定向获取【{featuredBountyMageMeta.shortName}魂晶】解锁克制大魔导
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* 4 Difficulty Tiers (1: 先锋, 2: 大师, 3: 炼狱, 4: 神话极境) */}
+              <div className="flex flex-col gap-2">
+                {([1, 2, 3, 4] as const).map((tier) => {
+                  const profile = computeDailyBountyDifficultyProfile(save, todayBounty.id, tier);
+                  const rw = profile.scaledRewards;
+                  const tierUnlocked = isDailyBountyTierUnlocked(save, tier);
+                  const reqChapter = getDailyBountyTierUnlockChapter(tier);
+                  const isClearedToday = bountyClearedTiers.includes(tier);
+                  const costGemsNow =
+                    freeBountyTicketsLeft > 0 ? 0 : DAILY_BOUNTY_EXTRA_GEM_COST;
+
+                  return (
+                    <div
+                      key={tier}
+                      data-testid={`bounty-tier-card-${tier}`}
+                      className={`flex items-center justify-between gap-2 rounded-2xl border-2 p-2.5 ${
+                        !tierUnlocked
+                          ? 'border-slate-600/60 bg-[#101628]/85 opacity-80'
+                          : tier === 4
+                            ? 'border-[#ff6b81] bg-gradient-to-r from-[#4a0e1d] via-[#3c1045] to-[#1a1338] shadow-[0_0_12px_rgba(244,63,94,0.35)]'
+                            : tier === 3
+                              ? 'border-[#ffe066] bg-gradient-to-r from-[#45101a] via-[#32122f] to-[#1e1538]'
+                              : tier === 2
+                                ? 'border-purple-400/70 bg-gradient-to-r from-[#281847] to-[#151c36]'
+                                : 'border-sky-400/65 bg-gradient-to-r from-[#17284a] to-[#111930]'
+                      }`}
+                    >
+                      <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="sc-pill-stroke text-xs text-amber-200">
+                            {tier}阶 · {profile.tierLabel}
+                          </span>
+                          <span className="rounded-full bg-black/55 px-1.5 py-0.5 text-[9px] font-extrabold text-cyan-200">
+                            强度 ×{profile.effectiveHpMult}
+                          </span>
+                          {!tierUnlocked ? (
+                            <span className="sc-pill-stroke rounded-full bg-slate-700/90 px-1.5 py-0.5 text-[9px] text-slate-200">
+                              🔒 第{reqChapter}章解锁
+                            </span>
+                          ) : isClearedToday ? (
+                            <span className="sc-pill-stroke rounded-full bg-emerald-700/90 px-1.5 py-0.5 text-[9px] text-emerald-100">
+                              今日已首通 ✓
+                            </span>
+                          ) : (
+                            <span className="sc-pill-stroke rounded-full bg-amber-600/85 px-1.5 py-0.5 text-[9px] text-white">
+                              首通额外钻/神石
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Scaled Rewards Preview */}
+                        <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+                          <span className="inline-flex items-center gap-0.5 rounded-full border border-sky-400/45 bg-black/50 px-1.5 py-0.5">
+                            <SoulShardIcon size={11} />
+                            <span className="sc-pill-stroke text-sky-200">
+                              {featuredBountyMageMeta.shortName}+{rw.mageShards}
+                            </span>
+                          </span>
+
+                          <span className="inline-flex items-center gap-0.5 rounded-full border border-fuchsia-400/40 bg-black/50 px-1.5 py-0.5">
+                            <CrystalIcon size={11} />
+                            <span className="sc-pill-stroke text-fuchsia-200">
+                              +{rw.crystals}
+                            </span>
+                          </span>
+
+                          <span className="inline-flex items-center gap-0.5 rounded-full border border-pink-400/40 bg-black/50 px-1.5 py-0.5">
+                            <AstralEmberIcon size={11} />
+                            <span className="sc-pill-stroke text-amber-100">
+                              +{rw.astralEmbers}
+                            </span>
+                          </span>
+
+                          {rw.ascendCores > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full border border-[#ffe066] bg-gradient-to-r from-[#dc2626] to-[#b45309] px-1.5 py-0.5">
+                              <span className="sc-emoji text-[9.5px]">👑</span>
+                              <span className="sc-pill-stroke text-amber-100">
+                                神石+{rw.ascendCores}
+                              </span>
+                            </span>
+                          )}
+
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5">
+                            <CoinIcon size={10} />
+                            <span className="sc-pill-stroke text-amber-300">
+                              +{rw.gold}
+                            </span>
+                          </span>
+
+                          {!isClearedToday && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5">
+                              <GemIcon size={10} />
+                              <span className="sc-pill-stroke text-sky-200">
+                                +{rw.gems}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <JuicyButton
+                        data-testid={`btn-start-bounty-tier-${tier}`}
+                        variant={
+                          !tierUnlocked
+                            ? 'slate'
+                            : tier >= 3
+                              ? 'gold'
+                              : 'crimson'
+                        }
+                        size="sm"
+                        onClick={() => {
+                          if (!tierUnlocked) {
+                            soundDirector.playButtonDown();
+                            showToast(`通关第 ${reqChapter - 1} 章解锁【${tier}阶·${profile.tierLabel}】`);
+                            return;
+                          }
+                          handleStartBountyTier(tier);
+                        }}
+                        className="min-h-[48px] min-w-[78px] shrink-0"
+                        faceClassName="px-2 py-1 whitespace-nowrap"
+                        labelClassName="flex-col gap-0.5 text-xs whitespace-nowrap"
+                      >
+                        {!tierUnlocked ? (
+                          <>
+                            <span className="sc-emoji text-xs">🔒</span>
+                            <span className="text-[10px]">第{reqChapter}章</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="inline-flex items-center gap-1">
+                              <span className="sc-emoji text-xs">⚔️</span>
+                              <span>讨伐</span>
+                            </span>
+                            {costGemsNow === 0 ? (
+                              <span className="rounded-full bg-black/45 px-1.5 py-0.5 text-[9.5px] text-emerald-200">
+                                免费
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5 text-[9.5px]">
+                                <GemIcon size={10} />
+                                <span className="text-sky-200">{costGemsNow}</span>
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </JuicyButton>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

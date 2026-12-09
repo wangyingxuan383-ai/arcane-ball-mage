@@ -44,7 +44,7 @@ export function gridCellFeetPos(col: number, row: number, gridW: 1 | 2 = 1, grid
 }
 
 export type BattleMode = 'campaign' | 'endless_tower' | 'daily_bounty';
-export type DailyBountyTier = 1 | 2 | 3;
+export type DailyBountyTier = 1 | 2 | 3 | 4;
 export type DailyBountyBossId =
   | 'bounty_frost_dragon'
   | 'bounty_ember_minotaur'
@@ -170,6 +170,9 @@ export interface SimBall {
   tempFrostEnchant?: boolean;
   tempFireEnchant?: boolean;
   gravityRedirected?: boolean;
+  gravityPulseBounces?: number;
+  flightTimeMs?: number;
+  windwalkerBoosted?: boolean;
   returning: boolean;
   active: boolean;
 }
@@ -232,7 +235,16 @@ export interface MonsterEntity {
 
 export interface EnemyProjectileEntity {
   id: number;
-  kind: 'fire_arrow' | 'shadow_orb' | 'frost_bolt' | 'heal_beam' | 'boss_boulder';
+  kind:
+    | 'fire_arrow'
+    | 'shadow_orb'
+    | 'frost_bolt'
+    | 'heal_beam'
+    | 'boss_boulder'
+    | 'boss_magma'
+    | 'boss_breath'
+    | 'boss_laser'
+    | 'boss_sunray';
   fromMonsterId: string;
   startX: number;
   startY: number;
@@ -246,6 +258,7 @@ export interface EnemyProjectileEntity {
   chillsBall?: boolean;
   healTargetId?: string;
   vampiricHealRatio?: number;
+  shieldBreakMult?: number;
 }
 
 export interface WorldLootDrop {
@@ -347,7 +360,11 @@ export type GearSetId =
   | 'frost_soul'
   | 'inferno_core'
   | 'arcane_storm'
-  | 'shadow_stalker';
+  | 'shadow_stalker'
+  | 'radiant_aegis'
+  | 'titan_breaker'
+  | 'chrono_weaver'
+  | 'verdant_pact';
 
 export type GearAffixKind =
   | 'crit_rate'
@@ -366,11 +383,17 @@ export interface GearAffix {
 
 export type RelicGearId =
   | 'relic_staff_eternal'
+  | 'relic_staff_frostfire'
   | 'relic_robe_astral'
+  | 'relic_robe_dragonscale'
   | 'relic_ring_ouroboros'
+  | 'relic_ring_phoenix'
   | 'relic_crown_solstice'
+  | 'relic_crown_tempest'
   | 'relic_bracer_thunder'
-  | 'relic_boots_phantom';
+  | 'relic_bracer_gravity'
+  | 'relic_boots_phantom'
+  | 'relic_boots_windwalker';
 
 export interface GearItemData {
   uid: string;
@@ -405,7 +428,11 @@ export type TalentKeystoneId =
   | 'keystone_chain_bloom'
   | 'keystone_aegis_riposte';
 
-export type SummonBannerId = 'banner_archmages' | 'banner_relics' | 'banner_sanctuary';
+export type SummonBannerId =
+  | 'banner_archmages'
+  | 'banner_mixed'
+  | 'banner_sanctuary'
+  | 'banner_relics';
 
 export interface SummonRollItem {
   kind: 'mage' | 'relic_gear' | 'pet' | 'set_gear';
@@ -461,6 +488,7 @@ export interface PendingArcaneEvent {
 }
 
 export type CodexCategoryId =
+  | 'guide'
   | 'rules'
   | 'balls'
   | 'reactions'
@@ -519,6 +547,15 @@ export type SimVisualEvent =
   | { type: 'mage_ultimate_cast'; mageId: MageHeroId; ultName: string; isOvercharged: boolean }
   | { type: 'boss_break_shattered'; monsterId: string; x: number; y: number }
   | { type: 'boss_phase2_enrage'; monsterId: string; bossName: string; x: number; y: number }
+  | { type: 'boss_slam_dodged'; x: number; y: number; splashDamage: number }
+  | {
+      type: 'boss_skill_cast';
+      bossId: string;
+      bossKind: MonsterKind;
+      skillLabel: string;
+      x: number;
+      y: number;
+    }
   | { type: 'relic_obtained'; relicId: RunRelicId }
   | { type: 'xp_level_up'; newLevel: number }
   | { type: 'elemental_reaction'; reaction: ElementalReactionKind; x: number; y: number; bonusDamage: number }
@@ -550,6 +587,8 @@ export interface CombatRunState {
   dailyBountyId?: DailyBountyBossId;
   dailyBountyTier?: DailyBountyTier;
   dailyBountyDayKey?: string;
+  dailyBountyPowerMult?: number;
+  dailyBountyChapterAnchor?: number;
 
   heroX: number;
   heroPrevX: number;
@@ -586,6 +625,11 @@ export interface CombatRunState {
   ultChargeMultiplier?: number;
   waveStartShieldRatio?: number;
   launchIntervalMs?: number;
+  gearArmorReduction?: number;
+  gearElemDmgBonus?: number;
+  gearCritDmgBonus?: number;
+  extraWaveTacticalSteps?: number;
+  ballTiers?: Partial<Record<BallKind, number>>;
 
   evadeCharges?: number;
   overchargeTempLightning?: boolean;
@@ -596,6 +640,9 @@ export interface CombatRunState {
   arcaneStormTriggeredThisTurn?: boolean;
   chainBloomUsedThisTurn?: boolean;
   aegisRipostePrimed?: boolean;
+  verdantThornTurn?: boolean;
+  chronoFreeStepUsedWave?: number;
+  windwalkerStepCritPrimed?: boolean;
   killsTowardVampireFang?: number;
   volleyLaunchedCount?: number;
   volleyTotalCount?: number;
@@ -720,13 +767,13 @@ export interface PersistentSave {
   claimedWaveChests?: Record<number, number[]>;
   endlessBestWave: number;
 
-  equipped: Record<GearSlotId, GearItemData>;
+  equipped: Record<GearSlotId, GearItemData | null>;
   inventory: GearItemData[];
   autoSmeltTier1WhenFull?: boolean;
   relicAscendCores?: number;
   pendingReforgePreview?: PendingReforgePreview | null;
 
-  activePetId: PetId;
+  activePetId: PetId | null;
   unlockedPets: Record<PetId, number>;
   talents: Record<TalentNodeId, number>;
   unlockedKeystones?: TalentKeystoneId[];
@@ -746,7 +793,8 @@ export interface PersistentSave {
 
   discoveredCodexIds?: string[];
   claimedCodexIds?: string[];
-  seenTabUnlocks?: Array<'mages' | 'summon' | 'talents'>;
+  seenTabUnlocks?: string[];
+  seenBattleProps?: BoardPropKind[];
   ch1MasteryShown?: boolean;
 
   tutorialStep: TutorialStepId;

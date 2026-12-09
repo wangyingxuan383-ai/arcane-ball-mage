@@ -16,6 +16,11 @@
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Preserve Capacitor custom native plugin methods & annotations under R8 release minify
+-keepattributes *Annotation*
+-keep class com.astralpinball.chronicle.AppUpdaterPlugin {
+    *;
+}
+-keepclassmembers class * extends com.getcapacitor.Plugin {
+    @com.getcapacitor.PluginMethod <methods>;
+}

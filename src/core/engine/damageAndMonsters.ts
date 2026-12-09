@@ -22,6 +22,7 @@ import {
   addManaCharge,
   applyShallowBounceGuard,
   canOccupyGrid,
+  computeBossSlamColumns,
   computeXpToNext,
   getCounters,
   getEffectiveChapterConfig,
@@ -45,7 +46,6 @@ import {
   createMonsterFromSpec,
   removePropWithLinkedPartner,
   spawnBoardPropDeterministic,
-  spawnPortalPairDeterministic,
 } from './propsAndWaves';
 
 /** Regular kills per wave that grant full ult charge; later kills in the same wave grant half. */
@@ -117,6 +117,37 @@ export function applyFreezeToMonster(
   return true;
 }
 
+export function triggerTempestCrownShieldBreak(
+  state: CombatRunState,
+  target: MonsterEntity,
+): void {
+  if (!hasRelicGear(state, 'relic_crown_tempest')) return;
+  const counters = getCounters(state);
+  if (counters.tempestCrownGuard) return;
+  counters.tempestCrownGuard = true;
+  try {
+    addManaCharge(state, 12);
+    const living = target.hp > 0 ? target : state.monsters.find((m) => m.hp > 0) ?? null;
+    if (living) {
+      const tc = gridCellCenter(living.col, living.row, living.gridW, living.gridH);
+      state.events.push({
+        type: 'vfx_lightning',
+        chain: [{ x: tc.x, y: BOARD.top }, tc],
+      });
+      const boltDmg = Math.max(1, Math.round(1.8 * state.baseBallAtk * state.atkMultiplier));
+      damageMonster(state, living, boltDmg, {
+        hitX: tc.x,
+        hitY: tc.y,
+        heavyHit: true,
+        skipSchoolCounter: true,
+        attributionSource: 'relic_proc',
+      });
+    }
+  } finally {
+    counters.tempestCrownGuard = false;
+  }
+}
+
 export function shredBossBreakGauge(
   state: CombatRunState,
   monster: MonsterEntity,
@@ -169,7 +200,7 @@ export function shredBossBreakGauge(
     monster.breakGauge = 0;
     monster.bossStunnedTurns = 1;
     monster.bossSlamCols = null;
-    monster.actionCd = Math.max(2, monster.actionPeriod || 2);
+    monster.actionCd = 1;
     monster.bossStunAppliedTurn =
       state.phase === 'aiming' ||
       (state.phase === 'enemy_march' && !inActiveMarchLoop) ||
@@ -177,6 +208,9 @@ export function shredBossBreakGauge(
         ? state.turnsPlayed - 1
         : state.turnsPlayed;
     addManaCharge(state, 12);
+    if (getSetCount(state, 'titan_breaker') >= 4) {
+      addManaCharge(state, 15);
+    }
     const center = gridCellCenter(monster.col, monster.row, monster.gridW, monster.gridH);
     state.events.push({
       type: 'boss_break_shattered',
@@ -184,11 +218,22 @@ export function shredBossBreakGauge(
       x: center.x,
       y: center.y,
     });
+    triggerTempestCrownShieldBreak(state, monster);
   }
 }
 
 export function triggerBossPhase2Enrage(state: CombatRunState, boss: MonsterEntity): void {
   boss.phase2Triggered = true;
+  // v7.0 Phase-2 Enrage: purge existing player-helping freebie props from the arena
+  const FREEBIE_PROP_KINDS = new Set([
+    'powder_keg',
+    'prism_bumper',
+    'clone_gate',
+    'portal_in',
+    'portal_out',
+    'heal_crystal',
+  ]);
+  state.props = state.props.filter((p) => !FREEBIE_PROP_KINDS.has(p.kind));
   const center = gridCellCenter(boss.col, boss.row, boss.gridW, boss.gridH);
   state.events.push({
     type: 'boss_phase2_enrage',
@@ -198,21 +243,47 @@ export function triggerBossPhase2Enrage(state: CombatRunState, boss: MonsterEnti
     y: center.y,
   });
 
+  // Immediately ready next turn's 3-col slam threat if not stunned
+  if ((boss.bossStunnedTurns ?? 0) <= 0) {
+    boss.actionCd = 1;
+    if (!boss.bossSlamCols || boss.bossSlamCols.length === 0) {
+      boss.bossSlamCols = computeBossSlamColumns(state.heroX);
+    }
+  }
+
   const chapter = getEffectiveChapterConfig(state);
+  const summonActionCd = state.phase === 'shooting' ? 2 : 1;
   switch (boss.kind) {
     case 'boss_minotaur':
-      spawnBoardPropDeterministic(state, 'powder_keg', 901, 2, 5, true);
-      spawnBoardPropDeterministic(state, 'powder_keg', 902, 2, 5, true);
+      boss.berserkTriggered = true;
+      boss.atk = Math.round(boss.atk * 1.2);
+      spawnBoardPropDeterministic(state, 'stone_pillar', 901, 2, 4, true);
+      spawnBoardPropDeterministic(state, 'stone_pillar', 902, 2, 4, true);
       break;
     case 'boss_dragon':
       state.chilledBallPenalty = 1;
-      spawnBoardPropDeterministic(state, 'stone_pillar', 903, 2, 4, true);
-      spawnBoardPropDeterministic(state, 'prism_bumper', 904, 2, 5, true);
+      spawnBoardPropDeterministic(state, 'ice_wall', 903, 2, 4, true);
+      spawnBoardPropDeterministic(state, 'ice_wall', 904, 2, 4, true);
+      if (state.monsters.length < 9) {
+        const witch = createMonsterFromSpec(
+          state,
+          { kind: 'frost_witch', col: boss.col <= 2 ? BOARD.cols - 1 : 0, row: 1, actionCd: summonActionCd },
+          state.wave,
+          chapter,
+          0,
+          false,
+        );
+        if (witch) {
+          state.monsters.push(witch);
+        }
+      }
       break;
     case 'boss_lich': {
-      const summonActionCd = state.phase === 'shooting' ? 2 : 1;
+      if (typeof boss.breakMax === 'number' && typeof boss.breakGauge === 'number') {
+        boss.breakGauge = Math.min(boss.breakMax, boss.breakGauge + Math.round(boss.breakMax * 0.3));
+      }
       for (let i = 0; i < 2 && state.monsters.length < 9; i += 1) {
-        const escortKind: MonsterKind = i === 0 ? 'archer' : 'shaman';
+        const escortKind: MonsterKind = i === 0 ? 'necromancer' : 'shaman';
         const summoned = createMonsterFromSpec(
           state,
           { kind: escortKind, col: i === 0 ? 0 : BOARD.cols - 1, row: 1, actionCd: summonActionCd },
@@ -229,23 +300,29 @@ export function triggerBossPhase2Enrage(state: CombatRunState, boss: MonsterEnti
     }
     case 'boss_golem':
       boss.divineShield = true;
-      spawnBoardPropDeterministic(state, 'prism_bumper', 905, 2, 4, true);
+      if (typeof boss.breakMax === 'number' && typeof boss.breakGauge === 'number') {
+        boss.breakGauge = Math.min(boss.breakMax, boss.breakGauge + Math.round(boss.breakMax * 0.35));
+      }
+      spawnBoardPropDeterministic(state, 'stone_pillar', 905, 2, 4, true);
       spawnBoardPropDeterministic(state, 'stone_pillar', 906, 2, 4, true);
       break;
     case 'boss_pharaoh':
     default: {
-      spawnPortalPairDeterministic(state, 907, true);
-      if (state.monsters.length < 9) {
-        const mimic = createMonsterFromSpec(
+      boss.divineShield = true;
+      if (state.heroShield > 0) {
+        state.heroShield = Math.floor(state.heroShield * 0.5);
+      }
+      for (let i = 0; i < 2 && state.monsters.length < 9; i += 1) {
+        const guard = createMonsterFromSpec(
           state,
-          { kind: 'mimic_chest', col: (boss.col + 3) % BOARD.cols, row: 0 },
+          { kind: 'orc_shield', col: i === 0 ? 0 : BOARD.cols - 1, row: 2 },
           state.wave,
           chapter,
-          0,
+          i,
           false,
         );
-        if (mimic) {
-          state.monsters.push(mimic);
+        if (guard) {
+          state.monsters.push(guard);
         }
       }
       break;
@@ -917,6 +994,7 @@ export function damageMonster(
       x: center.x,
       y: center.y,
     });
+    triggerTempestCrownShieldBreak(state, monster);
     return;
   }
 
@@ -960,15 +1038,20 @@ export function damageMonster(
       : 1;
   const arcaneVulnMult = (monster.arcaneVulnTurns ?? 0) > 0 ? 1.3 : 1;
   const isBreakBonus = (monster.bossStunnedTurns ?? 0) > 0;
+  const titanBreakBonus = getSetCount(state, 'titan_breaker') >= 4 ? 0.25 : 0;
   const breakStunMult = isBreakBonus
-    ? hasRunRelic(state, 'relic_breaker_hammer')
-      ? 2.05
-      : 1.75
+    ? (hasRunRelic(state, 'relic_breaker_hammer') ? 2.05 : 1.75) + titanBreakBonus
     : 1;
   const treantFireVulnMult =
     monster.kind === 'thorn_treant' && (monster.burnTurns > 0 || Boolean(opts.isFireDamage))
       ? 1.6
       : 1;
+  const fireTier = state.ballTiers?.fire ?? 1;
+  const fireBurnAuraMult =
+    monster.burnTurns > 0 && fireTier >= 2 ? (fireTier >= 3 ? 1.25 : 1.15) : 1;
+  const iceTier = state.ballTiers?.ice ?? 1;
+  const iceControlAuraMult =
+    (monster.frozenTurns > 0 || isBreakBonus) && iceTier >= 2 ? (iceTier >= 3 ? 1.3 : 1.18) : 1;
 
   const damage = Math.max(
     1,
@@ -979,7 +1062,9 @@ export function damageMonster(
         // superconduct and break-stun are both "vulnerable" windows: take the stronger, don't stack
         Math.max(superconductMult, breakStunMult) *
         arcaneVulnMult *
-        treantFireVulnMult,
+        treantFireVulnMult *
+        fireBurnAuraMult *
+        iceControlAuraMult,
     ),
   );
   const prevMonsterHp = monster.hp;

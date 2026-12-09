@@ -188,6 +188,8 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     const save = createStarterSave();
     save.unlockedChapter = 3;
     save.selectedChapter = 2;
+    save.equipped.ring = { uid: 'pre_ring', slot: 'ring', tier: 1, level: 1, setId: 'inferno_core' };
+    save.equipped.crown = { uid: 'pre_crown', slot: 'crown', tier: 1, level: 1, setId: 'arcane_storm' };
     resetStoreWithSave(save);
 
     const ch2 = getChapterById(2);
@@ -210,11 +212,13 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     expect(firstSummary.earnedStars).toBe(2);
     expect(firstSummary.bonusGems).toBe(ch2.clearGems + 15); // 2★ = clearGems + (2-1)*15
     expect(firstSummary.bonusCrystals).toBe(ch2.clearCrystals);
-    expect(firstSummary.bonusScrolls).toBe(1);
-    expect(firstSummary.droppedGear).toBeUndefined();
+    // v7.0: Ch.2 first clear awards 0 scrolls (Ch.3 awards +5 starter scrolls for Ch.4 Summon Sanctuary unlock)
+    expect(firstSummary.bonusScrolls).toBe(0);
+    // v7.0: Ch.2 first clear gifts newly unlocked Crown milestone piece
+    expect(firstSummary.droppedGear?.slot).toBe('crown');
     expect(useGameStore.getState().save.gems - gemsBefore1).toBe(ch2.clearGems + 15);
     expect(useGameStore.getState().save.crystals - crystalsBefore1).toBe(ch2.clearCrystals);
-    expect((useGameStore.getState().save.wishScrolls ?? 0) - (scrollsBefore1 ?? 0)).toBe(1);
+    expect((useGameStore.getState().save.wishScrolls ?? 0) - (scrollsBefore1 ?? 0)).toBe(0);
 
     // 2nd clear of Chapter 2 at same 2★ -> 0 gems, 0 crystals, 0 scrolls, grants droppedGear + 45% repeat gold
     useGameStore.setState({ runInstanceId: 2, settledRunInstanceId: null });
@@ -271,6 +275,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     expect(MAX_PET_LEVEL).toBe(15);
 
     const save = createStarterSave();
+    save.unlockedChapter = 10;
     save.gold = 900_000;
     save.crystals = 5_000;
     save.wishScrolls = 200;
@@ -287,16 +292,19 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     const blocked16 = useGameStore.getState().unlockOrUpgradePet('ice_dragon');
     expect(blocked16).toEqual({ ok: false, action: 'none', newLevel: 15 });
 
+    // v7.0: banner_sanctuary is the Pet Sanctuary banner (banner_relics is now PURE S-Relics)
     // Duplicate Lv.15 pet from gacha grants 4 base + 12 overflow = 16 astralEmbers and keeps Lv.15
     let pulledMaxedPet = false;
     for (let batch = 0; batch < 12 && !pulledMaxedPet; batch += 1) {
-      const pullRes = useGameStore.getState().performSummon('banner_relics', 10);
+      const pullRes = useGameStore.getState().performSummon('banner_sanctuary', 10);
       expect(pullRes.ok).toBe(true);
       const petRoll = pullRes.rolls.find((r) => r.kind === 'pet');
       if (petRoll) {
+        const expectedOverflow = petRoll.rarity === 5 ? 24 : 12;
+        const expectedTotalEmbers = (petRoll.rarity === 5 ? 8 : 4) + expectedOverflow;
         expect(petRoll.petUpgradedTo).toBe(15);
-        expect(petRoll.embersGranted).toBe(16); // 4 base + 12 duplicate max-cap embers
-        expect(petRoll.subLabel).toContain('+12');
+        expect(petRoll.embersGranted).toBe(expectedTotalEmbers); // base + 12/lv duplicate max-cap overflow embers
+        expect(petRoll.subLabel).toContain(`+${expectedOverflow}`);
         expect(useGameStore.getState().save.unlockedPets[petRoll.id as 'ice_dragon']).toBe(15);
         pulledMaxedPet = true;
       }
@@ -361,6 +369,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
   it('3. Anti-Save-Scumming & Seeded metaRngState: clears AUTOSAVE_RUN_KEY on lethal/defeat checkpoint and replays 10 summons + 3 reforges deterministically after ABM6- import', () => {
     const { storage } = installMockWindowStorage();
     const save = createStarterSave();
+    save.unlockedChapter = 10;
     save.gems = 20_000;
     save.wishScrolls = 0;
     save.gold = 100_000;
@@ -500,7 +509,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     resetStoreWithSave(save);
 
     // Safe Forge: startReforgePreview -> confirmReforgePreview(false) keeps oldAffixes
-    const origAffixes = structuredClone(useGameStore.getState().save.equipped.staff.affixes);
+    const origAffixes = structuredClone(useGameStore.getState().save.equipped.staff?.affixes);
     const preview1 = useGameStore
       .getState()
       .startReforgePreview({ location: 'equipped', slot: 'staff' });
@@ -511,7 +520,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     const keptOld = useGameStore.getState().confirmReforgePreview(false);
     expect(keptOld.ok).toBe(true);
     expect(useGameStore.getState().save.pendingReforgePreview).toBeNull();
-    expect(useGameStore.getState().save.equipped.staff.affixes).toEqual(origAffixes);
+    expect(useGameStore.getState().save.equipped.staff?.affixes).toEqual(origAffixes);
 
     // Safe Forge: startReforgePreview -> confirmReforgePreview(true) applies newAffixes
     const preview2 = useGameStore
@@ -522,16 +531,22 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     const appliedNew = useGameStore.getState().confirmReforgePreview(true);
     expect(appliedNew.ok).toBe(true);
     expect(useGameStore.getState().save.pendingReforgePreview).toBeNull();
-    expect(useGameStore.getState().save.equipped.staff.affixes).toEqual(candidateNewAffixes);
+    expect(useGameStore.getState().save.equipped.staff?.affixes).toEqual(candidateNewAffixes);
 
     // 1-step targeted set conversion directly to 'inferno_core'
     const converted = useGameStore
       .getState()
       .convertGearSet({ location: 'equipped', slot: 'staff' }, 'inferno_core');
     expect(converted.ok).toBe(true);
-    expect(useGameStore.getState().save.equipped.staff.setId).toBe('inferno_core');
+    expect(useGameStore.getState().save.equipped.staff?.setId).toBe('inferno_core');
 
-    // S-Relic Ascension #1: consumes 1 relicAscendCore to upgrade Tier 4 -> Tier 5 (Lv.80 cap)
+    // S-Relic Ascension #1: consumes 2 relicAscendCores (3-in-1 core substitution) to upgrade Tier 4 -> Tier 5 (Lv.80 cap)
+    useGameStore.setState((s) => ({
+      save: {
+        ...s.save,
+        relicAscendCores: 2,
+      },
+    }));
     const ascendCoreRes = useGameStore
       .getState()
       .ascendRelicGear({ location: 'equipped', slot: 'staff' });
@@ -539,17 +554,23 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     expect(ascendCoreRes.consumedCore).toBe(true);
     expect(ascendCoreRes.consumedDuplicateUid).toBeNull();
     expect(useGameStore.getState().save.relicAscendCores).toBe(0);
-    expect(useGameStore.getState().save.equipped.staff.tier).toBe(5);
+    expect(useGameStore.getState().save.equipped.staff?.tier).toBe(5);
     expect(GEAR_TIER_MAX_LEVEL[5]).toBe(80);
 
-    // S-Relic Ascension #2: with 0 cores, consumes unlocked duplicate Tier 4 S-Relic from inventory
+    // S-Relic Ascension #2: with 1 core + 1 unlocked duplicate Tier 4 S-Relic -> 3-in-1 succeeds!
+    useGameStore.setState((s) => ({
+      save: {
+        ...s.save,
+        relicAscendCores: 1,
+      },
+    }));
     const ascendDupRes = useGameStore
       .getState()
       .ascendRelicGear({ location: 'equipped', slot: 'robe' });
     expect(ascendDupRes.ok).toBe(true);
-    expect(ascendDupRes.consumedCore).toBe(false);
+    expect(ascendDupRes.consumedCore).toBe(true);
     expect(ascendDupRes.consumedDuplicateUid).toBe('s_robe_dup_unlocked');
-    expect(useGameStore.getState().save.equipped.robe.tier).toBe(5);
+    expect(useGameStore.getState().save.equipped.robe?.tier).toBe(5);
     expect(
       useGameStore.getState().save.inventory.some((i) => i.uid === 's_robe_dup_unlocked'),
     ).toBe(false);
@@ -1109,17 +1130,23 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     expect(
       useGameStore.getState().startReforgePreview({ location: 'equipped', slot: 'staff' }).ok,
     ).toBe(true);
+    useGameStore.setState((s) => ({
+      save: {
+        ...s.save,
+        relicAscendCores: 2,
+      },
+    }));
     const blockedAscend = useGameStore
       .getState()
       .ascendRelicGear({ location: 'equipped', slot: 'staff' });
     expect(blockedAscend.ok).toBe(false);
-    expect(useGameStore.getState().save.equipped.staff.tier).toBe(4);
-    expect(useGameStore.getState().save.relicAscendCores).toBe(1);
+    expect(useGameStore.getState().save.equipped.staff?.tier).toBe(4);
+    expect(useGameStore.getState().save.relicAscendCores).toBe(2);
     expect(useGameStore.getState().confirmReforgePreview(true).ok).toBe(true);
     expect(
       useGameStore.getState().ascendRelicGear({ location: 'equipped', slot: 'staff' }).ok,
     ).toBe(true);
-    expect(useGameStore.getState().save.equipped.staff.tier).toBe(5);
+    expect(useGameStore.getState().save.equipped.staff?.tier).toBe(5);
 
     // ------------------------------------------------------------------------
     // C. gachaRngState Isolation: free sweep, merge, and reforge do NOT alter 10-pull outcome
@@ -1235,6 +1262,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
 
     // 5★ relic_gear summon with 80/80 bag (1 unlocked T2 item + 79 locked items): auto-smelts T2 & stays <= 80
     let smeltRelicBagSave = structuredClone(capSave);
+    smeltRelicBagSave.unlockedChapter = 10;
     smeltRelicBagSave.wishScrolls = 50;
     smeltRelicBagSave.inventory = Array.from({ length: MAX_INVENTORY_CAPACITY }, (_, idx) => ({
       uid: `summon_bag_${idx}`,
@@ -1261,6 +1289,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
 
     // 5★ relic_gear summon when all 80 bag items are locked: converts overflow to +1200 gold, +8 crystals, +1 core
     let allLockedBagSave = structuredClone(capSave);
+    allLockedBagSave.unlockedChapter = 10;
     allLockedBagSave.wishScrolls = 50;
     allLockedBagSave.relicAscendCores = 0;
     allLockedBagSave.inventory = Array.from({ length: MAX_INVENTORY_CAPACITY }, (_, idx) => ({
@@ -1378,15 +1407,15 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     expect(previewEquipped.ok).toBe(true);
     expect(previewEquipped.preview?.targetUid).toBe('raw_unenriched_crown_t3');
     expect(previewEquipped.preview?.oldAffixes.length).toBe(2);
-    expect(useGameStore.getState().save.equipped.crown.affixes).toEqual(
+    expect(useGameStore.getState().save.equipped.crown?.affixes).toEqual(
       previewEquipped.preview?.oldAffixes,
     );
 
     // Block displacing equipped pending item via equipInventoryItem and block convertGearSet
     const goldDuringEqPreview = useGameStore.getState().save.gold;
-    const setDuringEqPreview = useGameStore.getState().save.equipped.crown.setId;
+    const setDuringEqPreview = useGameStore.getState().save.equipped.crown?.setId;
     useGameStore.getState().equipInventoryItem('bag_crown_t2');
-    expect(useGameStore.getState().save.equipped.crown.uid).toBe('raw_unenriched_crown_t3');
+    expect(useGameStore.getState().save.equipped.crown?.uid).toBe('raw_unenriched_crown_t3');
     expect(useGameStore.getState().save.inventory.some((it) => it.uid === 'bag_crown_t2')).toBe(
       true,
     );
@@ -1396,12 +1425,12 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
       .convertGearSet({ location: 'equipped', slot: 'crown' });
     expect(blockedEqConvert.ok).toBe(false);
     expect(useGameStore.getState().save.gold).toBe(goldDuringEqPreview);
-    expect(useGameStore.getState().save.equipped.crown.setId).toBe(setDuringEqPreview);
+    expect(useGameStore.getState().save.equipped.crown?.setId).toBe(setDuringEqPreview);
 
     // Confirm Keep Old restores non-empty enriched oldAffixes
     const snapshotOldAffixes = structuredClone(previewEquipped.preview!.oldAffixes);
     expect(useGameStore.getState().confirmReforgePreview(false).ok).toBe(true);
-    expect(useGameStore.getState().save.equipped.crown.affixes).toEqual(snapshotOldAffixes);
+    expect(useGameStore.getState().save.equipped.crown?.affixes).toEqual(snapshotOldAffixes);
 
     // Start preview on unenriched T2 bag item -> blocks equipInventoryItem & convertGearSet on that bag item
     const previewBag = useGameStore
@@ -1411,7 +1440,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     expect(previewBag.preview?.oldAffixes.length).toBe(1);
 
     useGameStore.getState().equipInventoryItem('bag_crown_t2');
-    expect(useGameStore.getState().save.equipped.crown.uid).toBe('raw_unenriched_crown_t3');
+    expect(useGameStore.getState().save.equipped.crown?.uid).toBe('raw_unenriched_crown_t3');
     expect(useGameStore.getState().save.inventory.some((it) => it.uid === 'bag_crown_t2')).toBe(
       true,
     );

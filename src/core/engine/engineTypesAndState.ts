@@ -3,6 +3,7 @@ import {
   MONSTER_META,
   REALM_CONFIGS,
   getChapterById,
+  getGearSlotSecondaryBonus,
 } from '../catalog';
 import {
   BOARD,
@@ -84,6 +85,8 @@ export interface RunInternalCounters {
   nextMonsterSeq: number;
   nextPropSeq: number;
   lastPetSupportTurn: number;
+  radiantAegisThunderTurn: number;
+  tempestCrownGuard: boolean;
   launchedInVolley: number;
   totalInVolley: number;
   hourglassBonusStartIdx: number;
@@ -157,6 +160,10 @@ export interface InitialRunLoadout {
   flankDamageBonus: number;
   bossBreakMultiplier: number;
   ultChargeMultiplier: number;
+  gearArmorReduction: number;
+  gearElemDmgBonus: number;
+  gearCritDmgBonus: number;
+  extraWaveTacticalSteps: number;
   starterEvade: number;
   launchIntervalMs: number;
 }
@@ -222,6 +229,8 @@ export function getCounters(state: CombatRunState): RunInternalCounters {
       nextMonsterSeq: Math.max(state.monstersKilled + state.monsters.length, maxMonsterSeq) + 1,
       nextPropSeq: Math.max(state.props?.length ?? 0, maxPropSeq) + 1,
       lastPetSupportTurn: -1,
+      radiantAegisThunderTurn: -1,
+      tempestCrownGuard: false,
       launchedInVolley: restoredLaunched,
       totalInVolley: restoredTotal,
       hourglassBonusStartIdx: restoredHourglassStart,
@@ -234,8 +243,8 @@ export function getCounters(state: CombatRunState): RunInternalCounters {
   return counters;
 }
 
-export function getWaveTacticalSteps(activeMageId: MageHeroId): number {
-  return activeMageId === 'arcane_apprentice' ? 2 : 1;
+export function getWaveTacticalSteps(activeMageId: MageHeroId, extraSteps = 0): number {
+  return (activeMageId === 'arcane_apprentice' ? 2 : 1) + Math.max(0, Math.floor(extraSteps));
 }
 
 export function recordDamageAttribution(
@@ -369,12 +378,20 @@ export function getEffectiveChapterConfig(
     const tier = state.dailyBountyTier ?? 1;
     const tierCfg = bounty.tierRewards[tier] ?? bounty.tierRewards[1];
     const realm = REALM_CONFIGS[Math.max(0, Math.min(REALM_CONFIGS.length - 1, bounty.realmId - 1))]!;
-    // Ensure Tier 1 < Tier 2 < Tier 3 even at chapterId === 1 without ch1 prologue distortion
-    const baseHpMult = state.chapterId <= 1 ? 1.85 : base.hpMult;
-    const baseAtkMult = state.chapterId <= 1 ? 1.65 : base.atkMult;
+    const anchorChapter = Math.max(1, state.dailyBountyChapterAnchor ?? state.chapterId);
+    const anchorCfg = getChapterById(anchorChapter);
+    const baseHpMult = anchorChapter <= 1 ? 2.2 : anchorCfg.hpMult;
+    const baseAtkMult = anchorChapter <= 1 ? 1.8 : anchorCfg.atkMult;
+    const powerHpMult =
+      typeof state.dailyBountyPowerMult === 'number' && Number.isFinite(state.dailyBountyPowerMult)
+        ? Math.max(1.0, Math.min(2.6, state.dailyBountyPowerMult))
+        : 1.0;
+    const powerAtkMult = Number(
+      Math.max(1.0, Math.min(2.0, Math.pow(powerHpMult, 0.72))).toFixed(2),
+    );
     return {
       ...base,
-      id: Math.max(2, state.chapterId),
+      id: Math.max(2, anchorChapter),
       realmId: realm.id,
       realmName: realm.name,
       name: bounty.title,
@@ -387,8 +404,8 @@ export function getEffectiveChapterConfig(
       bossKind: bounty.bossKind,
       bossName: bounty.name,
       bossSpritePath: bounty.bossSpritePath,
-      hpMult: Number((baseHpMult * tierCfg.hpScale).toFixed(2)),
-      atkMult: Number((baseAtkMult * tierCfg.atkScale).toFixed(2)),
+      hpMult: Number((baseHpMult * tierCfg.hpScale * powerHpMult).toFixed(2)),
+      atkMult: Number((baseAtkMult * tierCfg.atkScale * powerAtkMult).toFixed(2)),
     };
   }
   if (state.mode !== 'endless_tower') {
@@ -639,8 +656,8 @@ export function computeBossSlamColumns(heroX: number): number[] {
     0,
     Math.min(BOARD.cols - 1, Math.floor((heroX - BOARD.left) / BOARD.tileSize)),
   );
-  const secondCol = heroCol + 1 < BOARD.cols ? heroCol + 1 : Math.max(0, heroCol - 1);
-  return heroCol <= secondCol ? [heroCol, secondCol] : [secondCol, heroCol];
+  const startCol = Math.max(0, Math.min(BOARD.cols - 3, heroCol - 1));
+  return [startCol, startCol + 1, startCol + 2];
 }
 
 export function redirectSniperBall(
@@ -800,12 +817,12 @@ export function deriveInitialRunLoadout(
   chapter: ChapterConfig,
   heroMaxHp: number,
 ): InitialRunLoadout {
-  const staffTier = save.equipped?.staff?.tier ?? 1;
-  const robeTier = save.equipped?.robe?.tier ?? 1;
-  const ringTier = save.equipped?.ring?.tier ?? 1;
-  const crownTier = save.equipped?.crown?.tier ?? 1;
-  const bracerTier = save.equipped?.bracer?.tier ?? 1;
-  const bootsTier = save.equipped?.boots?.tier ?? 1;
+  const staffTier = save.equipped?.staff?.tier ?? 0;
+  const robeTier = save.equipped?.robe?.tier ?? 0;
+  const ringTier = save.equipped?.ring?.tier ?? 0;
+  const crownTier = save.equipped?.crown?.tier ?? 0;
+  const bracerTier = save.equipped?.bracer?.tier ?? 0;
+  const bootsTier = save.equipped?.boots?.tier ?? 0;
 
   const arsenalLv = Math.max(0, save.talents?.arsenal ?? 0);
   const precisionLv = Math.max(0, save.talents?.precision ?? 0);
@@ -815,10 +832,10 @@ export function deriveInitialRunLoadout(
   const fortuneLv = Math.max(0, save.talents?.fortune ?? 0);
   const giantSlayerLv = Math.max(0, save.talents?.giant_slayer ?? 0);
 
-  const activePetId = save.activePetId ?? null;
-  const petLevel = activePetId
-    ? Math.max(1, Math.min(MAX_PET_LEVEL, save.unlockedPets?.[activePetId] ?? 1))
-    : 1;
+  const rawPetId = save.activePetId ?? null;
+  const rawPetLv = rawPetId ? (save.unlockedPets?.[rawPetId] ?? 0) : 0;
+  const activePetId = rawPetId && rawPetLv > 0 ? rawPetId : null;
+  const petLevel = activePetId ? Math.max(1, Math.min(MAX_PET_LEVEL, rawPetLv)) : 0;
 
   // Fallback to arcane_apprentice ★1 when loading legacy saves without mages roster
   const activeMageId: MageHeroId =
@@ -830,7 +847,7 @@ export function deriveInitialRunLoadout(
   const mageMeta = MAGE_HERO_META[activeMageId];
   const hasExplicitMageRoster = Boolean(save.mages);
 
-  // Aggregate 6-slot set bonuses, random affixes, S-grade relic gear, and talent keystones
+  // Aggregate 6-slot inherent secondary traits, set bonuses, random affixes, S-grade relics, and keystones
   const activeSetCounts = computeEquippedSetCounts(save.equipped ?? {});
   const activeRelicGearIds: RelicGearId[] = [];
   const activeKeystoneIds: TalentKeystoneId[] = Array.isArray(save.unlockedKeystones)
@@ -845,9 +862,32 @@ export function deriveInitialRunLoadout(
   let affixUltChargeAdd = 0;
   let affixWaveShieldAdd = 0;
 
+  let slotElemDmgAdd = 0;
+  let slotArmorRedAdd = 0;
+  let slotCritAdd = 0;
+  let slotCritDmgAdd = 0;
+  let slotUltChargeAdd = 0;
+  let slotStarterManaAdd = 0;
+  let slotWallBounceAdd = 0;
+  let slotBossBreakAdd = 0;
+  let slotWaveShieldAdd = 0;
+  let extraWaveTacticalSteps = 0;
+
   for (const slot of ALL_EQUIP_SLOTS) {
     const piece = save.equipped?.[slot];
     if (!piece) continue;
+    const sec = getGearSlotSecondaryBonus(slot, piece.tier);
+    slotElemDmgAdd += sec.elemDmgBonus ?? 0;
+    slotArmorRedAdd += sec.armorReduction ?? 0;
+    slotCritAdd += sec.critRate ?? 0;
+    slotCritDmgAdd += sec.critDmgBonus ?? 0;
+    slotUltChargeAdd += sec.ultCharge ?? 0;
+    slotStarterManaAdd += sec.starterMana ?? 0;
+    slotWallBounceAdd += sec.wallBounce ?? 0;
+    slotBossBreakAdd += sec.bossBreak ?? 0;
+    slotWaveShieldAdd += sec.waveShield ?? 0;
+    extraWaveTacticalSteps += sec.extraTacticalSteps ?? 0;
+
     if (piece.relicId && !activeRelicGearIds.includes(piece.relicId)) {
       activeRelicGearIds.push(piece.relicId);
     }
@@ -882,14 +922,8 @@ export function deriveInitialRunLoadout(
     }
   }
 
-  const starterDeck: BallKind[] = [
-    'normal',
-    'normal',
-    'normal',
-    'normal',
-    'lightning',
-    'fire',
-  ];
+  // v7.0: Pure starter deck of 5 normal balls; elemental balls come from upgrades, T3 staff, owl pet, or mage star kit
+  const starterDeck: BallKind[] = ['normal', 'normal', 'normal', 'normal', 'normal'];
   if (bootsTier >= 3) {
     starterDeck.push('normal');
   }
@@ -904,19 +938,41 @@ export function deriveInitialRunLoadout(
   }
   starterDeck.push(...mageMeta.getStarterExtraBalls(mageStars));
 
+  if (activeRelicGearIds.includes('relic_boots_windwalker')) {
+    extraWaveTacticalSteps += 1;
+  }
+
   const mageCritAdd = activeMageId === 'shadow_trickster' ? 0.12 : 0;
   const setCritAdd = (activeSetCounts.shadow_stalker ?? 0) >= 2 ? 0.1 : 0;
+  const phoenixRingCritAdd = activeRelicGearIds.includes('relic_ring_phoenix') ? 0.1 : 0;
   const critRate = Math.min(
     0.95,
     Number(
       (
         0.08 +
-        (ringTier >= 3 ? 0.1 : 0) +
+        slotCritAdd +
+        (ringTier >= 3 ? 0.05 : 0) +
         (activePetId === 'thunder_owl' ? 0.08 : 0) +
         precisionLv * 0.02 +
         mageCritAdd +
         setCritAdd +
+        phoenixRingCritAdd +
         affixCritAdd
+      ).toFixed(4),
+    ),
+  );
+
+  const gearCritDmgBonus = Number(
+    (slotCritDmgAdd + (activeRelicGearIds.includes('relic_ring_phoenix') ? 0.3 : 0)).toFixed(4),
+  );
+  const gearElemDmgBonus = Number(slotElemDmgAdd.toFixed(4));
+  const gearArmorReduction = Math.min(
+    0.45,
+    Number(
+      (
+        slotArmorRedAdd +
+        ((activeSetCounts.verdant_pact ?? 0) >= 2 ? 0.06 : 0) +
+        (activeRelicGearIds.includes('relic_robe_dragonscale') ? 0.1 : 0)
       ).toFixed(4),
     ),
   );
@@ -933,7 +989,8 @@ export function deriveInitialRunLoadout(
   const stormSetWallAdd = (activeSetCounts.arcane_storm ?? 0) >= 2 ? 0.12 : 0;
   const wallBounceBonus = Number(
     (
-      (bracerTier >= 3 ? 0.2 : 0) +
+      slotWallBounceAdd +
+      (bracerTier >= 3 ? 0.08 : 0) +
       ricochetLv * 0.04 +
       apprenticeWallAdd +
       stormSetWallAdd +
@@ -941,15 +998,23 @@ export function deriveInitialRunLoadout(
     ).toFixed(4),
   );
 
-  const bossDamageBonus = Number((giantSlayerLv * 0.05 + affixBossBreakAdd * 0.35).toFixed(4));
-  const robeWaveHealRatio = activeRelicGearIds.includes('relic_robe_astral')
-    ? 0.1
-    : robeTier >= 3
-      ? 0.06
-      : 0;
+  const bossDamageBonus = Number(
+    (
+      giantSlayerLv * 0.05 +
+      ((activeSetCounts.titan_breaker ?? 0) >= 2 ? 0.12 : 0) +
+      affixBossBreakAdd * 0.35
+    ).toFixed(4),
+  );
+  const robeWaveHealRatio = Number(
+    (
+      (activeRelicGearIds.includes('relic_robe_astral') ? 0.1 : robeTier >= 3 ? 0.06 : 0) +
+      ((activeSetCounts.verdant_pact ?? 0) >= 2 ? 0.04 : 0)
+    ).toFixed(4),
+  );
 
   const hasSolsticeCrown = activeRelicGearIds.includes('relic_crown_solstice');
-  const rawBaseMana = manaFlowLv * 6;
+  const chronoManaAdd = (activeSetCounts.chrono_weaver ?? 0) >= 2 ? 20 : 0;
+  const rawBaseMana = manaFlowLv * 6 + slotStarterManaAdd + chronoManaAdd;
   const crownBoostedMana = crownTier >= 3 ? Math.max(40, rawBaseMana) : rawBaseMana;
   const manaCharge = hasSolsticeCrown
     ? Math.min(200, crownBoostedMana + 40)
@@ -957,6 +1022,8 @@ export function deriveInitialRunLoadout(
 
   const waveStartShieldRatio = Number(
     (
+      slotWaveShieldAdd +
+      ((activeSetCounts.radiant_aegis ?? 0) >= 2 ? 0.08 : 0) +
       (activeMageId === 'ember_pyromancer' ? 0.16 : 0) +
       (activeMageId === 'arcane_apprentice' && mageStars >= 3 ? 0.05 : 0) +
       affixWaveShieldAdd
@@ -990,6 +1057,7 @@ export function deriveInitialRunLoadout(
       (activeMageId === 'frost_archmage' ? (mageStars >= 4 ? 0.35 : 0.2) : 0) +
       (activeMageId === 'ember_pyromancer' ? (mageStars >= 2 ? 0.4 : 0.25) : 0) +
       ((activeSetCounts.inferno_core ?? 0) >= 2 ? 0.22 : 0) +
+      (activeRelicGearIds.includes('relic_staff_frostfire') ? 0.4 : 0) +
       affixReactionAdd
     ).toFixed(4),
   );
@@ -1006,6 +1074,9 @@ export function deriveInitialRunLoadout(
   const bossBreakMultiplier = Number(
     (
       1 +
+      slotBossBreakAdd +
+      ((activeSetCounts.titan_breaker ?? 0) >= 2 ? 0.2 : 0) +
+      (activeRelicGearIds.includes('relic_bracer_gravity') ? 0.25 : 0) +
       (activeMageId === 'ember_pyromancer' && mageStars >= 2 ? 0.25 : 0) +
       affixBossBreakAdd
     ).toFixed(4),
@@ -1014,6 +1085,7 @@ export function deriveInitialRunLoadout(
   const ultChargeMultiplier = Number(
     (
       1 +
+      slotUltChargeAdd +
       (activeMageId === 'void_chronomancer' ? (mageStars >= 2 ? 0.3 : 0.18) : 0) +
       ((activeSetCounts.arcane_storm ?? 0) >= 2 ? 0.18 : 0) +
       affixUltChargeAdd
@@ -1045,6 +1117,10 @@ export function deriveInitialRunLoadout(
     flankDamageBonus,
     bossBreakMultiplier,
     ultChargeMultiplier,
+    gearArmorReduction,
+    gearElemDmgBonus,
+    gearCritDmgBonus,
+    extraWaveTacticalSteps,
     starterEvade,
     launchIntervalMs: mageMeta.launchIntervalMs,
   };

@@ -24,13 +24,14 @@ import {
   MAX_ACTIVE_PROPS,
   type WaveSpawnSpec,
   buildDeterministicArcaneEvent,
-  computeBossSlamColumns,
   enterBossDeathClimax,
   findSpawnCell,
   forceClearBossFootprint,
   getCounters,
   getEffectiveChapterConfig,
+  getSetCount,
   getWaveTacticalSteps,
+  hasRelicGear,
   hasRunRelic,
   isCellOccupiedByMonster,
   isPassThroughProp,
@@ -894,11 +895,11 @@ export function buildWaveBlueprint(
  * "trivial, trivial, suddenly dead". Piecewise-linear by chapter.
  */
 const ENEMY_HP_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
-  [1, 1.0],
-  [2, 1.35],
-  [4, 1.5],
-  [6, 1.5],
-  [8, 1.65],
+  [1, 0.68],
+  [2, 1.05],
+  [4, 1.12],
+  [6, 1.28],
+  [8, 1.55],
   [10, 1.25],
   [15, 1.25],
   [20, 1.05],
@@ -912,12 +913,12 @@ const ENEMY_HP_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
 // Derived so a typical enemy hit is the same share of the expected hero HP as in Ch.2 (no one-shots
 // mid-game); challenge comes from tankier enemies and sustained attrition instead.
 const ENEMY_ATK_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
-  [1, 1.0],
-  [2, 1.04],
-  [3, 0.86],
-  [4, 0.77],
-  [5, 0.7],
-  [6, 0.67],
+  [1, 0.72],
+  [2, 0.85],
+  [3, 0.78],
+  [4, 0.72],
+  [5, 0.66],
+  [6, 0.65],
   [8, 0.7],
   [10, 0.61],
   [12, 0.64],
@@ -992,7 +993,8 @@ function computeMonsterStatsBase(
   const bossWaveFactor = isCh1Prologue ? 1 : 1 + Math.max(1, wave) * 0.045;
 
   if (spec.isBoss) {
-    const bossHpMult = isCh1Prologue ? 148 : 125 * bossWaveFactor;
+    // v7.0: Pure starter has 5 normal balls & no pet, and Boss acts every turn -> 102x keeps W10 tense yet 100% clearable by skilled play
+    const bossHpMult = isCh1Prologue ? 102 : 125 * bossWaveFactor;
     return {
       maxHp: Math.round(bossHpMult * unitAtk),
       atk: Math.round(BASELINE_HERO_MAX_HP * (isCh1Prologue ? 0.34 : 0.36) * effAtkMult),
@@ -1166,7 +1168,7 @@ function computeMonsterStatsBase(
         maxHp: Math.round(bossHpMult * unitAtk),
         atk: Math.round(BASELINE_HERO_MAX_HP * (isCh1Prologue ? 0.34 : 0.36) * effAtkMult),
         actionPeriod: 2,
-        defaultActionCd: 2,
+        defaultActionCd: 1,
       };
     }
   }
@@ -1207,8 +1209,19 @@ export function createMonsterFromSpec(
   const isElite = Boolean(spec.isElite);
   const finalMaxHp = isElite ? Math.round(stats.maxHp * 1.45) : stats.maxHp;
   const finalAtk = isElite ? Math.round(stats.atk * 1.18) : stats.atk;
-  const actionCd = spec.actionCd ?? stats.defaultActionCd;
+  const actionCd = isBoss || isMiniBoss ? 1 : (spec.actionCd ?? stats.defaultActionCd);
   const affixes = spec.affixes && spec.affixes.length > 0 ? [...spec.affixes] : undefined;
+
+  const breakAnchorChapter =
+    state.mode === 'daily_bounty'
+      ? Math.max(1, state.dailyBountyChapterAnchor ?? state.chapterId)
+      : state.mode === 'endless_tower'
+        ? Math.max(4, Math.ceil(wave / 2))
+        : Math.max(1, state.chapterId);
+  const scaledBossBreakMax = 100 + Math.floor(Math.max(0, breakAnchorChapter - 1) * 18);
+  const finalBreakMax = isMiniBoss
+    ? Math.max(65, Math.round(scaledBossBreakMax * 0.65))
+    : scaledBossBreakMax;
 
   return {
     id: `m_${wave}_${seq}_${spec.kind}`,
@@ -1242,16 +1255,16 @@ export function createMonsterFromSpec(
     ...(affixes?.includes('aegis_shield') ? { divineShield: true } : {}),
     ...(isBoss || isMiniBoss
       ? {
-          breakMax: 100,
-          breakGauge: 100,
+          breakMax: finalBreakMax,
+          breakGauge: finalBreakMax,
           bossStunnedTurns: 0,
           phase2Triggered: false,
         }
       : {}),
     actionCd,
     actionPeriod: stats.actionPeriod,
-    bossSlamCols:
-      (isBoss || isMiniBoss) && actionCd <= 1 ? computeBossSlamColumns(state.heroX) : null,
+    // Boss opens with signature active skill on Turn 1 and telegraphs 3-col slam for Turn 2
+    bossSlamCols: null,
     bossTurnCounter: 0,
     frozenTurns: 0,
     burnTurns: 0,
@@ -1315,7 +1328,10 @@ function isArcaneWorkshopWave(state: CombatRunState, wave: number): boolean {
 }
 
 export function spawnWave(state: CombatRunState, wave: number, marchDropIn: boolean): void {
-  state.tacticalStepsLeft = getWaveTacticalSteps(state.activeMageId);
+  state.tacticalStepsLeft = getWaveTacticalSteps(
+    state.activeMageId,
+    state.extraWaveTacticalSteps ?? 0,
+  );
   state.waveKillChargeCount = 0;
   const chapter = getEffectiveChapterConfig(state, wave);
   if (state.mode === 'endless_tower' || state.mode === 'daily_bounty') {
@@ -1502,6 +1518,9 @@ export function advanceWaveWithHeal(state: CombatRunState): void {
   }
 
   if (healedAmt > 0 || shieldGained > 0) {
+    if (getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
     state.events.push({
       type: 'hero_healed',
       amount: healedAmt,
@@ -1527,6 +1546,8 @@ export function enterAimingPhase(state: CombatRunState): void {
   state.combo = 0;
   state.arcaneStormTriggeredThisTurn = false;
   state.chainBloomUsedThisTurn = false;
+  state.verdantThornTurn = false;
+  state.windwalkerStepCritPrimed = false;
 
   for (const p of state.props) {
     p.triggersThisTurn = 0;
@@ -1545,10 +1566,11 @@ export function enterAimingPhase(state: CombatRunState): void {
     state.monsters.some((m) => m.hp > 0 && m.burnTurns > 0)
       ? 0.08
       : 0;
+  const dragonscaleTurnShieldRatio = hasRelicGear(state, 'relic_robe_dragonscale') ? 0.12 : 0;
   // Per-turn refill stacks from several sources; clamp so it can't refill most of an HP bar every turn
   const totalTurnShieldRatio = Math.min(
     MAX_TURN_SHIELD_REFILL_RATIO,
-    skillTurnShieldRatio + warderTurnShieldRatio + pyroTurnShieldRatio,
+    skillTurnShieldRatio + warderTurnShieldRatio + pyroTurnShieldRatio + dragonscaleTurnShieldRatio,
   );
   if (totalTurnShieldRatio > 0 && state.heroHp > 0) {
     const shieldAmt = Math.round(state.heroMaxHp * totalTurnShieldRatio);
@@ -1556,6 +1578,9 @@ export function enterAimingPhase(state: CombatRunState): void {
       const prevShield = state.heroShield;
       state.heroShield = Math.max(state.heroShield, shieldAmt);
       const gained = Math.max(0, state.heroShield - prevShield);
+      if (gained > 0 && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
+      }
       if (gained > 0 || state.hasTurnShield) {
         state.events.push({
           type: 'hero_healed',

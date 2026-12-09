@@ -279,6 +279,13 @@ interface MageUltimateShowcaseVfx {
   lifeMs: number;
 }
 
+interface FloatingBannerCallout {
+  container: Container;
+  startY: number;
+  ageMs: number;
+  lifeMs: number;
+}
+
 export class DungeonStageRenderer {
   private readonly hostEl: HTMLElement;
   private bridge: StageRendererBridge;
@@ -351,11 +358,12 @@ export class DungeonStageRenderer {
   private readonly soulWisps: SoulWispVfx[] = [];
   private readonly scorchDecals: ScorchDecal[] = [];
 
-  // 第 8 层：预烘焙位图伤害跳字对象池
+  // 第 8 层：预烘焙位图伤害跳字对象池 + 自由中文首领绝技/闪避横幅跳字池
   private readonly combatTextPool = new CombatTextPool(
     this.floatingCombatTextLayer,
     VIEW_CROP_Y + 22,
   );
+  private readonly floatingBannerCallouts: FloatingBannerCallout[] = [];
 
   // 第 9 层：四段式战利品双翼贝塞尔磁吸与抵达星芒
   private readonly activeLootPieces: VacuumLootPiece[] = [];
@@ -1358,6 +1366,7 @@ export class DungeonStageRenderer {
     this.updateEnemyProjectiles();
     this.updateAdditiveAndDeathVfx(simDtSec > 0 ? simDtSec : rawDtSec * 0.25, rawDtSec);
     this.combatTextPool.update(rawDtSec);
+    this.updateFloatingBannerCallouts(rawDtSec);
     this.updateScreenVacuumLoot(rawDtSec);
     this.updateCameraTraumaShake(rawDtSec);
   }
@@ -1926,6 +1935,36 @@ export class DungeonStageRenderer {
           break;
         }
 
+        case 'boss_slam_dodged': {
+          soundDirector.playPropTrigger('prism_bumper');
+          this.spawnShockwaveRing(ev.x, ev.y - 16, 92, 0x34d399, 300, true);
+          this.spawnDirectionalSparks(ev.x, ev.y - 24, 0, -1, 14, 0x6ee7b7, Math.PI);
+          this.spawnFloatingBannerCallout(
+            ev.x,
+            ev.y - 68,
+            '⚡ 闪避重击！',
+            0x34d399,
+            0x064e3b,
+          );
+          break;
+        }
+
+        case 'boss_skill_cast': {
+          soundDirector.playWarningSiren();
+          this.triggerScreenShake(0.42);
+          this.spawnShockwaveRing(ev.x, ev.y, 138, 0xfbbf24, 340, true);
+          this.spawnShockwaveRing(ev.x, ev.y, 96, 0xf43f5e, 260, false);
+          this.spawnDirectionalSparks(ev.x, ev.y, 0, -1, 18, 0xfef08a, Math.PI);
+          this.spawnFloatingBannerCallout(
+            ev.x,
+            ev.y - 58,
+            `👑 ${ev.skillLabel}`,
+            0xfbbf24,
+            0x7f1d1d,
+          );
+          break;
+        }
+
         case 'relic_obtained': {
           soundDirector.playCoinZipper();
           this.spawnShockwaveRing(state.heroX, BOARD.heroY - 46, 86, 0xfacc15, 340, true);
@@ -2239,7 +2278,7 @@ export class DungeonStageRenderer {
       const m = state.monsters[i];
       if (!m || m.hp <= 0 || m.frozenTurns > 0 || (m.bossStunnedTurns ?? 0) > 0) continue;
 
-      // 2. 首领蓄力锁定高危轰炸列预警带 (bossSlamCols)
+      // 2. 首领蓄力锁定高危轰炸列预警带 (bossSlamCols，v7.0 为3列重击) 或 招牌主动技能蓄能光环
       if (m.bossSlamCols && m.bossSlamCols.length > 0) {
         for (const col of m.bossSlamCols) {
           if (col < 0 || col >= BOARD.cols) continue;
@@ -2259,6 +2298,17 @@ export class DungeonStageRenderer {
             });
           }
         }
+      } else if (m.isBoss && m.actionCd <= 1) {
+        const bc = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+        const skillRingR = lerp(74, 86, pulseFast);
+        g.circle(bc.x, bc.y + 8, skillRingR)
+          .fill({ color: 0xf59e0b, alpha: lerp(0.08, 0.2, pulseFast) })
+          .stroke({ color: 0xfde047, width: 3, alpha: lerp(0.5, 0.95, pulseFast) });
+        g.circle(bc.x, bc.y + 8, skillRingR * 0.68).stroke({
+          color: 0xf43f5e,
+          width: 2,
+          alpha: lerp(0.4, 0.85, pulseFast),
+        });
       }
 
       // 3. Row 6 底线前高危红黄斜纹地砖 + 脉冲下压三角 ▼ (含 2x2 首领底沿踏入 row 6，排除无害宝箱怪)
@@ -3730,7 +3780,7 @@ export class DungeonStageRenderer {
           p.y - ny * 3.6,
         ]).fill({ color: 0xffffff });
       } else if (p.kind === 'shadow_orb') {
-        // 死灵师暗紫追踪魔球
+        // 死灵师 / 巫妖暗紫追踪魔球
         g.circle(p.x - cos * 10, p.y - sin * 10, 13).fill({
           color: 0x9333ea,
           alpha: 0.38,
@@ -3739,6 +3789,71 @@ export class DungeonStageRenderer {
           .fill({ color: 0x1e1b4b })
           .stroke({ color: 0xc084fc, width: 3 });
         g.circle(p.x, p.y, 5).fill({ color: 0xf5d0fe });
+      } else if (p.kind === 'boss_magma') {
+        // 熔岩牛魔王招牌技：裂地熔岩火球
+        const arcLift = 4 * t * (1 - t) * 68;
+        g.ellipse(p.x, p.y, 22, 9).fill({ color: 0x450a0a, alpha: 0.5 });
+        const by = p.y - arcLift;
+        g.circle(p.x - cos * 12, by - sin * 12, 22).fill({ color: 0xf97316, alpha: 0.34 });
+        g.circle(p.x, by, 19)
+          .fill({ color: 0xdc2626 })
+          .stroke({ color: 0xfde047, width: 3.5 });
+        g.circle(p.x, by, 9).fill({ color: 0xfef9c3 });
+      } else if (p.kind === 'boss_breath') {
+        // 极寒骨龙招牌技：极寒龙息冰晶弹
+        const nx = -sin;
+        const ny = cos;
+        g.moveTo(p.x - cos * 30, p.y - sin * 30)
+          .lineTo(p.x + cos * 18, p.y + sin * 18)
+          .stroke({ color: 0x38bdf8, width: 16, alpha: 0.34, cap: 'round' });
+        g.poly([
+          p.x + cos * 22,
+          p.y + sin * 22,
+          p.x + nx * 13,
+          p.y + ny * 13,
+          p.x - cos * 20,
+          p.y - sin * 20,
+          p.x - nx * 13,
+          p.y - ny * 13,
+        ])
+          .fill({ color: 0x0ea5e9 })
+          .stroke({ color: 0xe0f2fe, width: 3 });
+        g.circle(p.x, p.y, 6).fill({ color: 0xffffff });
+      } else if (p.kind === 'boss_laser') {
+        // 磁暴泰坦招牌技：过载星核射线弹
+        g.moveTo(p.x - cos * 36, p.y - sin * 36)
+          .lineTo(p.x + cos * 22, p.y + sin * 22)
+          .stroke({ color: 0x22d3ee, width: 14, alpha: 0.42, cap: 'round' });
+        g.moveTo(p.x - cos * 26, p.y - sin * 26)
+          .lineTo(p.x + cos * 22, p.y + sin * 22)
+          .stroke({ color: 0xf0abfc, width: 7, alpha: 0.9, cap: 'round' });
+        g.moveTo(p.x - cos * 18, p.y - sin * 18)
+          .lineTo(p.x + cos * 20, p.y + sin * 20)
+          .stroke({ color: 0xffffff, width: 3, cap: 'round' });
+        g.circle(p.x + cos * 16, p.y + sin * 16, 8)
+          .fill({ color: 0xffffff })
+          .stroke({ color: 0x22d3ee, width: 2.5 });
+      } else if (p.kind === 'boss_sunray') {
+        // 太阳法老招牌技：耀日神罚破盾矛 (2× 破盾)
+        const nx = -sin;
+        const ny = cos;
+        g.circle(p.x, p.y, 22).fill({ color: 0xfacc15, alpha: 0.3 });
+        g.moveTo(p.x - cos * 34, p.y - sin * 34)
+          .lineTo(p.x + cos * 24, p.y + sin * 24)
+          .stroke({ color: 0xf59e0b, width: 11, alpha: 0.65, cap: 'round' });
+        g.poly([
+          p.x + cos * 26,
+          p.y + sin * 26,
+          p.x - cos * 8 + nx * 11,
+          p.y - sin * 8 + ny * 11,
+          p.x - cos * 20,
+          p.y - sin * 20,
+          p.x - cos * 8 - nx * 11,
+          p.y - sin * 8 - ny * 11,
+        ])
+          .fill({ color: 0xfef08a })
+          .stroke({ color: 0xd97706, width: 2.8 });
+        g.circle(p.x, p.y, 6).fill({ color: 0xffffff });
       } else {
         // 首领高抛巨岩/陨石 (带抛物线腾空与地面落点阴影)
         const arcLift = 4 * t * (1 - t) * 95;
@@ -4722,6 +4837,73 @@ export class DungeonStageRenderer {
     }
   }
 
+  private spawnFloatingBannerCallout(
+    x: number,
+    y: number,
+    label: string,
+    accentColor: number,
+    fillColor: number,
+  ): void {
+    if (this.destroyed || !this.app) return;
+    const container = new Container();
+    const clampedX = clamp(x, BOARD.left + 90, BOARD.right - 90);
+    const clampedY = clamp(y, VIEW_CROP_Y + 46, BOARD.heroY - 36);
+    container.position.set(clampedX, clampedY);
+
+    const text = new Text({
+      text: label,
+      style: {
+        fontFamily: 'system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+        fontSize: 22,
+        fontWeight: '900',
+        fill: 0xfffbeb,
+        stroke: { color: 0x090d1a, width: 4.5 },
+        align: 'center',
+      },
+    });
+    text.anchor.set(0.5);
+
+    const padX = 14;
+    const padY = 6;
+    const w = Math.max(96, text.width + padX * 2);
+    const h = Math.max(34, text.height + padY * 2);
+    const bg = new Graphics();
+    bg.roundRect(-w * 0.5, -h * 0.5, w, h, h * 0.5)
+      .fill({ color: fillColor, alpha: 0.92 })
+      .stroke({ color: accentColor, width: 3, alpha: 0.98 });
+
+    container.addChild(bg, text);
+    this.floatingCombatTextLayer.addChild(container);
+    this.floatingBannerCallouts.push({
+      container,
+      startY: clampedY,
+      ageMs: 0,
+      lifeMs: 1350,
+    });
+  }
+
+  private updateFloatingBannerCallouts(dtSec: number): void {
+    if (this.floatingBannerCallouts.length === 0) return;
+    const dtMs = dtSec * 1000;
+    for (let i = this.floatingBannerCallouts.length - 1; i >= 0; i--) {
+      const item = this.floatingBannerCallouts[i]!;
+      item.ageMs += dtMs;
+      const p = clamp01(item.ageMs / item.lifeMs);
+      if (p >= 1) {
+        if (item.container.parent) {
+          item.container.parent.removeChild(item.container);
+        }
+        item.container.destroy({ children: true });
+        this.floatingBannerCallouts.splice(i, 1);
+        continue;
+      }
+      const scale = p < 0.14 ? lerp(0.55, 1.12, p / 0.14) : p < 0.28 ? lerp(1.12, 1.0, (p - 0.14) / 0.14) : 1.0;
+      item.container.scale.set(scale);
+      item.container.y = item.startY - Easing.quadOut(p) * 34;
+      item.container.alpha = p > 0.72 ? clamp01(1 - (p - 0.72) / 0.28) : 1;
+    }
+  }
+
   private clearTransientBattleVisuals(): void {
     this.resetAimDrag();
     this.globalHitStopRemainingMs = 0;
@@ -4785,6 +4967,14 @@ export class DungeonStageRenderer {
     this.shockwaveRings.length = 0;
     this.smokePoofs.length = 0;
     this.soulWisps.length = 0;
+
+    for (const item of this.floatingBannerCallouts) {
+      if (item.container.parent) {
+        item.container.parent.removeChild(item.container);
+      }
+      item.container.destroy({ children: true });
+    }
+    this.floatingBannerCallouts.length = 0;
 
     this.combatTextPool.clear();
   }

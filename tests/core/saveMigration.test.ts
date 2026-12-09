@@ -163,15 +163,24 @@ describe('Save Architecture v6 — Versioned Migration Chain, ABM6-/ABM5- Backup
     expect(save.chapterStars[100]).toBe(3);
     expect(save.chapterStars[144]).toBeUndefined();
 
-    // Tier 2+ gear deterministically receives setId and affixes; Tier 1 stays clean
-    expect(save.equipped.staff.setId).toBeDefined();
-    expect(save.equipped.staff.affixes?.length).toBe(2);
-    expect(save.equipped.robe.setId).toBeDefined();
-    expect(save.equipped.robe.affixes?.length).toBe(1);
-    expect(save.equipped.ring.setId).toBeUndefined();
+    // v7.0: All gear tiers deterministically carry setId; Tier 2+ also receive affixes
+    expect(save.equipped.staff?.setId).toBeDefined();
+    expect(save.equipped.staff?.affixes?.length).toBe(2);
+    expect(save.equipped.robe?.setId).toBeDefined();
+    expect(save.equipped.robe?.affixes?.length).toBe(1);
+    expect(save.equipped.ring?.setId).toBeDefined();
 
-    // Returning player with unlockedChapter >= 2 gets seenTabUnlocks backfilled automatically
-    expect(save.seenTabUnlocks).toEqual(['mages', 'summon', 'talents']);
+    // Returning high-chapter player gets all 8 progressive seenTabUnlocks backfilled automatically
+    expect(save.seenTabUnlocks).toEqual([
+      'mages',
+      'summon',
+      'talents',
+      'pets',
+      'bounty',
+      'relic_banner',
+      'forge',
+      'endless',
+    ]);
     expect(save.ch1MasteryShown).toBe(true);
     expect(save.activeMageId).toBe('arcane_apprentice');
     expect(save.mages?.arcane_apprentice?.unlocked).toBe(true);
@@ -201,11 +210,20 @@ describe('Save Architecture v6 — Versioned Migration Chain, ABM6-/ABM5- Backup
     expect('servants' in rawRec).toBe(false);
 
     // Tier 4 staff & locked bag boots enriched deterministically
-    expect(save.equipped.staff.setId).toBeDefined();
-    expect(save.equipped.staff.affixes?.length).toBe(3);
+    expect(save.equipped.staff?.setId).toBeDefined();
+    expect(save.equipped.staff?.affixes?.length).toBe(3);
     expect(save.inventory[0]?.locked).toBe(true);
     expect(save.inventory[0]?.setId).toBeDefined();
-    expect(save.seenTabUnlocks).toEqual(['mages', 'summon', 'talents']);
+    expect(save.seenTabUnlocks).toEqual([
+      'mages',
+      'summon',
+      'talents',
+      'pets',
+      'bounty',
+      'relic_banner',
+      'forge',
+      'endless',
+    ]);
   });
 
   it('migrates v4_mage -> v6 and migrateV5ToV6: clamps chapter 168 -> 100, preserves over-cap legacy gear, clamps pets > 15 (+12 Embers/lv), and converts ★5 mage leftover shards -> astralEmbers', () => {
@@ -233,15 +251,24 @@ describe('Save Architecture v6 — Versioned Migration Chain, ABM6-/ABM5- Backup
 
     // Over-cap legacy gear levels strictly preserved above GEAR_TIER_MAX_LEVEL
     expect(GEAR_TIER_MAX_LEVEL[1]).toBe(10);
-    expect(save.equipped.staff.tier).toBe(1);
-    expect(save.equipped.staff.level).toBe(16);
+    expect(save.equipped.staff?.tier).toBe(1);
+    expect(save.equipped.staff?.level).toBe(16);
     expect(GEAR_TIER_MAX_LEVEL[2]).toBe(20);
-    expect(save.equipped.ring.tier).toBe(2);
-    expect(save.equipped.ring.level).toBe(24);
+    expect(save.equipped.ring?.tier).toBe(2);
+    expect(save.equipped.ring?.level).toBe(24);
     expect(save.inventory[0]?.tier).toBe(1);
     expect(save.inventory[0]?.level).toBe(14);
 
-    expect(save.seenTabUnlocks).toEqual(['mages', 'summon', 'talents']);
+    expect(save.seenTabUnlocks).toEqual([
+      'mages',
+      'summon',
+      'talents',
+      'pets',
+      'bounty',
+      'relic_banner',
+      'forge',
+      'endless',
+    ]);
     expect(save.ch1MasteryShown).toBe(true);
     expect(save.discoveredCodexIds).toContain('mage:frost_archmage');
     expect(save.discoveredCodexIds).toContain('relic_gear:relic_robe_astral');
@@ -305,8 +332,8 @@ describe('Save Architecture v6 — Versioned Migration Chain, ABM6-/ABM5- Backup
       expect(starterPreview.summary).toEqual({
         unlockedChapter: 1,
         activeMageId: 'arcane_apprentice',
-        gold: 600,
-        gems: 260,
+        gold: 120,
+        gems: 50,
         totalStars: 0,
       });
     }
@@ -396,7 +423,7 @@ describe('Save Architecture v6 — Versioned Migration Chain, ABM6-/ABM5- Backup
     const recovered1 = loadSaveSyncFromLocalStorage();
     expect(mockStorage.getItem(CORRUPT_BACKUP_KEY)).toBe(malformedJson);
     expect(recovered1.schemaVersion).toBe(6);
-    expect(recovered1.gold).toBe(600);
+    expect(recovered1.gold).toBe(120);
     expect(recovered1.unlockedChapter).toBe(1);
 
     const invalidShapeJson = JSON.stringify({ gold: 'not_a_number', inventory: null });
@@ -405,7 +432,7 @@ describe('Save Architecture v6 — Versioned Migration Chain, ABM6-/ABM5- Backup
     const recovered2 = loadSaveSyncFromLocalStorage();
     expect(mockStorage.getItem(CORRUPT_BACKUP_KEY)).toBe(invalidShapeJson);
     expect(recovered2.schemaVersion).toBe(6);
-    expect(recovered2.gold).toBe(600);
+    expect(recovered2.gold).toBe(120);
   });
 
   it('coalesces rapid persistSaveDualLayer calls via 150ms trailing debounce + flushPendingSave and hydrates only newer/higher-chapter native saves', async () => {

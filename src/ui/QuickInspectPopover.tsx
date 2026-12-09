@@ -173,7 +173,7 @@ export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClos
   const categoryMeta = CODEX_CATEGORIES.find((c) => c.id === entry.category);
   const isDiscovered = (save.discoveredCodexIds ?? []).includes(entry.id);
   const isClaimed = (save.claimedCodexIds ?? []).includes(entry.id);
-  const canClaimReward = isDiscovered && !isClaimed;
+  const canClaimReward = entry.category !== 'guide' && isDiscovered && !isClaimed;
 
   const isPortrait = entry.artAspect === 'portrait';
   const isPhotoCover = isPortrait || Boolean(entry.artPath?.endsWith('.jpg'));
@@ -386,6 +386,16 @@ export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClos
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* 3.5 DETAILED MULTI-PARAGRAPH MECHANIC GUIDE */}
+        {entry.detailBody && (
+          <div
+            data-testid="inspect-detail-body"
+            className="max-h-36 overflow-y-auto rounded-xl border border-white/12 bg-[#0a1024]/85 px-2.5 py-2 text-[11px] font-semibold leading-relaxed whitespace-pre-line text-slate-200"
+          >
+            {renderEmojiSafeText(entry.detailBody)}
           </div>
         )}
 

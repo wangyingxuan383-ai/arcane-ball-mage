@@ -24,6 +24,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(AppUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Android 9-16 稳定沉浸式挖孔与软键盘 (IME) 避让：

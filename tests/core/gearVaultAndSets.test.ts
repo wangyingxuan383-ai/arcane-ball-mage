@@ -116,10 +116,19 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
     useGameStore.setState((s) => ({
       save: {
         ...s.save,
+        unlockedChapter: 5,
         gold: 1000,
         gems: 500,
         crystals: 10,
         autoSmeltTier1WhenFull: false,
+        equipped: {
+          staff: { uid: 'eq_s', slot: 'staff', tier: 1, level: 1 },
+          robe: { uid: 'eq_r', slot: 'robe', tier: 1, level: 1 },
+          ring: { uid: 'eq_ri', slot: 'ring', tier: 1, level: 1 },
+          crown: { uid: 'eq_c', slot: 'crown', tier: 1, level: 1 },
+          bracer: { uid: 'eq_br', slot: 'bracer', tier: 1, level: 1 },
+          boots: { uid: 'eq_bo', slot: 'boots', tier: 1, level: 1 },
+        },
         inventory: Array.from({ length: MAX_INVENTORY_CAPACITY }, (_, i) =>
           i === 0
             ? {
@@ -190,6 +199,7 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
       useGameStore.setState((s) => ({
         save: {
           ...s.save,
+          unlockedChapter: 5,
           gold: 2_000_000,
           inventory: [],
           equipped: {
@@ -202,14 +212,14 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
       for (let round = 0; round < 8; round += 1) {
         useGameStore.getState().upgradeEquippedSlot('staff', 10);
       }
-      expect(useGameStore.getState().save.equipped.staff.level).toBe(GEAR_TIER_MAX_LEVEL[tier]);
+      expect(useGameStore.getState().save.equipped.staff?.level).toBe(GEAR_TIER_MAX_LEVEL[tier]);
 
       const blockedAtCap = useGameStore.getState().upgradeEquippedSlot('staff', 1);
       expect(blockedAtCap.ok).toBe(false);
       expect(blockedAtCap.stepsUpgraded).toBe(0);
     }
 
-    // Cap all 6 equipped slots -> zero false upgrade notifications
+    // Cap all equipped slots -> zero false upgrade notifications
     for (const slot of ALL_GEAR_SLOTS) {
       for (let round = 0; round < 8; round += 1) {
         useGameStore.getState().upgradeEquippedSlot(slot, 10);
@@ -232,8 +242,8 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
       },
     }));
     useGameStore.getState().equipInventoryItem('bag_ring_t2_lv1');
-    expect(useGameStore.getState().save.equipped.ring.tier).toBe(2);
-    expect(useGameStore.getState().save.equipped.ring.level).toBe(20); // clamped to Tier-2 cap 20!
+    expect(useGameStore.getState().save.equipped.ring?.tier).toBe(2);
+    expect(useGameStore.getState().save.equipped.ring?.level).toBe(20); // clamped to Tier-2 cap 20!
 
     // Legacy over-cap gear (Lv.16 Tier-1) is preserved and rejected without nerfing
     useGameStore.setState((s) => ({
@@ -300,7 +310,7 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
 
     const mergeRes = useGameStore.getState().mergeThreeInOne();
     expect(mergeRes.merged).toBe(true);
-    const mergedStaff = useGameStore.getState().save.equipped.staff;
+    const mergedStaff = useGameStore.getState().save.equipped.staff!;
     expect(mergedStaff.tier).toBe(4);
     expect(mergedStaff.level).toBe(18);
     expect(mergedStaff.locked).toBe(true);
@@ -341,9 +351,9 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
     expect(useGameStore.getState().save.crystals).toBe(cryBeforeConv - SET_CONVERT_CRYSTAL_COST);
   });
 
-  it('activates all 4 Gear Sets (2pc & 4pc resonance) and all 6 S-Grade Signature Relics in combat', () => {
-    expect(ALL_GEAR_SET_IDS).toHaveLength(4);
-    expect(ALL_RELIC_GEAR_IDS).toHaveLength(6);
+  it('activates all 8 Gear Sets (2pc & 4pc resonance) and all 12 S-Grade Signature Relics in combat', () => {
+    expect(ALL_GEAR_SET_IDS).toHaveLength(8);
+    expect(ALL_RELIC_GEAR_IDS).toHaveLength(12);
 
     // Verify Epic+ slot awakenings & 2pc/4pc Set Counts
     for (const setId of ALL_GEAR_SET_IDS) {
@@ -477,7 +487,7 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
     };
 
     expect(
-      computePieceStat(relicSave.equipped.staff),
+      computePieceStat(relicSave.equipped.staff!),
     ).toBeGreaterThan(
       computePieceStat({ uid: 'plain_t4', slot: 'staff', tier: 4, level: 5 }),
     );

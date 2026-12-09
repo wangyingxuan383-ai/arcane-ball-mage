@@ -58,6 +58,7 @@ export interface CodexStatChip {
 export interface CodexEntryDef {
   id: string;
   category: CodexCategoryId;
+  subGroup?: string;
   title: string;
   subtitle: string;
   rarityTier: 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
@@ -67,6 +68,7 @@ export interface CodexEntryDef {
   tags: string[];
   formula?: CodexFormulaBlock;
   statChips: CodexStatChip[];
+  detailBody?: string;
   threatBanner?: string;
   counterBanner: string;
   defaultUnlocked?: boolean;
@@ -78,6 +80,7 @@ export const CODEX_CATEGORIES: ReadonlyArray<{
   shortLabel: string;
   icon: string;
 }> = [
+  { id: 'guide', label: '玩法指南', shortLabel: '指南', icon: '📘' },
   { id: 'rules', label: '实战法则', shortLabel: '法则', icon: '📜' },
   { id: 'balls', label: '魔球配方', shortLabel: '魔球', icon: '🔮' },
   { id: 'reactions', label: '元素反应', shortLabel: '反应', icon: '⚗️' },
@@ -821,41 +824,41 @@ export const MONSTER_TACTICAL_GUIDE: Record<MonsterKind, MonsterTacticalGuideDef
   boss_minotaur: {
     roleChip: '2×2 碎岩重锤魔王',
     weaknessChip: '韧性弱点：冰雷控场/重炮削韧',
-    breakOrTraitChip: '破防175%易伤 · 50%血狂怒掷双炸药桶',
-    threat: '星辰韧性未破时锁定双列重锤轰击；50%血二阶段狂怒伤害提升并向场中投掷2桶炼金炸药桶。',
-    counter: '选艾伦/瑟琳享1.25×克制；半血变招时反向引爆牛魔投掷的炸药桶或开超载奥义击碎韧性条，享175%瘫痪易伤。',
+    breakOrTraitChip: '每回合交替3列重锤/熔岩震波 · 50%血狂怒升石柱',
+    threat: '每回合都会行动：交替发动【3列锁定重锤（闪避仍受25%余波）】与【熔岩地震波+落石柱】；50%血二阶段进入血怒并升起两座阻挡石柱。',
+    counter: '选艾伦/瑟琳享1.25×克制；在红列重锤回合利用左下战术滑步跳出3列范围仅吃25%余波，并用高频削韧或200%超载奥义击碎韧性条打断！',
     rarity: 'mythic',
   },
   boss_dragon: {
     roleChip: '2×2 凛冬吐息骨龙',
     weaknessChip: '韧性弱点：劫火融化/圣光激光',
-    breakOrTraitChip: '破防175%易伤 · 50%血寒息减球+升石柱棱镜',
-    threat: '拥有厚重星辰韧性条；50%血二阶段凛冬暴走，释放寒息削减下回发球数并升起石柱与折射棱镜。',
-    counter: '选凯尔/瓦伦享1.25×克制；借棱镜折射火球触发1.8×融化爆发，或释放奥义清寒息击碎韧性条瘫痪断招。',
+    breakOrTraitChip: '每回合交替3列重砸/凛霜龙息 · 50%血冰墙+冰霜女巫',
+    threat: '每回合交替发动【3列重击】与【凛霜龙息（冰寒减球）】；50%血二阶段寒息封锁并升起双极寒冰墙、召唤冰霜女巫助阵。',
+    counter: '选凯尔/瓦伦享1.25×克制；火球与融化核爆可高速削韧，或开启专属奥义瞬间清零寒息减球状态并瘫痪断招！',
     rarity: 'mythic',
   },
   boss_lich: {
     roleChip: '2×2 亡灵统御巫妖',
     weaknessChip: '韧性弱点：十字圣光/天火群爆',
-    breakOrTraitChip: '破防175%易伤 · 50%血唤射手与萨满护法',
-    threat: '星辰韧性护体；50%血二阶段永夜狂怒，在两侧召唤骷髅神射手与哥布林萨满狙击并回血护法。',
-    counter: '选艾伦/凯尔/瓦伦享1.25×克制；二阶段变招时用圣十字光或超载奥义清扫护法并削空韧性条，趁175%易伤集火击败。',
+    breakOrTraitChip: '每回合交替3列轰击/噬魂唤怪 · 50%血回韧+双护法',
+    threat: '每回合交替【3列死灵重击】与【冥界噬魂箭+召唤射手/萨满】；50%血二阶段回复30%星辰韧性并在两侧召唤亡灵法师与治疗萨满。',
+    counter: '选艾伦/凯尔/瓦伦享1.25×克制；优先用圣十字光、追踪狙击或群攻奥义同时扫清后排萨满并击碎巫妖韧性条！',
     rarity: 'mythic',
   },
   boss_golem: {
     roleChip: '2×2 星核筑墙巨像',
     weaknessChip: '韧性弱点：钻头穿甲/背刺/引力聚爆',
-    breakOrTraitChip: '破防175%易伤 · 50%血套圣盾升石柱棱镜',
-    threat: '高额星辰韧性值；50%血二阶段星核超载，披挂秘法圣盾并升起远古石柱与折射棱镜封堵直射。',
-    counter: '选夜刃/露娜享1.25×克制；先用多段弹幕或奥义破除圣盾，再借石柱与空间虫洞绕入顶壁走廊连击破韧。',
+    breakOrTraitChip: '每回合交替3列重压/光束+圣盾 · 50%血回韧双石柱',
+    threat: '每回合交替【3列重压】与【棱晶光束炮+自套秘法圣盾】；50%血二阶段回复35%韧性、激活圣盾并升起双石柱封死正面弹道。',
+    counter: '选夜刃/露娜享1.25×克制；用闪电链/高频弹幕先破圣盾，再用钻头贯穿或借侧墙反弹切入后排触发145%+背刺破韧！',
     rarity: 'mythic',
   },
   boss_pharaoh: {
     roleChip: '2×2 黄金神罚法老',
     weaknessChip: '韧性弱点：超导碎甲/多球星轨连击',
-    breakOrTraitChip: '破防175%易伤 · 50%血开虫洞唤宝箱怪',
-    threat: '星辰韧性加持并周期唤禁卫；50%血二阶段黄金狂怒，开启空间虫洞、召唤贪婪宝箱怪并强化神罚轰击。',
-    counter: '选瑟琳/夜刃/露娜享1.25×克制；利用法老开启的空间虫洞全弹绕后背刺，速杀宝箱怪蓄200%超载破韧反制。',
+    breakOrTraitChip: '每回合交替3列神罚/双倍破盾神光 · 50%血削盾唤双盾卫',
+    threat: '每回合交替【3列黄金重击】与【烈日破盾神光（对护盾造成2倍削减）+召唤重盾禁卫】；50%血二阶段削半法师护盾并套上圣盾唤双盾卫。',
+    counter: '选瑟琳/夜刃/露娜享1.25×克制；勿过度依赖纯护盾硬抗烈日神光，利用战术滑步躲3列重击并集中高削韧魔球迅速瘫痪法老！',
     rarity: 'mythic',
   },
 };
@@ -870,11 +873,195 @@ function getCounterMagesLabel(bossKind: MonsterKind): string {
 }
 
 // ============================================================================
-// 构建全景 7 大分类百科词条总表
+// 构建全景 8 大分类百科词条总表（含 8 篇【玩法指南】手册 + 7 大数据图鉴）
 // ============================================================================
 
 function buildAllCodexEntries(): CodexEntryDef[] {
   const entries: CodexEntryDef[] = [];
+
+  // --- Tab 0: 📘 玩法指南 (8 篇深度图文手册，无宝石红点负担) ---
+  entries.push(
+    {
+      id: 'guide:combat_basics',
+      category: 'guide',
+      title: '1. 弹道瞄准、落点走位与战术滑步',
+      subtitle: '掌握发射角度、顶壁连击走廊与躲避首领红列的底盘走位技巧',
+      rarityTier: 'common',
+      icon: '🎯',
+      tags: ['新手必读', '操作核心'],
+      statChips: [
+        { label: '瞄准反射', value: '拖拽查看2~3段反射线', tone: 'cyan' },
+        { label: '战术滑步', value: '左下按键横移躲红列', tone: 'emerald' },
+        { label: '场内检视', value: '短按怪/机关随时查详情', tone: 'gold' },
+      ],
+      detailBody:
+        '【拖拽发射】在瞄准阶段按住棋盘任意位置拖拽，即可实时预览弹珠碰撞墙壁、怪物与机关后的反射路径。松手后整组弹仓会沿该方向依次连射。\n' +
+        '【首球落点】每回合第一颗落回底线的弹珠位置，将决定法师下回合的站位；善用角度可主动把法师带到安全列或有利折射位。\n' +
+        '【战术滑步】遇到首领锁定红列重击或需要调整切入角时，点击左下角【滑步】即可消耗步数横向瞬移（星辉学徒每波默认2步，穿戴T3+战靴或疾风神靴还能再加步数）。\n' +
+        '【短按检视】瞄准阶段直接轻点棋盘上的任意怪物或机关（不拖动），即可立刻弹出详细机制与克制卡，无需盲猜效果！',
+      counterBanner: '开局前先轻点不熟悉的机关与怪物查看机制，再拖线找墙角折射通道往往事半功倍。',
+      defaultUnlocked: true,
+    },
+    {
+      id: 'guide:special_balls_evolution',
+      category: 'guide',
+      title: '2. 特殊球转化、Lv.1→Lv.3 升阶与双球觉醒',
+      subtitle: '全新纯净5普球起手 · 选特殊球直接转化普球并全系升阶至Lv.3',
+      rarityTier: 'rare',
+      icon: '🔮',
+      tags: ['弹仓构筑', 'Lv.1→Lv.3 进化'],
+      statChips: [
+        { label: '纯净开局', value: '5颗奥术魔球起手', tone: 'cyan' },
+        { label: '升阶强化', value: '同系特殊球 Lv.1→Lv.3', tone: 'gold' },
+        { label: '双球觉醒', value: '8大终极合体魔球', tone: 'purple' },
+      ],
+      detailBody:
+        '【纯净起手与转化】每局冒险从精干的 5 颗基础奥术魔球出发。升级三选一抽到基础特殊球（闪电/火焰/寒冰/分裂/激光/钻头/黑洞/追踪）时，会直接将弹仓中的 1 颗普通魔球【转化】为该特殊球，不臃肿弹仓！\n' +
+        '【Lv.1 → Lv.3 全系升阶】重复拾取同种基础特殊球会将其品阶由 Lv.1 → Lv.2 → Lv.3，全面强化该系所有球并解锁光环：例如闪电球单挑首领可连续劈落 2/3/4 次雷击；火球 Lv.2/3 让灼烧敌军额外承受 +15%/+25% 全伤害；冰球 Lv.2/3 让冰冻/瘫痪敌军额外承受 +18%/+30% 伤害；横纵激光 Lv.3 还会迸发十字正交副光束！\n' +
+        '【8大双球觉醒】弹仓凑齐两种配方魔球后（如 闪电+寒冰 → 极寒雷暴，黑洞+火球 → 坍缩新星），升级将高概率刷出双球合体卡，精炼两颗前置球浓缩为超高倍率神球！',
+      counterBanner: '墙体反弹增伤现为稳定线性叠加（最高 2.2× 初始弹伤），主攻 1~2 套元素升阶并尽快凑出双球觉醒才是通关王道。',
+      defaultUnlocked: true,
+    },
+    {
+      id: 'guide:board_props_traps',
+      category: 'guide',
+      title: '3. 17 种棋盘机关与十界专属地形详解',
+      subtitle: '7种通用战术机关 + 10种秘境专属地形，善用地形等于多带一件神装',
+      rarityTier: 'epic',
+      icon: '🔀',
+      tags: ['战场机关', '十界地形'],
+      statChips: [
+        { label: '通用机关', value: '棱镜/炸药桶/倍增门/虫洞等7种', tone: 'cyan' },
+        { label: '十界地形', value: '每界专属1种特色地形', tone: 'emerald' },
+        { label: '实体 vs 穿透', value: '实体反弹 · 穿透直过触发', tone: 'gold' },
+      ],
+      detailBody:
+        '【实体机关（会反弹弹珠）】折射棱镜(+22%伤)、炼金炸药桶(3×3爆破削韧)、远古石柱(3撞碎裂掉金币魔力)、圣泉水晶(回血转盾+充能)、极寒冰墙(寒冰附魔)、猩红祭坛(斩杀残血回血)、分光星镜(横扫激光)、潮汐水柱(冲退同列)、超导磁暴塔(双链闪电)。\n' +
+        '【穿透地形（弹珠穿过不反弹）】秘术倍增门(复制同种魔球)、空间虫洞(前排进→顶壁出打背刺)、地刺铁栅(怪物踩踏受伤削韧)、熔岩喷口(烈焰附魔+邻格灼烧)、缠绕藤网(定身邻怪1回合)、流沙漩涡(聚拢3×3怪群)、坍缩奇点井(+28%伤自动导引锁高危)。\n' +
+        '【实战小贴士】瞄准阶段首次遇见新机关顶部会出现不挡视野的简短提示条，随时点击机关图标或打开百科【机关词缀】页即可查看完整分组说明。',
+      counterBanner: '高难章节中，把弹幕射入空间虫洞或奇点井、或先打爆怪群旁的炸药桶，往往比硬打正面伤害高出 2~3 倍。',
+      defaultUnlocked: true,
+    },
+    {
+      id: 'guide:boss_tactics',
+      category: 'guide',
+      title: '4. 首领机制全解：每回合行动、3列重击与破韧断招',
+      subtitle: '所有 2×2 巨型首领每回合都会施压，学会滑步躲重击与控韧性打断',
+      rarityTier: 'mythic',
+      icon: '👑',
+      tags: ['首领攻坚', '破韧断招'],
+      statChips: [
+        { label: '行动循环', value: '3列重击 ⇄ 专属主动技', tone: 'rose' },
+        { label: '闪避机制', value: '出红列仅受25%震荡余波', tone: 'emerald' },
+        { label: '星辰破韧', value: '削空眩晕+175%~230%易伤', tone: 'gold' },
+      ],
+      detailBody:
+        '【每回合施压循环】首领不再有“发呆空回合”，而是每回合交替发动：\n' +
+        '①【三列锁定重击】：棋盘提前标红 3 列危险区。请务必利用左下【战术滑步】或上回合首球落点移出红区——成功闪避会触发【⚡闪避重击】，仅承受 25% 震荡余波！\n' +
+        '②【专属主动技能】：各首领施放标志绝技（牛头熔岩波+石柱、骨龙凛霜龙息减球、巫妖噬魂箭+唤护法、巨像光束+自套圣盾、法老烈日神光双倍破盾+唤盾卫）。\n' +
+        '【50%血二阶段狂怒】首领半血时将召唤真实护卫或掩体（不再白送炸药桶/宝箱怪），并立刻进入警戒。\n' +
+        '【星辰破韧反制】侧后背刺、钻头、元素反应与奥义可大幅削减紫色韧性条。击碎后首领立刻眩晕断招并承受 175%+ 易伤！',
+      counterBanner: '尽量把 200% 超载奥义或高削韧弹幕留到首领锁定红列或刚进半血二阶段时一举破韧！',
+      defaultUnlocked: true,
+    },
+    {
+      id: 'guide:gear_sets_relics',
+      category: 'guide',
+      title: '5. 六部位特质、八大套装与十二件 S 神装双路线升阶',
+      subtitle: '每个装备部位都有独立战术词条，S 神装支持“三合一”与“普通装翻倍升阶”',
+      rarityTier: 'legendary',
+      icon: '⚒️',
+      tags: ['装备养成', 'S神装双路线'],
+      statChips: [
+        { label: '六部位特质', value: '杖/袍/戒/冠/腕/靴各具专精', tone: 'cyan' },
+        { label: '八大套装', value: 'T1绿装起即带套装印记', tone: 'purple' },
+        { label: 'S神装升阶', value: '神装3合1 / 4件同位普装+材料', tone: 'gold' },
+      ],
+      detailBody:
+        '【六部位专属副属性】每个部位除基础攻/血白值外，还自带随品阶成长的专属战术属性：法杖(元素特效伤)、法袍(护甲减伤)、指环(暴击+暴伤)、圣冠(充能+开局能量)、护腕(墙反+削韧)、战靴(过波盾+T3起战术步数+1)。\n' +
+        '【八大装备套装】从 T1 优秀绿装起便自带套装印记，凑齐 2 件/4 件激活质变共鸣：凛霜冰魂、熔核劫火、星穹弹幕、暗影猎杀、圣堂雷光、泰坦破城、时砂织梦、翡翠灵脉。\n' +
+        '【十二件 S 级传世神装（每部位 2 套流派）】在卡池与星烬商店以 T3 史诗紫阶产出（初始 1 条词条），升阶至 T4 传说（解锁全部 3 条词条）及 T5 神话提供双路线：\n' +
+        '· 路线①【神装三合一】：本体 + 2 件同阶神装（每颗神装升阶星核可替代 1 件神装）+ 少量金币晶石。\n' +
+        '· 路线②【普通装备翻倍升阶】：本体 + 4 件同部位同阶普通装备 + 进阶金币与秘术晶石，零氪也能稳定养满神话 S 神装！',
+      counterBanner: '更换新装备时强化等级自动无损继承，背包低阶多余散件可用于熔炼晶石或留作 S 神装路线②的升阶狗粮。',
+      defaultUnlocked: true,
+    },
+    {
+      id: 'guide:summon_daily_up',
+      category: 'guide',
+      title: '6. 四大祈愿卡池与每日轮换 UP 机制',
+      subtitle: '纯法师 / 全收集混合 / 魔宠圣殿 / 纯S神装四池齐开，UP 每日自动轮换',
+      rarityTier: 'legendary',
+      icon: '🌟',
+      tags: ['星界祈愿', '每日轮换UP'],
+      statChips: [
+        { label: '四池解锁', value: 'Ch.4法师&混合 · Ch.6宠 · Ch.8神装', tone: 'cyan' },
+        { label: '每日UP', value: '高星命中75%偏向当日UP', tone: 'gold' },
+        { label: '十连多高光', value: '所有高星/新卡依次登场', tone: 'purple' },
+      ],
+      detailBody:
+        '【四大祈愿卡池】\n' +
+        '· 法师星海（第4章解锁）：专注大魔导与碎片，快速补齐流派法师并升至 ★3/★5 质变节点。\n' +
+        '· 万象混池（第4章解锁）：法师、十二件 S 神装、进化魔宠与八大套装一网打尽，全能构筑首选。\n' +
+        '· 魔宠圣殿（第6章解锁）：专注四大三阶进化魔宠，冲刺 Lv.5 觉醒与 Lv.10 圣兽形态。\n' +
+        '· 神装秘库（第8章解锁）：专注十二件 T3 史诗 S 神装与高阶套装。\n' +
+        '【每日轮换 UP】所有卡池的 UP 目标会随自然日自动轮换，触发高稀有度时有 75% 概率产出当日 UP 目标！十连祈愿中抽到的每张高星或全新卡片都会依次闪耀展示，结算卡片右上角【?】可随时一键检视详情。',
+      counterBanner: '每次祈愿都会累积【星烬】，可在星烬商店直接定向兑换心仪的 S 级传世神装或升阶星核，彻底告别纯看脸。',
+      defaultUnlocked: true,
+    },
+    {
+      id: 'guide:progression_roadmap',
+      category: 'guide',
+      title: '7. 渐进解锁路线、主线纯度与每日高难悬赏',
+      subtitle: '主线关卡零战力压制纯拼实力；每日悬赏 4 阶复合动态挑战赢丰厚奖励',
+      rarityTier: 'epic',
+      icon: '🗺️',
+      tags: ['成长路线', '主线 vs 悬赏'],
+      statChips: [
+        { label: '主线纯粹性', value: '固定数值 · 绝无战力压制', tone: 'emerald' },
+        { label: '每日悬赏', value: '4档难度 · 战力与进度复合演算', tone: 'rose' },
+        { label: '十界解锁', value: 'Ch.1→Ch.10 逐步开放全系统', tone: 'cyan' },
+      ],
+      detailBody:
+        '【循序渐进解锁节奏】\n' +
+        '· 第1章：纯净开局（法杖+法袍+5普球），专注掌握瞄准、折射与破韧。\n' +
+        '· 第2章：解锁装备强化、指环槽位与装备宝箱。\n' +
+        '· 第3章：解锁法师殿堂、星界巡逻挂机、圣冠槽位与精英/天象词缀；首通即赠 5 张祈愿券！\n' +
+        '· 第4章：解锁星界祈愿（法师池+万象混池）、护腕槽位与局内秘术工坊奇遇。\n' +
+        '· 第5章：解锁秘术天赋石板与战靴槽位；首通自动结缘【冰晶幼龙】！\n' +
+        '· 第6章：解锁进化魔宠、魔宠圣殿池与每日元素悬赏（I/II 阶）。\n' +
+        '· 第8章：解锁纯 S 神装池与每日悬赏 III 阶。\n' +
+        '· 第10章：解锁铁匠炉安全升阶、无尽星塔、三系法则基石与悬赏 IV 阶。\n' +
+        '【重要原则】主线 200 关严格采用固定成长数值，绝不加入任何“战力压制”——你的每一分强化都会真实转化为推图爽感！而【每日元素首领悬赏】则提供 I~IV 四档高难挑战，透明结合“难度档位 × 解锁章节 × 当前战力”演算高危首领并同步放大晶石与星烬奖励。',
+      counterBanner: '主线卡关时去强化装备、升级天赋或换克制流派法师立刻立竿见影；每日悬赏则适合检验高阶配装极限！',
+      defaultUnlocked: true,
+    },
+    {
+      id: 'guide:elemental_reactions',
+      category: 'guide',
+      title: '8. 元素连携反应与推荐进阶构筑',
+      subtitle: '融化 1.8× 核爆 · 超导破甲易伤 · 烈焰扩散清场，打造高倍率化学反应',
+      rarityTier: 'epic',
+      icon: '⚗️',
+      tags: ['元素反应', '流派推荐'],
+      statChips: [
+        { label: '融化核爆', value: '❄️冻结 + 🔥火 = 1.8×重创', tone: 'rose' },
+        { label: '超导碎甲', value: '❄️冻结 + ⚡雷 = 25%易伤破石', tone: 'cyan' },
+        { label: '烈焰扩散', value: '🔥灼烧 + 🌀/💠 = 150%爆燃传染', tone: 'gold' },
+      ],
+      detailBody:
+        '【三大化学反应】\n' +
+        '① 融化（冰+火）：火系弹珠命中冰冻目标立刻打出 1.8× 核爆并大幅削韧，配合 S·冰火双极权杖与熔核套可秒融首领。\n' +
+        '② 超导（冰+雷）：雷电命中冰冻目标引爆十字电磁并施加 2 回合易伤，还能直接震碎石像鬼石化甲与水盾。\n' +
+        '③ 烈焰扩散（火+黑洞/激光/分裂）：立刻引爆 150% 灼烧伤害并向周围 3×3 传染灼烧（灼烧敌军攻击力下降 22%）。\n' +
+        '【推荐构筑方向】\n' +
+        '· 稳健冰火融化流：瑟琳/凯尔 + 凛霜/熔核套 + 冰火权杖，主升冰球+火球合体【霜火融爆球】。\n' +
+        '· 高速破盾背刺流：夜刃 + 暗影/泰坦套 + 疾风神靴，主升钻头+追踪合体【弑神穿云】专杀首领。\n' +
+        '· 护盾雷光站撸流：瓦伦 + 圣堂/翡翠套 + 龙炎壁垒圣袍 + 苍穹雷帝圣冕，持盾全场雷狱麻痹反震！',
+      counterBanner: '战斗暂停抽屉中可实时查看当前弹仓品阶、套装共鸣与伤害构成表，随时微调本局构筑重心。',
+      defaultUnlocked: true,
+    },
+  );
 
   // --- Tab 1: 📜 实战法则 (7 条核心制胜法则) ---
   entries.push(
@@ -1227,29 +1414,43 @@ function buildAllCodexEntries(): CodexEntryDef[] {
     const isPortalOrHeal =
       pKind === 'portal_in' || pKind === 'portal_out' || pKind === 'heal_crystal';
     const isRealmProp = Boolean(p.realmRealmTag);
+    const isPassThrough =
+      pKind === 'clone_gate' ||
+      pKind === 'portal_in' ||
+      pKind === 'portal_out' ||
+      pKind === 'spike_grate' ||
+      pKind === 'lava_vent' ||
+      pKind === 'vine_snare' ||
+      pKind === 'sand_vortex' ||
+      pKind === 'gravity_well';
     entries.push({
       id: `prop:${pKind}`,
       category: 'mechanics',
+      subGroup: isRealmProp ? '🗺️ 十界专属地形与陷阱' : '⚙️ 通用战术机关',
       title: p.name,
       subtitle: p.chip,
       rarityTier: isPortalOrHeal ? 'legendary' : isRealmProp ? 'epic' : 'rare',
       icon: p.icon,
-      tags: [p.realmRealmTag ?? '棋盘战术机关', p.chip],
+      tags: [
+        p.realmRealmTag ?? '通用战术机关',
+        isPassThrough ? '穿透触发' : '实体反弹',
+      ],
       formula: p.formula,
       statChips: [
         {
-          label: '机关定位',
-          value: p.realmRealmTag
-            ? `${p.realmRealmTag}专属地形`
-            : isPortalOrHeal
-              ? '高阶奇术机关'
-              : '通用战场机关',
+          label: '交互类型',
+          value: isPassThrough ? '穿透地形（弹珠直穿）' : '实体机关（撞击反弹）',
           tone: 'cyan',
         },
-        { label: '触发方式', value: p.mechanic, tone: 'emerald' },
+        {
+          label: '所属战区',
+          value: p.realmRealmTag ? `${p.realmRealmTag}` : '全章节通用机关',
+          tone: 'emerald',
+        },
       ],
+      detailBody: `【机关效果】${p.mechanic}\n【实战技巧】${p.tip}`,
       counterBanner: p.tip,
-      defaultUnlocked: !isRealmProp || pKind === 'spike_grate',
+      defaultUnlocked: pKind === 'prism_bumper' || pKind === 'stone_pillar',
     });
   }
 
@@ -1258,6 +1459,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
     entries.push({
       id: `affix:${affixId}`,
       category: 'mechanics',
+      subGroup: '⚡ 精英与秘境天象词缀',
       title: `精英词缀·${af.name}`,
       subtitle: af.chip,
       rarityTier: 'legendary',
@@ -1267,9 +1469,10 @@ function buildAllCodexEntries(): CodexEntryDef[] {
         { label: '词缀异能', value: af.chip, tone: 'rose' },
         { label: '击败收益', value: '高概率掉落局内秘术遗物', tone: 'gold' },
       ],
+      detailBody: `【精英特征】第 3 章起战场上会出现携带【${af.icon}${af.name}】印记的星蚀精英怪，生命与威慑远高于普通敌军。\n【应对策略】${af.desc}`,
       threatBanner: `携带【${af.icon}${af.name}】印记的精英怪血厚攻高，切忌放任逼近底线。`,
       counterBanner: af.desc,
-      defaultUnlocked: true,
+      defaultUnlocked: false,
     });
   }
 
@@ -1285,6 +1488,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
     entries.push({
       id: `modifier:${modId}`,
       category: 'mechanics',
+      subGroup: '⚡ 精英与秘境天象词缀',
       title: `秘境·${mod.name}`,
       subtitle: mod.descChip,
       rarityTier: 'epic',
@@ -1292,15 +1496,16 @@ function buildAllCodexEntries(): CodexEntryDef[] {
       tags: ['章节天象法则', mod.descChip],
       statChips: [
         { label: '环境增益', value: mod.descChip, tone: 'cyan' },
-        { label: '驻场范围', value: '第2章起十界轮换', tone: 'purple' },
+        { label: '驻场范围', value: '第3章起十界轮换', tone: 'purple' },
       ],
+      detailBody: `【天象环境】进入携带【${mod.name}】天象的章节时，全场机关布局与对应元素机制都会获得显著强化（${mod.descChip}）。`,
       counterBanner:
         modId === 'shield_fortress'
           ? '铁壁防线章节中侧后背刺暴伤提升至 170%+，派出暗影诡术师或借墙折射效率倍增。'
           : modId === 'treasure_trove'
             ? '贪婪宝箱怪高频出没且金币掉落 +40%，携带招财金灵可积累丰厚养成资源。'
             : `顺应【${mod.name}】驻场机关搭配出战法师与魔球，可显著提升推图效率。`,
-      defaultUnlocked: modId === 'prism_labyrinth' || modId === 'storm_magnet',
+      defaultUnlocked: false,
     });
   }
 
@@ -1354,7 +1559,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
       counterBanner: sk.isAwakeningCombo
         ? '弹仓同时拥有上述两种前置魔球后，升级三选一将以高权重刷出此觉醒合体卡。'
         : '升级三选一时点击图标右上角【?】可随时检视技能效果与流派协同路线。',
-      defaultUnlocked: !sk.isAwakeningCombo,
+      defaultUnlocked: false,
     });
   }
 
@@ -1374,7 +1579,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
         { label: '获取途径', value: '斩杀精英/首领或工坊奇遇', tone: 'purple' },
       ],
       counterBanner: rl.desc,
-      defaultUnlocked: relicId === 'relic_prism_core' || relicId === 'relic_aegis_crest',
+      defaultUnlocked: false,
     });
   }
 
@@ -1417,11 +1622,11 @@ function buildAllCodexEntries(): CodexEntryDef[] {
                 : 'emerald',
       })),
       counterBanner: '状态充沛时可提纯弹仓、染色复刻或签下遗物契约；残血承压时可选择圣泉疗愈与护盾稳固战线。',
-      defaultUnlocked: true,
+      defaultUnlocked: false,
     });
   }
 
-  // --- Tab 7: 🧙 法师神装 (6 可操控法师 + 6 S级神装 + 4 装备套装 + 4 进化魔宠 + 3 法则基石 + 6 基础部位) ---
+  // --- Tab 7: 🧙 法师神装 (6 可操控法师 + 12 S级神装 + 8 装备套装 + 4 进化魔宠 + 3 法则基石 + 6 基础部位) ---
   for (const mageId of ALL_MAGE_IDS) {
     const m = MAGE_HERO_META[mageId];
     const counterNames = m.strongAgainstBosses.map((bk) => MONSTER_META[bk].name).join(' / ');
@@ -1494,7 +1699,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
         { label: '4件套质变', value: gs.fourPieceDesc.replace(/^4件：/, ''), tone: 'gold' },
       ],
       counterBanner: '稀有蓝装及以上自带套装印记，可在【装备】页使用套装转换炉定向凑齐 4 件套！',
-      defaultUnlocked: true,
+      defaultUnlocked: setId === 'arcane_storm' || setId === 'frost_soul',
     });
   }
 
@@ -1525,7 +1730,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
         { label: 'Lv.10 圣兽终极', value: evo.stagePerks[2].replace(/^Lv\.10 圣兽：/, ''), tone: 'emerald' },
       ],
       counterBanner: `通关第 ${pet.unlockChapter} 章或星界祈愿即可契约解锁，投入金币与秘术晶石进化三阶圣兽形态！`,
-      defaultUnlocked: petId === 'ice_dragon',
+      defaultUnlocked: false,
     });
   }
 
@@ -1573,7 +1778,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
         { label: '神话红阶倍率', value: '白值 ×4.35 + 3条副词条', tone: 'gold' },
       ],
       counterBanner: '三件同部位同品阶装备可一键三合一升阶，换装时强化等级自动继承。',
-      defaultUnlocked: true,
+      defaultUnlocked: slot === 'staff' || slot === 'robe',
     });
   }
 
@@ -1660,5 +1865,8 @@ export function getUnclaimedCodexIds(
 ): string[] {
   const discovered = save.discoveredCodexIds ?? [];
   const claimedSet = new Set(save.claimedCodexIds ?? []);
-  return discovered.filter((id) => CODEX_ENTRY_MAP.has(id) && !claimedSet.has(id));
+  return discovered.filter((id) => {
+    const entry = CODEX_ENTRY_MAP.get(id);
+    return Boolean(entry && entry.category !== 'guide' && !claimedSet.has(id));
+  });
 }

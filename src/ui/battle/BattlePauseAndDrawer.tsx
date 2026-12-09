@@ -334,6 +334,10 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
         inferno_core: activeRun.activeSetCounts.inferno_core ?? 0,
         arcane_storm: activeRun.activeSetCounts.arcane_storm ?? 0,
         shadow_stalker: activeRun.activeSetCounts.shadow_stalker ?? 0,
+        radiant_aegis: activeRun.activeSetCounts.radiant_aegis ?? 0,
+        titan_breaker: activeRun.activeSetCounts.titan_breaker ?? 0,
+        chrono_weaver: activeRun.activeSetCounts.chrono_weaver ?? 0,
+        verdant_pact: activeRun.activeSetCounts.verdant_pact ?? 0,
       };
     }
     return computeEquippedSetCounts(save.equipped);
@@ -448,6 +452,7 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
                       const cnt = deckCountMap.get(kind) ?? 0;
                       if (cnt <= 0) return null;
                       const meta = BALL_VISUAL_META[kind];
+                      const ballTier = activeRun.ballTiers?.[kind] ?? 0;
                       return (
                         <button
                           key={kind}
@@ -457,6 +462,11 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
                         >
                           <span className="sc-emoji text-sm">{meta.icon}</span>
                           <span className="sc-pill-stroke text-white">{meta.name}</span>
+                          {ballTier >= 1 && (
+                            <span className="sc-pill-stroke rounded bg-purple-700/90 px-1 py-0.5 text-[9.5px] leading-none text-amber-200">
+                              Lv.{ballTier}
+                            </span>
+                          )}
                           <span className="sc-pill-stroke text-amber-300">×{cnt}</span>
                         </button>
                       );
@@ -730,13 +740,13 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
                 data-testid="pause-codex-btn"
                 variant="purple"
                 size="md"
-                onClick={() => onOpenCodex('rules')}
+                onClick={() => onOpenCodex('guide')}
                 className="w-full"
                 faceClassName="px-2 whitespace-nowrap"
                 labelClassName="text-xs whitespace-nowrap"
               >
                 <CodexBookIcon size={17} />
-                <span>万象百科</span>
+                <span>玩法指南</span>
               </JuicyButton>
 
               <JuicyButton

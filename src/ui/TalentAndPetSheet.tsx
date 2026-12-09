@@ -19,7 +19,9 @@ import {
   getParagonUpgradeCost,
   getPetUpgradeCost,
   getTalentUpgradeCost,
+  isKeystonesUnlocked,
   isParagonUnlocked,
+  isPetsUnlocked,
   useGameStore,
 } from '../store/useGameStore';
 import { CoinIcon, CrystalIcon, GemIcon } from './GameIcons';
@@ -246,8 +248,16 @@ export const TalentAndPetSheet: React.FC = () => {
     triggerTalentBounce(nodeId);
   };
 
+  const petsUnlocked = isPetsUnlocked(save);
+  const keystonesUnlocked = isKeystonesUnlocked(save);
+
   const handleUnlockKeystone = (keystoneId: TalentKeystoneId) => {
     soundDirector.unlock();
+    if (!keystonesUnlocked) {
+      soundDirector.playButtonDown();
+      showToast('max', '通关第 9 章解锁【三系法则基石】觉醒！');
+      return;
+    }
     const branch = TALENT_BRANCH_META.find((b) => b.keystoneId === keystoneId);
     if (!branch) return;
 
@@ -320,11 +330,13 @@ export const TalentAndPetSheet: React.FC = () => {
     0,
   );
   const unlockedKeystones = save.unlockedKeystones ?? [];
-  const activePetLv = Math.max(1, save.unlockedPets?.[save.activePetId] ?? 1);
-  const activePetEvoName =
-    PET_EVOLUTION_META[save.activePetId]?.stageNames[
-      getPetEvolutionStageIndex(activePetLv)
-    ] ?? PET_META[save.activePetId]?.name ?? '冰晶幼龙';
+  const activePetId = save.activePetId;
+  const activePetLv = activePetId ? Math.max(1, save.unlockedPets?.[activePetId] ?? 1) : 0;
+  const activePetEvoName = activePetId
+    ? (PET_EVOLUTION_META[activePetId]?.stageNames[getPetEvolutionStageIndex(activePetLv)] ??
+      PET_META[activePetId]?.name ??
+      '未出战')
+    : '未出战';
 
   const paragonLevel = Math.max(
     0,
@@ -417,8 +429,29 @@ export const TalentAndPetSheet: React.FC = () => {
       )}
 
       {/* ====================================================================
-          TOP CARD: 4 ELEMENTAL COMPANION PETS WITH 3-STAGE EVOLUTION (🐾 随身魔宠)
+          TOP CARD: 4 ELEMENTAL COMPANION PETS WITH 3-STAGE EVOLUTION (Ch.6+ Gate)
          ==================================================================== */}
+      {!petsUnlocked ? (
+        <section
+          data-testid="pets-locked-banner"
+          className="sc-card flex shrink-0 items-center justify-between gap-2 border-2 border-sky-400/35 bg-[#121933]/92 px-3 py-2.5"
+        >
+          <div className="flex items-center gap-2">
+            <span className="sc-emoji text-xl">🔒</span>
+            <div className="flex flex-col">
+              <span className="sc-pill-stroke text-xs text-amber-200">
+                三阶进化魔宠（第 6 章解锁）
+              </span>
+              <span className="text-[10px] font-bold text-slate-300">
+                通关第 5 章自动结缘【冰晶幼龙】，解锁魔宠进化与圣殿祈愿！
+              </span>
+            </div>
+          </div>
+          <span className="sc-pill-stroke shrink-0 rounded-full border border-sky-400/50 bg-black/50 px-2 py-0.5 text-[10px] text-sky-200">
+            第{save.unlockedChapter}/6章
+          </span>
+        </section>
+      ) : (
       <section className="sc-card flex shrink-0 flex-col gap-1 p-1.5">
         <div className="flex items-center justify-between gap-1 px-0.5">
           <div className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -684,6 +717,7 @@ export const TalentAndPetSheet: React.FC = () => {
           })}
         </div>
       </section>
+      )}
 
       {/* ====================================================================
           BOTTOM CARD: 3-BRANCH CONNECTED ARCANE TALENT TREE & ULTIMATE KEYSTONES
@@ -701,7 +735,7 @@ export const TalentAndPetSheet: React.FC = () => {
               总感悟 Lv.{totalTalentLevels}
             </span>
             <span className="sc-pill-stroke rounded-full bg-amber-900/80 px-2 py-0.5 text-[9.5px] leading-none text-amber-200">
-              基石 {unlockedKeystones.length}/3
+              {keystonesUnlocked ? `基石 ${unlockedKeystones.length}/3` : '🔒 基石第10章'}
             </span>
           </div>
         </div>
@@ -714,6 +748,7 @@ export const TalentAndPetSheet: React.FC = () => {
             const isKeystoneUnlocked = unlockedKeystones.includes(branch.keystoneId);
             const meetsLevelReq = branchLv >= branch.unlockTotalLevels;
             const canUnlockKeystone =
+              keystonesUnlocked &&
               !isKeystoneUnlocked &&
               meetsLevelReq &&
               save.crystals >= branch.unlockCrystals;
@@ -872,14 +907,16 @@ export const TalentAndPetSheet: React.FC = () => {
                   <div className="flex items-center justify-between gap-0.5">
                     <span
                       className={`sc-pill-stroke whitespace-nowrap rounded-full px-1.5 py-0.5 text-[8.5px] leading-none ${
-                        isKeystoneUnlocked || meetsLevelReq
+                        isKeystoneUnlocked || (keystonesUnlocked && meetsLevelReq)
                           ? 'bg-emerald-600 text-white'
                           : 'bg-black/55 text-slate-300'
                       }`}
                     >
                       {isKeystoneUnlocked
                         ? '法则觉醒'
-                        : `感悟 ${branchLv}/${branch.unlockTotalLevels}`}
+                        : !keystonesUnlocked
+                          ? '🔒 第10章解锁'
+                          : `感悟 ${branchLv}/${branch.unlockTotalLevels}`}
                     </span>
 
                     <button
@@ -933,16 +970,22 @@ export const TalentAndPetSheet: React.FC = () => {
                           : 'bg-gradient-to-b from-[#475569] to-[#293446] opacity-85'
                       }`}
                     >
-                      <CrystalIcon size={11} />
-                      <span
-                        className={`sc-pill-stroke ${
-                          save.crystals >= branch.unlockCrystals
-                            ? 'text-amber-100'
-                            : 'text-rose-300'
-                        }`}
-                      >
-                        {branch.unlockCrystals} 觉醒
-                      </span>
+                      {!keystonesUnlocked ? (
+                        <span className="sc-pill-stroke text-slate-200">🔒 第10章开启</span>
+                      ) : (
+                        <>
+                          <CrystalIcon size={11} />
+                          <span
+                            className={`sc-pill-stroke ${
+                              save.crystals >= branch.unlockCrystals
+                                ? 'text-amber-100'
+                                : 'text-rose-300'
+                            }`}
+                          >
+                            {branch.unlockCrystals} 觉醒
+                          </span>
+                        </>
+                      )}
                     </button>
                   )}
                 </div>

@@ -16,6 +16,7 @@ import {
   performTacticalStep,
 } from '../core/combatEngine';
 import {
+  type BoardPropKind,
   type CodexCategoryId,
   type CombatRunState,
   type DailyBountyTier,
@@ -34,6 +35,8 @@ import {
 } from '../core/contracts';
 import {
   getDailyBountyByDayKey,
+  getDailySummonBanner,
+  getDailySummonBanners,
   getLocalDayKey,
 } from '../core/mageArsenalCatalog';
 import {
@@ -47,6 +50,8 @@ import {
 import {
   type FlexibleGearTarget,
   type GearTargetLocation,
+  type RelicAscendMode,
+  type RelicAscendPreview,
   ascendRelicGearState,
   batchSmeltInventoryState,
   claimStarMilestoneState,
@@ -54,6 +59,7 @@ import {
   convertGearSetState,
   equipInventoryItemState,
   getMergeFodderPreview,
+  getRelicAscendPreview,
   mergeThreeInOneState,
   openTreasureChestState,
   reforgeGearAffixesState,
@@ -95,6 +101,30 @@ import {
   upgradeTalentState,
 } from './mageSummonLogic';
 import {
+  GEAR_SLOT_UNLOCK_CHAPTER,
+  PROGRESSION_ROADMAP,
+  type ProgressionMilestoneEntry,
+  UNLOCK_CHAPTER,
+  getDailyBountyTierUnlockChapter,
+  getGearSlotUnlockChapter,
+  getSummonBannerUnlockChapter,
+  getUnlockedGearSlots,
+  isDailyBountyTierUnlocked,
+  isDailyBountyUnlocked,
+  isEndlessTowerUnlocked,
+  isGearForgeUnlocked,
+  isGearSlotUnlocked,
+  isGearUpgradeUnlocked,
+  isKeystonesUnlocked,
+  isMagesTabUnlocked,
+  isPatrolUnlocked,
+  isPetsUnlocked,
+  isSummonBannerUnlocked,
+  isSummonTabUnlocked,
+  isTalentsTabUnlocked,
+  isTreasureChestUnlocked,
+} from './progressionGates';
+import {
   LEGACY_SAVE_CODE_PREFIX,
   SAVE_CODE_PREFIX,
   SAVE_PERSIST_DEBOUNCE_MS,
@@ -126,6 +156,16 @@ import {
   QUICK_PATROL_MINUTES,
   REFORGE_CRYSTAL_COST,
   REFORGE_GOLD_COST,
+  RELIC_ASCEND_NORMAL_FODDER_COUNT,
+  RELIC_ASCEND_RELIC_MERGE_FODDER_COUNT,
+  RELIC_ASCEND_T3_MERGE_CRYSTAL_COST,
+  RELIC_ASCEND_T3_MERGE_GOLD_COST,
+  RELIC_ASCEND_T3_NORMAL_CRYSTAL_COST,
+  RELIC_ASCEND_T3_NORMAL_GOLD_COST,
+  RELIC_ASCEND_T4_MERGE_CRYSTAL_COST,
+  RELIC_ASCEND_T4_MERGE_GOLD_COST,
+  RELIC_ASCEND_T4_NORMAL_CRYSTAL_COST,
+  RELIC_ASCEND_T4_NORMAL_GOLD_COST,
   SET_CONVERT_CRYSTAL_COST,
   SET_CONVERT_GOLD_COST,
   SINGLE_SUMMON_GEM_COST,
@@ -164,16 +204,28 @@ export {
   CHEST_GEM_COST,
   DAILY_BOUNTY_EXTRA_GEM_COST,
   DAILY_BOUNTY_FREE_TICKETS,
+  GEAR_SLOT_UNLOCK_CHAPTER,
   HARD_PITY_CAP,
   LEGACY_SAVE_CODE_PREFIX,
   PATROL_MAX_MINUTES,
   PATROL_MIN_CLAIM_MINUTES,
+  PROGRESSION_ROADMAP,
   QUICK_PATROL_DAILY_LIMIT,
   QUICK_PATROL_FREE_DAILY,
   QUICK_PATROL_GEM_COST,
   QUICK_PATROL_MINUTES,
   REFORGE_CRYSTAL_COST,
   REFORGE_GOLD_COST,
+  RELIC_ASCEND_NORMAL_FODDER_COUNT,
+  RELIC_ASCEND_RELIC_MERGE_FODDER_COUNT,
+  RELIC_ASCEND_T3_MERGE_CRYSTAL_COST,
+  RELIC_ASCEND_T3_MERGE_GOLD_COST,
+  RELIC_ASCEND_T3_NORMAL_CRYSTAL_COST,
+  RELIC_ASCEND_T3_NORMAL_GOLD_COST,
+  RELIC_ASCEND_T4_MERGE_CRYSTAL_COST,
+  RELIC_ASCEND_T4_MERGE_GOLD_COST,
+  RELIC_ASCEND_T4_NORMAL_CRYSTAL_COST,
+  RELIC_ASCEND_T4_NORMAL_GOLD_COST,
   SAVE_CODE_PREFIX,
   SAVE_PERSIST_DEBOUNCE_MS,
   SAVE_STORAGE_KEY,
@@ -184,6 +236,7 @@ export {
   SWEEP_FREE_DAILY,
   SWEEP_GEM_COST,
   TEN_SUMMON_GEM_COST,
+  UNLOCK_CHAPTER,
   ascendRelicGearState,
   buildDefaultMagesRecord,
   canAffordAnyGearUpgrade,
@@ -206,23 +259,44 @@ export {
   getClaimableStarMilestones,
   getClaimableWaveChestsCount,
   getCodexNotificationCount,
+  getDailyBountyTierUnlockChapter,
+  getDailySummonBanner,
+  getDailySummonBanners,
   getGearNotificationCount,
+  getGearSlotUnlockChapter,
   getGearSmeltReward,
   getGearUpgradeCost,
   getMageNotificationCount,
   getMergeFodderPreview,
   getParagonUpgradeCost,
   getPetUpgradeCost,
+  getRelicAscendPreview,
   getRemainingShardsForFiveStars,
+  getSummonBannerUnlockChapter,
   getSummonNotificationCount,
   getTalentAndPetNotificationCount,
   getTalentUpgradeCost,
   getTotalEarnedStars,
+  getUnlockedGearSlots,
   grantMageShardsWithOverflow,
   hydrateCheckpointFromNativePreferences,
+  isDailyBountyTierUnlocked,
+  isDailyBountyUnlocked,
   isDailyFreeChestAvailable,
+  isEndlessTowerUnlocked,
+  isGearForgeUnlocked,
+  isGearSlotUnlocked,
+  isGearUpgradeUnlocked,
+  isKeystonesUnlocked,
   isMageAtFiveStarShardCap,
+  isMagesTabUnlocked,
   isParagonUnlocked,
+  isPatrolUnlocked,
+  isPetsUnlocked,
+  isSummonBannerUnlocked,
+  isSummonTabUnlocked,
+  isTalentsTabUnlocked,
+  isTreasureChestUnlocked,
   isWaveMilestoneChestClaimable,
   loadAutoSavedRun,
   nextMetaRandom,
@@ -241,6 +315,9 @@ export type {
   FlexibleGearTarget,
   GearTargetLocation,
   PatrolRewardPreview,
+  ProgressionMilestoneEntry,
+  RelicAscendMode,
+  RelicAscendPreview,
   SerializedBall,
   SerializedRunState,
   SettlementSummary,
@@ -389,13 +466,22 @@ export interface GameStoreState {
     target: FlexibleGearTarget,
     desiredSetId?: GearSetId,
   ) => { ok: boolean; updated: GearItemData | null };
-  ascendRelicGear: (target: FlexibleGearTarget) => {
+  ascendRelicGear: (
+    target: FlexibleGearTarget,
+    mode?: RelicAscendMode,
+  ) => {
     ok: boolean;
     updated: GearItemData | null;
     consumedCore: boolean;
+    consumedCoresCount: number;
     consumedDuplicateUid: string | null;
+    consumedFodderUids: string[];
+    goldSpent: number;
+    crystalsSpent: number;
+    methodUsed: 'relic_merge' | 'normal_fodder' | null;
     label: string;
   };
+  getRelicAscendPreview: (target: FlexibleGearTarget) => RelicAscendPreview | null;
   openTreasureChest: () => {
     ok: boolean;
     item: GearItemData | null;
@@ -430,8 +516,10 @@ export interface GameStoreState {
   claimCodexReward: (entryId: string) => { ok: boolean; gems: number };
   claimAllCodexRewards: () => { count: number; gems: number };
 
-  // Settings, backup import, audio/VFX toggles, and tutorial
+  // Settings, backup import, save reset, audio/VFX toggles, and tutorial
   importSaveSnapshot: (nextSave: PersistentSave) => void;
+  resetSaveToStarter: () => void;
+  markBattlePropSeen: (propKind: BoardPropKind) => void;
   openSettings: () => void;
   closeSettings: () => void;
   advanceTutorial: (nextStep: TutorialStepId) => void;
@@ -501,7 +589,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     freeChestAvailable: isDailyFreeChestAvailable(initialSave),
     settingsOpen: false,
     codexOpen: false,
-    codexCategory: 'rules',
+    codexCategory: 'guide',
     codexSelectedEntryId: null,
     codexSearchQuery: '',
     quickInspectEntryId: null,
@@ -517,13 +605,24 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     skipPrologueToChapter2: () => {
       const { save } = get();
       const firstTimeSkip = save.unlockedChapter < 2;
-      const goldGranted = firstTimeSkip ? 420 : 0;
-      const gemsGranted = firstTimeSkip ? 70 : 0;
+      const goldGranted = firstTimeSkip ? 260 : 0;
+      const gemsGranted = firstTimeSkip ? 60 : 0;
       const crystalsGranted = firstTimeSkip ? 2 : 0;
-      const scrollsGranted = firstTimeSkip ? 3 : 0;
+      const scrollsGranted = 0;
 
       persistAutoSavedRun(null);
       soundDirector.setLobbyMusic();
+
+      const nextEquipped = { ...save.equipped };
+      if (!nextEquipped.ring) {
+        nextEquipped.ring = enrichGearItemIfNeeded({
+          uid: 'milestone_ch2_ring',
+          slot: 'ring',
+          tier: 1,
+          level: 1,
+          setId: 'inferno_core',
+        });
+      }
 
       const nextSave: PersistentSave = {
         ...save,
@@ -533,6 +632,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         wishScrolls: (save.wishScrolls ?? 0) + scrollsGranted,
         unlockedChapter: Math.max(2, save.unlockedChapter),
         selectedChapter: 2,
+        equipped: nextEquipped,
         bestWaves: {
           ...save.bestWaves,
           1: Math.max(getChapterById(1).maxWaves, save.bestWaves[1] ?? 0),
@@ -634,7 +734,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     startDailyBountyBattle: (tier) => {
-      if (tier !== 1 && tier !== 2 && tier !== 3) {
+      if (tier !== 1 && tier !== 2 && tier !== 3 && tier !== 4) {
         return { ok: false, costGems: 0, error: '悬赏难度阶位无效' };
       }
       const { save, activeRun, autoSavedRun, runInstanceId, settledRunInstanceId } = get();
@@ -645,6 +745,22 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             ? autoSavedRun
             : null;
       const salvagedSave = salvageUnsettledRunIntoSave(save, unsettled);
+
+      if (!isDailyBountyUnlocked(salvagedSave)) {
+        return {
+          ok: false,
+          costGems: 0,
+          error: `每日元素霸主悬赏将于第 ${UNLOCK_CHAPTER.dailyBounty} 章解锁`,
+        };
+      }
+      if (!isDailyBountyTierUnlocked(salvagedSave, tier)) {
+        const reqCh = getDailyBountyTierUnlockChapter(tier);
+        return {
+          ok: false,
+          costGems: 0,
+          error: `该悬赏难度阶位将于第 ${reqCh} 章解锁`,
+        };
+      }
 
       const todayKey = getLocalDayKey();
       const prevBountyState = salvagedSave.dailyBountyState;
@@ -1144,14 +1260,19 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       return { ok: true, updated: res.updated };
     },
 
-    ascendRelicGear: (target) => {
-      const res = ascendRelicGearState(get().save, target);
+    ascendRelicGear: (target, mode = 'auto') => {
+      const res = ascendRelicGearState(get().save, target, mode);
       if (!res.ok) {
         return {
           ok: false,
           updated: null,
           consumedCore: false,
+          consumedCoresCount: 0,
           consumedDuplicateUid: null,
+          consumedFodderUids: [],
+          goldSpent: 0,
+          crystalsSpent: 0,
+          methodUsed: null,
           label: res.label,
         };
       }
@@ -1160,10 +1281,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         ok: true,
         updated: res.updated,
         consumedCore: res.consumedCore,
+        consumedCoresCount: res.consumedCoresCount,
         consumedDuplicateUid: res.consumedDuplicateUid,
+        consumedFodderUids: res.consumedFodderUids,
+        goldSpent: res.goldSpent,
+        crystalsSpent: res.crystalsSpent,
+        methodUsed: res.methodUsed,
         label: res.label,
       };
     },
+
+    getRelicAscendPreview: (target) => getRelicAscendPreview(get().save, target),
 
     openTreasureChest: () => {
       const { save, freeChestAvailable } = get();
@@ -1267,6 +1395,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     claimCodexReward: (entryId) => {
       const { save } = get();
+      const entry = CODEX_ENTRY_MAP.get(entryId);
+      if (!entry || entry.category === 'guide') {
+        return { ok: false, gems: 0 };
+      }
       const discovered = save.discoveredCodexIds ?? [];
       const claimed = save.claimedCodexIds ?? [];
       if (!discovered.includes(entryId) || claimed.includes(entryId)) {
@@ -1312,6 +1444,39 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         quickInspectEntryId: null,
         screen: 'home',
         activeTab: 'adventure',
+      });
+    },
+
+    resetSaveToStarter: () => {
+      const freshSave = createDefaultStarterSave();
+      persistAutoSavedRun(null);
+      persistSaveDualLayer(freshSave, { immediate: true });
+      flushPendingSave();
+      syncAudioDirectorWithSave(freshSave);
+      soundDirector.setLobbyMusic();
+      set({
+        save: freshSave,
+        freeChestAvailable: isDailyFreeChestAvailable(freshSave),
+        autoSavedRun: null,
+        hasSavedRun: false,
+        activeRun: null,
+        settledRunInstanceId: null,
+        lastSettlement: null,
+        quickInspectEntryId: null,
+        codexOpen: false,
+        settingsOpen: false,
+        screen: 'home',
+        activeTab: 'adventure',
+      });
+    },
+
+    markBattlePropSeen: (propKind) => {
+      const { save } = get();
+      const prev = save.seenBattleProps ?? [];
+      if (prev.includes(propKind)) return;
+      commitSave({
+        ...save,
+        seenBattleProps: [...prev, propKind],
       });
     },
 

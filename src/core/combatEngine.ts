@@ -1,9 +1,11 @@
 import {
+  computeDailyBountyDifficultyProfile,
   computeHeroTotalStats,
   getChapterById,
 } from './catalog';
 import {
   BOARD,
+  type BallKind,
   type BattleMode,
   type CombatRunState,
   type DailyBountyBossId,
@@ -35,11 +37,14 @@ import {
   DEFAULT_LAUNCH_INTERVAL_MS,
   FIXED_PHYSICS_DT,
   HERO_CATCH_DURATION_MS,
+  MAX_SHIELD_RATIO,
   VICTORY_CEREMONY_MS,
   computeXpToNext,
   deriveInitialRunLoadout,
   enterBossDeathClimax,
+  getSetCount,
   getWaveTacticalSteps,
+  hasRelicGear,
   nextRandom,
   recordDamageAttribution,
 } from './engine/engineTypesAndState';
@@ -67,7 +72,9 @@ export {
 };
 
 export function performTacticalStep(state: CombatRunState, dir: -1 | 1): boolean {
-  if (state.phase !== 'aiming' || (state.tacticalStepsLeft ?? 0) <= 0) {
+  const chronoFreeAvailable =
+    getSetCount(state, 'chrono_weaver') >= 2 && state.chronoFreeStepUsedWave !== state.wave;
+  if (state.phase !== 'aiming' || ((state.tacticalStepsLeft ?? 0) <= 0 && !chronoFreeAvailable)) {
     return false;
   }
   if (dir !== -1 && dir !== 1) {
@@ -87,7 +94,40 @@ export function performTacticalStep(state: CombatRunState, dir: -1 | 1): boolean
   }
   state.heroX = nextX;
   state.heroPrevX = nextX;
-  state.tacticalStepsLeft = Math.max(0, (state.tacticalStepsLeft ?? 0) - 1);
+
+  let healedAmt = 0;
+  let shieldGained = 0;
+  if (chronoFreeAvailable) {
+    state.chronoFreeStepUsedWave = state.wave;
+    if (state.heroHp > 0 && state.heroHp < state.heroMaxHp) {
+      const rawHeal = Math.max(1, Math.round(state.heroMaxHp * 0.05));
+      healedAmt = Math.min(state.heroMaxHp - state.heroHp, rawHeal);
+      state.heroHp += healedAmt;
+    }
+  } else {
+    state.tacticalStepsLeft = Math.max(0, (state.tacticalStepsLeft ?? 0) - 1);
+  }
+
+  // relic_boots_windwalker grants 14% gale shield and primes guaranteed crit (+25%) on next hit
+  if (hasRelicGear(state, 'relic_boots_windwalker') && state.heroHp > 0) {
+    const rawShield = Math.max(1, Math.round(state.heroMaxHp * 0.14));
+    const maxShield = Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO);
+    const prevShield = state.heroShield;
+    state.heroShield = Math.min(maxShield, state.heroShield + rawShield);
+    shieldGained = Math.max(0, state.heroShield - prevShield);
+    state.windwalkerStepCritPrimed = true;
+  }
+
+  if (healedAmt > 0 || shieldGained > 0) {
+    if (getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
+    state.events.push({
+      type: 'hero_healed',
+      amount: healedAmt,
+      shieldGained,
+    });
+  }
   return true;
 }
 
@@ -170,6 +210,16 @@ export function createCombatRun(
     ultChargeMultiplier: loadout.ultChargeMultiplier,
     waveStartShieldRatio: loadout.waveStartShieldRatio,
     launchIntervalMs: loadout.launchIntervalMs,
+    gearArmorReduction: loadout.gearArmorReduction,
+    gearElemDmgBonus: loadout.gearElemDmgBonus,
+    gearCritDmgBonus: loadout.gearCritDmgBonus,
+    extraWaveTacticalSteps: loadout.extraWaveTacticalSteps,
+    ballTiers: loadout.starterDeck.reduce<Partial<Record<BallKind, number>>>((acc, kind) => {
+      if (kind !== 'normal' && acc[kind] === undefined) {
+        acc[kind] = 1;
+      }
+      return acc;
+    }, {}),
 
     evadeCharges: loadout.starterEvade,
     overchargeTempLightning: false,
@@ -180,12 +230,14 @@ export function createCombatRun(
     arcaneStormTriggeredThisTurn: false,
     chainBloomUsedThisTurn: false,
     aegisRipostePrimed: false,
+    verdantThornTurn: false,
+    windwalkerStepCritPrimed: false,
     killsTowardVampireFang: 0,
     volleyLaunchedCount: 0,
     volleyTotalCount: loadout.starterDeck.length,
     volleyHourglassStartIdx: null,
     pendingArcaneEvent: null,
-    tacticalStepsLeft: getWaveTacticalSteps(loadout.activeMageId),
+    tacticalStepsLeft: getWaveTacticalSteps(loadout.activeMageId, loadout.extraWaveTacticalSteps),
     damageBreakdown: {},
 
     activePetId: loadout.activePetId,
@@ -241,12 +293,16 @@ export function createDailyBountyCombatRun(
 ): CombatRunState {
   const bounty = getDailyBountyById(opts.bountyId);
   const tier: DailyBountyTier =
-    opts.bountyTier === 2 || opts.bountyTier === 3 ? opts.bountyTier : 1;
+    opts.bountyTier === 2 || opts.bountyTier === 3 || opts.bountyTier === 4 ? opts.bountyTier : 1;
   const bountyDayKey =
     typeof opts.dayKey === 'string' && opts.dayKey.trim().length > 0
       ? opts.dayKey.trim()
       : getLocalDayKey();
-  const anchorChId = Math.max(1, Math.min(TOTAL_CAMPAIGN_CHAPTERS, save.unlockedChapter || 1));
+  const profile = computeDailyBountyDifficultyProfile(save, bounty.id, tier);
+  const anchorChId = Math.max(
+    1,
+    Math.min(TOTAL_CAMPAIGN_CHAPTERS, profile.anchorChapter || save.unlockedChapter || 1),
+  );
   const baseChapter = getChapterById(anchorChId);
   const bountyChapter = {
     ...baseChapter,
@@ -281,6 +337,8 @@ export function createDailyBountyCombatRun(
     dailyBountyId: bounty.id,
     dailyBountyTier: tier,
     dailyBountyDayKey: bountyDayKey,
+    dailyBountyPowerMult: profile.powerHpMult,
+    dailyBountyChapterAnchor: profile.anchorChapter,
 
     heroX: (BOARD.left + BOARD.right) * 0.5,
     heroPrevX: (BOARD.left + BOARD.right) * 0.5,
@@ -316,6 +374,16 @@ export function createDailyBountyCombatRun(
     ultChargeMultiplier: loadout.ultChargeMultiplier,
     waveStartShieldRatio: loadout.waveStartShieldRatio,
     launchIntervalMs: loadout.launchIntervalMs,
+    gearArmorReduction: loadout.gearArmorReduction,
+    gearElemDmgBonus: loadout.gearElemDmgBonus,
+    gearCritDmgBonus: loadout.gearCritDmgBonus,
+    extraWaveTacticalSteps: loadout.extraWaveTacticalSteps,
+    ballTiers: loadout.starterDeck.reduce<Partial<Record<BallKind, number>>>((acc, kind) => {
+      if (kind !== 'normal' && acc[kind] === undefined) {
+        acc[kind] = 1;
+      }
+      return acc;
+    }, {}),
 
     evadeCharges: loadout.starterEvade,
     overchargeTempLightning: false,
@@ -326,12 +394,14 @@ export function createDailyBountyCombatRun(
     arcaneStormTriggeredThisTurn: false,
     chainBloomUsedThisTurn: false,
     aegisRipostePrimed: false,
+    verdantThornTurn: false,
+    windwalkerStepCritPrimed: false,
     killsTowardVampireFang: 0,
     volleyLaunchedCount: 0,
     volleyTotalCount: loadout.starterDeck.length,
     volleyHourglassStartIdx: null,
     pendingArcaneEvent: null,
-    tacticalStepsLeft: getWaveTacticalSteps(loadout.activeMageId),
+    tacticalStepsLeft: getWaveTacticalSteps(loadout.activeMageId, loadout.extraWaveTacticalSteps),
     damageBreakdown: {},
 
     activePetId: loadout.activePetId,

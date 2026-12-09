@@ -11,9 +11,11 @@ import type {
 import {
   EMBER_SHOP_ITEMS,
   type EmberShopItemDef,
+  GEAR_SET_META,
   MAGE_HERO_META,
   RELIC_GEAR_META,
-  SUMMON_BANNERS,
+  getDailySummonBanners,
+  getLocalDayKey,
 } from '../core/mageArsenalCatalog';
 import {
   HARD_PITY_CAP,
@@ -21,6 +23,8 @@ import {
   TEN_SUMMON_GEM_COST,
   type SummonBatchResult,
   buildDefaultMagesRecord,
+  getSummonBannerUnlockChapter,
+  isSummonBannerUnlocked,
   useGameStore,
 } from '../store/useGameStore';
 import {
@@ -38,50 +42,29 @@ type CeremonyPhase = 'idle' | 'spin' | 'spark_flip' | 'single_reveal' | 'results
 
 const BANNER_TAB_ICONS: Record<SummonBannerId, string> = {
   banner_archmages: '🧙',
+  banner_mixed: '🌈',
+  banner_sanctuary: '🐾',
   banner_relics: '⚔️',
-  banner_sanctuary: '🌟',
 };
 
-function pickClimaxRoll(rolls: SummonRollItem[]): SummonRollItem {
-  if (rolls.length === 0) {
-    return {
-      kind: 'mage',
-      id: 'shard_arcane_apprentice',
-      name: '艾伦魂晶 ×5',
-      spritePath: MAGE_HERO_META.arcane_apprentice.spritePath,
-      rarity: 3,
-      isNew: false,
-      isRateUp: false,
-      isSparkFlip: false,
-      shardsGranted: 5,
-      embersGranted: 1,
-      subLabel: '法师升星魂晶',
-    };
-  }
+const BANNER_SHORT_TITLE: Record<SummonBannerId, string> = {
+  banner_archmages: '法师池',
+  banner_mixed: '万象混池',
+  banner_sanctuary: '魔宠圣殿',
+  banner_relics: '神装秘库',
+};
 
-  let best = rolls[0]!;
-  let bestScore = -1;
-  for (const r of rolls) {
-    const kindBonus =
-      r.kind === 'mage' && r.rarity >= 4
-        ? 45
-        : r.kind === 'relic_gear'
-          ? 40
-          : r.kind === 'pet'
-            ? 28
-            : 10;
-    const score =
-      r.rarity * 100 +
-      kindBonus +
-      (r.isSparkFlip ? 22 : 0) +
-      (r.isNew ? 16 : 0) +
-      (r.isRateUp ? 8 : 0);
-    if (score > bestScore) {
-      bestScore = score;
-      best = r;
-    }
+function buildHighlightQueue(rolls: SummonRollItem[]): SummonRollItem[] {
+  if (rolls.length === 0) return [];
+  const highlights = rolls.filter((r) => r.rarity >= 4 || r.isNew || r.isSparkFlip);
+  if (highlights.length > 0) {
+    return highlights.sort((a, b) => {
+      if (b.rarity !== a.rarity) return b.rarity - a.rarity;
+      if (Number(b.isNew) !== Number(a.isNew)) return Number(b.isNew) - Number(a.isNew);
+      return Number(b.isSparkFlip) - Number(a.isSparkFlip);
+    });
   }
-  return best;
+  return [rolls[0]!];
 }
 
 function getRollKindBadge(roll: SummonRollItem): { label: string; bgClass: string } {
@@ -401,7 +384,9 @@ export const SummonAltarSheet: React.FC = () => {
   const [wasSkipped, setWasSkipped] = useState(false);
   const [lastBatch, setLastBatch] = useState<SummonBatchResult | null>(null);
   const [lastPullCount, setLastPullCount] = useState<1 | 10>(10);
-  const [climaxRoll, setClimaxRoll] = useState<SummonRollItem | null>(null);
+  const [highlightQueue, setHighlightQueue] = useState<SummonRollItem[]>([]);
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const [bannerLockToast, setBannerLockToast] = useState<string | null>(null);
 
   const [shopOpen, setShopOpen] = useState(false);
   const [ratesOpen, setRatesOpen] = useState(false);
@@ -443,10 +428,15 @@ export const SummonAltarSheet: React.FC = () => {
     return () => window.removeEventListener('arcane-back-press', onBack);
   }, [ceremonyPhase, shopOpen, ratesOpen]);
 
+  const todayKey = getLocalDayKey();
+  const dailyBanners = useMemo(() => getDailySummonBanners(todayKey), [todayKey]);
   const banner = useMemo(
-    () => SUMMON_BANNERS.find((b) => b.id === selectedBannerId) ?? SUMMON_BANNERS[0]!,
-    [selectedBannerId],
+    () => dailyBanners.find((b) => b.id === selectedBannerId) ?? dailyBanners[0]!,
+    [dailyBanners, selectedBannerId],
   );
+  const bannerUnlocked = isSummonBannerUnlocked(save, banner.id);
+  const bannerUnlockChapter = getSummonBannerUnlockChapter(banner.id);
+  const climaxRoll = highlightQueue[highlightIdx] ?? null;
 
   const magesMap = useMemo(
     () => ({
@@ -461,9 +451,9 @@ export const SummonAltarSheet: React.FC = () => {
   const pity = save.pityCounter ?? 0;
   const pullsToHardPity = Math.max(1, HARD_PITY_CAP - pity);
 
-  const canSummonOne = wishScrolls >= 1 || save.gems >= SINGLE_SUMMON_GEM_COST;
+  const canSummonOne = bannerUnlocked && (wishScrolls >= 1 || save.gems >= SINGLE_SUMMON_GEM_COST);
   const tenNeededGems = Math.max(0, 10 - wishScrolls) * SINGLE_SUMMON_GEM_COST;
-  const canSummonTen = wishScrolls >= 10 || save.gems >= tenNeededGems;
+  const canSummonTen = bannerUnlocked && (wishScrolls >= 10 || save.gems >= tenNeededGems);
 
   const spinTier: 'blue' | 'gold' | 'rainbow' = useMemo(() => {
     if (!lastBatch) return 'blue';
@@ -477,8 +467,23 @@ export const SummonAltarSheet: React.FC = () => {
     return lastBatch.rolls.reduce((sum, r) => sum + r.embersGranted, 0);
   }, [lastBatch]);
 
-  const enterClimaxReveal = (highlight: SummonRollItem) => {
+  const showBannerToast = (msg: string) => {
+    setBannerLockToast(msg);
+    const tid = window.setTimeout(() => {
+      setBannerLockToast((prev) => (prev === msg ? null : prev));
+    }, 2400);
+    timersRef.current.push(tid);
+  };
+
+  const enterHighlightRevealAt = (queue: SummonRollItem[], idx: number) => {
     clearCeremonyTimers();
+    const highlight = queue[idx];
+    if (!highlight) {
+      setWasSkipped(false);
+      setCeremonyPhase('results');
+      return;
+    }
+    setHighlightIdx(idx);
     if (highlight.isSparkFlip) {
       setSparkFlippedNow(false);
       setCeremonyPhase('spark_flip');
@@ -509,6 +514,11 @@ export const SummonAltarSheet: React.FC = () => {
 
   const handleSummonTrigger = (count: 1 | 10) => {
     soundDirector.unlock();
+    if (!bannerUnlocked) {
+      soundDirector.playButtonDown();
+      showBannerToast(`通关第 ${bannerUnlockChapter - 1} 章解锁【${banner.title}】`);
+      return;
+    }
     const res = performSummon(banner.id, count);
     if (!res.ok || res.rolls.length === 0) {
       soundDirector.playButtonDown();
@@ -516,7 +526,7 @@ export const SummonAltarSheet: React.FC = () => {
     }
 
     clearCeremonyTimers();
-    const highlight = pickClimaxRoll(res.rolls);
+    const queue = buildHighlightQueue(res.rolls);
     const tier: 'blue' | 'gold' | 'rainbow' = res.hasMythicDrop
       ? 'rainbow'
       : res.highestRarity >= 4
@@ -525,14 +535,15 @@ export const SummonAltarSheet: React.FC = () => {
 
     setLastBatch(res);
     setLastPullCount(count);
-    setClimaxRoll(highlight);
+    setHighlightQueue(queue);
+    setHighlightIdx(0);
     setSparkFlippedNow(false);
     setWasSkipped(false);
     setCeremonyPhase('spin');
     soundDirector.playSummonSpin(tier);
 
     const tNext = window.setTimeout(() => {
-      enterClimaxReveal(highlight);
+      enterHighlightRevealAt(queue, 0);
     }, 960);
     timersRef.current.push(tNext);
   };
@@ -546,8 +557,8 @@ export const SummonAltarSheet: React.FC = () => {
   };
 
   const handleStageTap = () => {
-    if (ceremonyPhase === 'spin' && climaxRoll) {
-      enterClimaxReveal(climaxRoll);
+    if (ceremonyPhase === 'spin' && highlightQueue.length > 0) {
+      enterHighlightRevealAt(highlightQueue, 0);
     } else if (ceremonyPhase === 'spark_flip') {
       clearCeremonyTimers();
       setSparkFlippedNow(true);
@@ -558,10 +569,14 @@ export const SummonAltarSheet: React.FC = () => {
         soundDirector.playStarStamp(3);
       }
     } else if (ceremonyPhase === 'single_reveal') {
-      clearCeremonyTimers();
-      soundDirector.playButtonUp();
-      setWasSkipped(false);
-      setCeremonyPhase('results');
+      if (highlightIdx + 1 < highlightQueue.length) {
+        enterHighlightRevealAt(highlightQueue, highlightIdx + 1);
+      } else {
+        clearCeremonyTimers();
+        soundDirector.playButtonUp();
+        setWasSkipped(false);
+        setCeremonyPhase('results');
+      }
     }
   };
 
@@ -697,15 +712,27 @@ export const SummonAltarSheet: React.FC = () => {
       </div>
 
       {/* ====================================================================
-          2. 3 BANNER SWITCHER TABS (元素大魔导祈愿 | 传世神装法器池 | 星辉常驻圣坛)
+          2. 4 BANNER SWITCHER TABS (大魔导 | 万象混合 | 魔宠圣坛 | 纯神装池) + DAILY ROTATING UP
          ==================================================================== */}
+      {bannerLockToast && (
+        <div
+          data-testid="summon-lock-toast"
+          className="relative z-20 rounded-xl border border-amber-300/80 bg-[#1a1336]/95 px-2.5 py-1.5 text-center shadow"
+        >
+          <span className="sc-pill-stroke text-[11px] text-amber-200">
+            {renderEmojiSafeText(bannerLockToast)}
+          </span>
+        </div>
+      )}
+
       <div
         role="tablist"
         aria-label="星界祈愿圣坛主题切换"
-        className="relative z-10 grid shrink-0 grid-cols-3 gap-1"
+        className="relative z-10 grid shrink-0 grid-cols-4 gap-1"
       >
-        {SUMMON_BANNERS.map((b) => {
+        {dailyBanners.map((b) => {
           const active = b.id === banner.id;
+          const isUnlocked = isSummonBannerUnlocked(save, b.id);
           return (
             <button
               key={b.id}
@@ -714,7 +741,15 @@ export const SummonAltarSheet: React.FC = () => {
               aria-selected={active}
               data-testid={`banner-tab-${b.id}`}
               onClick={() => {
-                soundDirector.playButtonUp();
+                soundDirector.unlock();
+                if (!isUnlocked) {
+                  soundDirector.playButtonDown();
+                  const req = getSummonBannerUnlockChapter(b.id);
+                  setBannerLockToast(`🔒 通关第 ${req - 1} 章解锁【${b.title}】（预览今日 UP 阵容）`);
+                } else {
+                  soundDirector.playButtonUp();
+                  setBannerLockToast(null);
+                }
                 setSelectedBannerId(b.id);
               }}
               style={
@@ -725,24 +760,26 @@ export const SummonAltarSheet: React.FC = () => {
                     }
                   : undefined
               }
-              className={`relative flex min-h-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 px-1.5 py-1 text-[10.5px] transition-all active:scale-96 ${
+              className={`relative flex min-h-[44px] cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border-2 px-1 py-1 text-[10px] transition-all active:scale-96 ${
                 active
                   ? 'bg-gradient-to-b from-[#2a3869] to-[#162042]'
                   : 'border-[#18203c] bg-[#121830]/90 opacity-85'
-              }`}
+              } ${!isUnlocked ? 'opacity-75' : ''}`}
             >
-              <span className="sc-emoji text-xs">{BANNER_TAB_ICONS[b.id]}</span>
-              <span className="sc-pill-stroke text-white">{b.title}</span>
+              <span className="sc-emoji text-[11px]">
+                {isUnlocked ? BANNER_TAB_ICONS[b.id] : '🔒'}
+              </span>
+              <span className="sc-pill-stroke text-white">{BANNER_SHORT_TITLE[b.id]}</span>
             </button>
           );
         })}
       </div>
 
       {/* ====================================================================
-          3. UP SANCTUARY SHOWCASE STAGE (Chibi Mages + S-Relics + Pets with [?])
+          3. UP SANCTUARY SHOWCASE STAGE (Daily Rotating UP: Mages + S-Relics + Pets + Sets)
          ==================================================================== */}
       <section className="relative z-10 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-2xl border-2 border-amber-300/55 bg-[#0c1228]/86 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
-        {/* Banner Title & Rate-Up Headline */}
+        {/* Banner Title & Daily Rotating UP Headline */}
         <div
           style={{
             background: `linear-gradient(90deg, ${banner.accentHex}38 0%, rgba(16, 23, 50, 0.92) 100%)`,
@@ -756,197 +793,266 @@ export const SummonAltarSheet: React.FC = () => {
               </span>
               <h2 className="sc-text-stroke truncate text-xs text-amber-200">{banner.title}</h2>
             </div>
-            <span className="sc-pill-stroke shrink-0 rounded-lg bg-black/55 px-1.5 py-0.5 text-[9px] text-cyan-200">
-              点 [?] 检视详情
+            <span
+              data-testid="banner-daily-up-badge"
+              className="sc-pill-stroke shrink-0 whitespace-nowrap rounded-lg border border-amber-300/50 bg-black/55 px-1.5 py-0.5 text-[9px] text-amber-200"
+            >
+              <span className="sc-emoji">🗓️</span> 每日轮换UP
             </span>
           </div>
-          <p className="mt-1 text-[10.5px] leading-snug font-extrabold text-white/95">
+          {banner.dailyUpLabel && (
+            <div className="mt-1 flex items-center justify-between gap-1 rounded-lg bg-black/45 px-2 py-0.5 text-[9.5px]">
+              <span className="sc-pill-stroke truncate text-cyan-200">
+                {renderEmojiSafeText(banner.dailyUpLabel)}
+              </span>
+              <span className="shrink-0 font-bold text-slate-300">{todayKey}</span>
+            </div>
+          )}
+          <p className="mt-1 text-[10px] leading-snug font-extrabold text-white/95">
             {renderEmojiSafeText(banner.subtitle)}
           </p>
+          {!bannerUnlocked && (
+            <div
+              data-testid="banner-locked-notice"
+              className="mt-1.5 flex items-center justify-center gap-1 rounded-lg border border-rose-400/60 bg-rose-950/75 px-2 py-1 text-[10px]"
+            >
+              <span className="sc-emoji">🔒</span>
+              <span className="sc-pill-stroke text-rose-100">
+                通关第 {bannerUnlockChapter - 1} 章后正式开启本祈愿卡池
+              </span>
+            </div>
+          )}
         </div>
 
         {/* UP Row A: Featured Playable Chibi Mages */}
-        <div className="shrink-0">
-          <div className="mb-1 flex items-center justify-between px-0.5 text-[10px]">
-            <span className="sc-pill-stroke text-amber-200">
-              <span className="sc-emoji">🧙</span> 当期概率UP · 可操控秘术法师
-            </span>
-            <span className="text-[9.5px] font-bold text-sky-200/90">重复自动转魂晶</span>
+        {banner.featuredMages.length > 0 && (
+          <div className="shrink-0">
+            <div className="mb-1 flex items-center justify-between px-0.5 text-[10px]">
+              <span className="sc-pill-stroke text-amber-200">
+                <span className="sc-emoji">🧙</span> 今日概率UP (75%) · 可操控秘术法师
+              </span>
+              <span className="text-[9.5px] font-bold text-sky-200/90">重复自动转魂晶</span>
+            </div>
+
+            <div
+              className={`grid gap-1.5 ${
+                banner.featuredMages.length <= 2 ? 'grid-cols-2' : 'grid-cols-3'
+              }`}
+            >
+              {banner.featuredMages.map((mageId) => {
+                const mMeta = MAGE_HERO_META[mageId];
+                const mState = magesMap[mageId];
+                const isMythic = mMeta.rarity === 5;
+
+                return (
+                  <button
+                    key={`up_mage_${mageId}`}
+                    type="button"
+                    data-testid={`featured-mage-${mageId}`}
+                    onClick={() => inspectFeaturedMage(mageId)}
+                    className={`group relative flex cursor-pointer flex-col items-center justify-between overflow-hidden rounded-xl border-2 bg-gradient-to-b from-[#1a2448] to-[#0d1329] p-1.5 text-center transition-transform active:scale-96 ${
+                      isMythic
+                        ? 'border-[#fde047] shadow-[0_0_12px_rgba(250,204,21,0.35)]'
+                        : 'border-[#c084fc]'
+                    }`}
+                  >
+                    {/* Top Badges: Rarity UP + [?] */}
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span
+                        className={`sc-pill-stroke rounded px-1 py-0.5 text-[8.5px] leading-none ${
+                          isMythic
+                            ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white'
+                            : 'bg-purple-600 text-amber-100'
+                        }`}
+                      >
+                        ★{mMeta.rarity} UP
+                      </span>
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full border border-sky-300/75 bg-[#0b1228] text-[10px] font-black text-sky-200">
+                        ?
+                      </span>
+                    </div>
+
+                    {/* Chibi Mage Cutout Sprite */}
+                    <div className="relative my-1 flex h-14 w-14 items-center justify-center">
+                      <div
+                        aria-hidden="true"
+                        style={{ backgroundColor: mMeta.themeColorHex }}
+                        className="pointer-events-none absolute h-10 w-10 rounded-full opacity-25 blur-md"
+                      />
+                      <img
+                        src={mMeta.spritePath}
+                        alt={mMeta.name}
+                        className="animate-mage-breathe relative z-10 h-13 w-13 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.8)]"
+                      />
+                    </div>
+
+                    {/* Name & School / Owned Status */}
+                    <div className="flex w-full flex-col items-center gap-0.5 leading-tight">
+                      <span className="sc-pill-stroke text-[10.5px] text-white">
+                        {mMeta.shortName} · {mMeta.schoolLabel}
+                      </span>
+                      <span className="rounded bg-black/60 px-1.5 py-0.5 text-[8.5px] font-extrabold text-cyan-200">
+                        {mState?.unlocked
+                          ? `已入队 ★${mState.stars}`
+                          : `魂晶 ${mState?.shards ?? 0}/${mMeta.unlockShards}`}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-
-          <div
-            className={`grid gap-1.5 ${
-              banner.featuredMages.length <= 2 ? 'grid-cols-2' : 'grid-cols-3'
-            }`}
-          >
-            {banner.featuredMages.map((mageId) => {
-              const mMeta = MAGE_HERO_META[mageId];
-              const mState = magesMap[mageId];
-              const isMythic = mMeta.rarity === 5;
-
-              return (
-                <button
-                  key={`up_mage_${mageId}`}
-                  type="button"
-                  data-testid={`featured-mage-${mageId}`}
-                  onClick={() => inspectFeaturedMage(mageId)}
-                  className={`group relative flex cursor-pointer flex-col items-center justify-between overflow-hidden rounded-xl border-2 bg-gradient-to-b from-[#1a2448] to-[#0d1329] p-1.5 text-center transition-transform active:scale-96 ${
-                    isMythic
-                      ? 'border-[#fde047] shadow-[0_0_12px_rgba(250,204,21,0.35)]'
-                      : 'border-[#c084fc]'
-                  }`}
-                >
-                  {/* Top Badges: Rarity UP + [?] */}
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span
-                      className={`sc-pill-stroke rounded px-1 py-0.5 text-[8.5px] leading-none ${
-                        isMythic
-                          ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white'
-                          : 'bg-purple-600 text-amber-100'
-                      }`}
-                    >
-                      ★{mMeta.rarity} UP
-                    </span>
-                    <span className="flex h-5 w-5 items-center justify-center rounded-md border border-sky-300/60 bg-[#0b1228] text-[10px] font-black text-sky-200">
-                      ?
-                    </span>
-                  </div>
-
-                  {/* Chibi Mage Cutout Sprite */}
-                  <div className="relative my-1 flex h-14 w-14 items-center justify-center">
-                    <div
-                      aria-hidden="true"
-                      style={{ backgroundColor: mMeta.themeColorHex }}
-                      className="pointer-events-none absolute h-10 w-10 rounded-full opacity-25 blur-md"
-                    />
-                    <img
-                      src={mMeta.spritePath}
-                      alt={mMeta.name}
-                      className="animate-mage-breathe relative z-10 h-13 w-13 object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.8)]"
-                    />
-                  </div>
-
-                  {/* Name & School / Owned Status */}
-                  <div className="flex w-full flex-col items-center gap-0.5 leading-tight">
-                    <span className="sc-pill-stroke text-[10.5px] text-white">
-                      {mMeta.shortName} · {mMeta.schoolLabel}
-                    </span>
-                    <span className="rounded bg-black/60 px-1.5 py-0.5 text-[8.5px] font-extrabold text-cyan-200">
-                      {mState?.unlocked
-                        ? `已入队 ★${mState.stars}`
-                        : `魂晶 ${mState?.shards ?? 0}/${mMeta.unlockShards}`}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        )}
 
         {/* UP Row B: Featured S-Grade Signature Relic Equipment + Companion Pets */}
-        <div className="shrink-0">
-          <div className="mb-1 flex items-center justify-between px-0.5 text-[10px]">
-            <span className="sc-pill-stroke text-amber-200">
-              <span className="sc-emoji">👑</span> S级传世神装法器 & 契约魔宠 UP
-            </span>
-            <span className="text-[9.5px] font-bold text-amber-300/90">改变弹道与形态</span>
-          </div>
+        {(banner.featuredRelics.length > 0 || banner.featuredPets.length > 0) && (
+          <div className="shrink-0">
+            <div className="mb-1 flex items-center justify-between px-0.5 text-[10px]">
+              <span className="sc-pill-stroke text-amber-200">
+                <span className="sc-emoji">👑</span>{' '}
+                {banner.featuredRelics.length > 0 && banner.featuredPets.length > 0
+                  ? '今日 UP · S级传世神装 & 契约魔宠'
+                  : banner.featuredRelics.length > 0
+                    ? '今日 UP (75%) · S级传世神装法器 (T3紫阶起步)'
+                    : '今日 UP (75%) · 契约圣兽魔宠'}
+              </span>
+              <span className="text-[9.5px] font-bold text-amber-300/90">点 [?] 检视详情</span>
+            </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            {banner.featuredRelics.map((relicId) => {
-              const rMeta = RELIC_GEAR_META[relicId];
-              const isOwned =
-                save.equipped[rMeta.slot]?.relicId === relicId ||
-                save.inventory.some((g) => g.relicId === relicId);
+            <div className="grid grid-cols-2 gap-1.5">
+              {banner.featuredRelics.map((relicId) => {
+                const rMeta = RELIC_GEAR_META[relicId];
+                const isOwned =
+                  save.equipped[rMeta.slot]?.relicId === relicId ||
+                  save.inventory.some((g) => g.relicId === relicId);
 
-              return (
-                <button
-                  key={`up_relic_${relicId}`}
-                  type="button"
-                  data-testid={`featured-relic-${relicId}`}
-                  onClick={() => inspectFeaturedRelic(relicId)}
-                  className="relative flex cursor-pointer items-center gap-1.5 rounded-xl border-2 border-amber-400/70 bg-gradient-to-r from-[#2c1f12]/90 to-[#151b35]/95 px-2 py-2 text-left active:scale-96"
-                >
-                  <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-300/60 bg-[#0b1024] p-0.5">
-                    <img
-                      src={rMeta.spritePath}
-                      alt={rMeta.name}
-                      className="h-7.5 w-7.5 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
-                    />
-                    <span className="sc-pill-stroke absolute -top-1.5 -left-1 rounded bg-amber-500 px-1 text-[7px] leading-tight text-white">
-                      S神装
-                    </span>
-                    {isOwned && (
-                      <span className="sc-pill-stroke absolute -right-1 -bottom-1 rounded bg-emerald-600 px-1 text-[7px] leading-tight text-white">
-                        已拥有
+                return (
+                  <button
+                    key={`up_relic_${relicId}`}
+                    type="button"
+                    data-testid={`featured-relic-${relicId}`}
+                    onClick={() => inspectFeaturedRelic(relicId)}
+                    className="relative flex cursor-pointer items-center gap-1.5 rounded-xl border-2 border-amber-400/70 bg-gradient-to-r from-[#2c1f12]/90 to-[#151b35]/95 px-2 py-2 text-left active:scale-96"
+                  >
+                    <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-300/60 bg-[#0b1024] p-0.5">
+                      <img
+                        src={rMeta.spritePath}
+                        alt={rMeta.name}
+                        className="h-7.5 w-7.5 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
+                      />
+                      <span className="sc-pill-stroke absolute -top-1.5 -left-1 rounded bg-amber-500 px-1 text-[7px] leading-tight text-white">
+                        S神装
                       </span>
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1 leading-tight">
-                    <div
-                      data-testid={`featured-relic-name-${relicId}`}
-                      className="sc-pill-stroke truncate whitespace-nowrap text-[10.5px] leading-tight text-amber-200"
-                    >
-                      {rMeta.name}
+                      {isOwned && (
+                        <span className="sc-pill-stroke absolute -right-1 -bottom-1 rounded bg-emerald-600 px-1 text-[7px] leading-tight text-white">
+                          已拥有
+                        </span>
+                      )}
                     </div>
-                    <div className="mt-1 flex items-center justify-between gap-1">
-                      <span
-                        data-testid={`featured-relic-sub-${relicId}`}
-                        className="truncate whitespace-nowrap text-[9px] font-bold text-slate-200"
+
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <div
+                        data-testid={`featured-relic-name-${relicId}`}
+                        className="sc-pill-stroke truncate whitespace-nowrap text-[10.5px] leading-tight text-amber-200"
                       >
-                        {rMeta.morphTitle}
-                      </span>
-                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-sky-300/50 bg-black/60 text-[9px] font-black text-sky-200">
-                        ?
+                        {rMeta.name}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-1">
+                        <span
+                          data-testid={`featured-relic-sub-${relicId}`}
+                          className="truncate whitespace-nowrap text-[9px] font-bold text-slate-200"
+                        >
+                          {rMeta.morphTitle}
+                        </span>
+                        <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border border-sky-300/70 bg-black/70 text-[9.5px] font-black text-sky-200">
+                          ?
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {banner.featuredPets.map((petId) => {
+                const pMeta = PET_META[petId];
+                const petLv = save.unlockedPets?.[petId] ?? 0;
+
+                return (
+                  <button
+                    key={`up_pet_${petId}`}
+                    type="button"
+                    data-testid={`featured-pet-${petId}`}
+                    onClick={() => inspectFeaturedPet(petId)}
+                    className="relative flex cursor-pointer items-center gap-1.5 rounded-xl border-2 border-teal-400/65 bg-gradient-to-r from-[#112d2c]/90 to-[#141b34]/95 px-2 py-2 text-left active:scale-96"
+                  >
+                    <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-teal-300/60 bg-[#0b1024] p-0.5">
+                      <img
+                        src={pMeta.spritePath}
+                        alt={pMeta.name}
+                        className="h-7.5 w-7.5 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
+                      />
+                      <span className="sc-pill-stroke absolute -top-1.5 -left-1 rounded bg-teal-600 px-1 text-[7px] leading-tight text-white">
+                        魔宠
                       </span>
                     </div>
-                  </div>
-                </button>
-              );
-            })}
 
-            {banner.featuredPets.map((petId) => {
-              const pMeta = PET_META[petId];
-              const petLv = save.unlockedPets?.[petId] ?? 0;
-
-              return (
-                <button
-                  key={`up_pet_${petId}`}
-                  type="button"
-                  data-testid={`featured-pet-${petId}`}
-                  onClick={() => inspectFeaturedPet(petId)}
-                  className="relative flex cursor-pointer items-center gap-1.5 rounded-xl border-2 border-teal-400/65 bg-gradient-to-r from-[#112d2c]/90 to-[#141b34]/95 px-2 py-2 text-left active:scale-96"
-                >
-                  <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-teal-300/60 bg-[#0b1024] p-0.5">
-                    <img
-                      src={pMeta.spritePath}
-                      alt={pMeta.name}
-                      className="h-7.5 w-7.5 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
-                    />
-                    <span className="sc-pill-stroke absolute -top-1.5 -left-1 rounded bg-teal-600 px-1 text-[7px] leading-tight text-white">
-                      魔宠
-                    </span>
-                  </div>
-
-                  <div className="min-w-0 flex-1 leading-tight">
-                    <div className="sc-pill-stroke truncate whitespace-nowrap text-[10.5px] leading-tight text-teal-200">
-                      {pMeta.name}
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <div className="sc-pill-stroke truncate whitespace-nowrap text-[10.5px] leading-tight text-teal-200">
+                        {pMeta.name}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-1">
+                        <span className="truncate whitespace-nowrap text-[9px] font-bold text-slate-200">
+                          {petLv > 0 ? `已契约 Lv.${petLv}` : pMeta.skillTitle}
+                        </span>
+                        <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border border-sky-300/70 bg-black/70 text-[9.5px] font-black text-sky-200">
+                          ?
+                        </span>
+                      </div>
                     </div>
-                    <div className="mt-1 flex items-center justify-between gap-1">
-                      <span className="truncate whitespace-nowrap text-[9px] font-bold text-slate-200">
-                        {petLv > 0 ? `已契约 Lv.${petLv}` : pMeta.skillTitle}
-                      </span>
-                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-sky-300/50 bg-black/60 text-[9px] font-black text-sky-200">
-                        ?
-                      </span>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
+
+        {/* UP Row C: Daily Rotating Featured Gear Sets (for Relic & Mixed Banners) */}
+        {banner.featuredSets && banner.featuredSets.length > 0 && (
+          <div className="shrink-0">
+            <div className="mb-1 flex items-center justify-between px-0.5 text-[10px]">
+              <span className="sc-pill-stroke text-cyan-200">
+                <span className="sc-emoji">✨</span> 今日 UP 套装掉落加成 (8大套装收录)
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {banner.featuredSets.map((setId) => {
+                const sMeta = GEAR_SET_META[setId];
+                return (
+                  <button
+                    key={`up_set_${setId}`}
+                    type="button"
+                    data-testid={`featured-set-${setId}`}
+                    onClick={() => {
+                      soundDirector.playButtonUp();
+                      openQuickInspect(`gear_set:${setId}`);
+                    }}
+                    className={`flex min-h-[40px] cursor-pointer items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1 text-left active:scale-96 ${sMeta.badgeClass}`}
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1">
+                      <span className="sc-emoji text-xs">{sMeta.icon}</span>
+                      <span className="sc-pill-stroke truncate text-[10px] text-white">
+                        {sMeta.name}
+                      </span>
+                    </span>
+                    <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border border-sky-300/70 bg-black/70 text-[9.5px] font-black text-sky-200">
+                      ?
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* ====================================================================
@@ -956,17 +1062,25 @@ export const SummonAltarSheet: React.FC = () => {
         {/* Single Summon */}
         <JuicyButton
           data-testid="btn-summon-1"
-          variant={wishScrolls >= 1 ? 'blue' : canSummonOne ? 'purple' : 'slate'}
+          variant={
+            !bannerUnlocked
+              ? 'slate'
+              : wishScrolls >= 1
+                ? 'blue'
+                : canSummonOne
+                  ? 'purple'
+                  : 'slate'
+          }
           size="md"
-          disabled={!canSummonOne}
+          disabled={!bannerUnlocked || !canSummonOne}
           onClick={() => handleSummonTrigger(1)}
           className="min-h-[56px] w-full"
           faceClassName="min-h-[50px] px-2 py-1"
           labelClassName="flex-col !gap-0.5"
         >
           <span className="inline-flex items-center gap-1 text-xs">
-            <span className="sc-emoji">🔮</span>
-            <span>祈愿 1 次</span>
+            <span className="sc-emoji">{bannerUnlocked ? '🔮' : '🔒'}</span>
+            <span>{bannerUnlocked ? '祈愿 1 次' : `第${bannerUnlockChapter}章解锁`}</span>
           </span>
           <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[10px] text-amber-200">
             {wishScrolls >= 1 ? (
@@ -986,17 +1100,19 @@ export const SummonAltarSheet: React.FC = () => {
         {/* Ten-Pull Summon */}
         <JuicyButton
           data-testid="btn-summon-10"
-          variant={canSummonTen ? 'gold' : 'slate'}
+          variant={bannerUnlocked && canSummonTen ? 'gold' : 'slate'}
           size="md"
-          disabled={!canSummonTen}
+          disabled={!bannerUnlocked || !canSummonTen}
           onClick={() => handleSummonTrigger(10)}
           className="min-h-[56px] w-full"
           faceClassName="min-h-[50px] px-2 py-1"
           labelClassName="flex-col !gap-0.5"
         >
           <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11.5px] leading-tight">
-            <span className="sc-emoji">🌈</span>
-            <span className="whitespace-nowrap">十连祈愿 · 必得★4+秘宝</span>
+            <span className="sc-emoji">{bannerUnlocked ? '🌈' : '🔒'}</span>
+            <span className="whitespace-nowrap">
+              {bannerUnlocked ? '十连祈愿 · 必得★4+秘宝' : `通关第 ${bannerUnlockChapter - 1} 章开启`}
+            </span>
           </span>
           <span className="inline-flex items-center gap-1 rounded-full bg-black/50 px-2 py-0.5 text-[10px] text-amber-100">
             {wishScrolls >= 10 ? (
@@ -1166,9 +1282,20 @@ export const SummonAltarSheet: React.FC = () => {
             </div>
           )}
 
-          {/* STAGE 3: Crisp Single-Reveal Highlight Card */}
+          {/* STAGE 3: Crisp Multi-Highlight Sequential Reveal Card */}
           {ceremonyPhase === 'single_reveal' && climaxRoll && (
-            <div className="animate-card-reveal relative z-10 flex flex-1 flex-col items-center justify-center gap-3 px-2">
+            <div
+              key={`reveal_${highlightIdx}_${climaxRoll.id}`}
+              className="animate-card-reveal relative z-10 flex flex-1 flex-col items-center justify-center gap-3 px-2"
+            >
+              {highlightQueue.length > 1 && (
+                <span
+                  data-testid="summon-highlight-counter"
+                  className="sc-pill-stroke rounded-full border border-amber-300/70 bg-black/70 px-3 py-1 text-xs text-amber-200 shadow"
+                >
+                  ✨ 高光揭晓 · 第 {highlightIdx + 1} / {highlightQueue.length} 张
+                </span>
+              )}
               {(() => {
                 const kindBadge = getRollKindBadge(climaxRoll);
                 return (
@@ -1243,7 +1370,9 @@ export const SummonAltarSheet: React.FC = () => {
               })()}
 
               <span className="sc-pill-stroke animate-pulse text-xs text-sky-200">
-                轻点任意处展开圣坛结算阵列 ▸
+                {highlightIdx + 1 < highlightQueue.length
+                  ? `轻点任意处揭晓下一张高光 (${highlightIdx + 2}/${highlightQueue.length}) ▸`
+                  : '轻点任意处展开圣坛结算阵列 ▸'}
               </span>
             </div>
           )}
@@ -1311,14 +1440,25 @@ export const SummonAltarSheet: React.FC = () => {
                         </span>
                       </div>
 
-                      {/* Cutout PNG Sprite */}
-                      <img
-                        src={roll.spritePath}
-                        alt={roll.name}
-                        className={`object-contain drop-shadow-[0_3px_5px_rgba(0,0,0,0.8)] ${
-                          lastBatch.rolls.length === 1 ? 'my-2 h-24 w-24' : 'my-0.5 h-10 w-10'
-                        }`}
-                      />
+                      {/* Cutout PNG Sprite + Obvious [?] Inspect Badge */}
+                      <div className="relative flex items-center justify-center">
+                        <img
+                          src={roll.spritePath}
+                          alt={roll.name}
+                          className={`object-contain drop-shadow-[0_3px_5px_rgba(0,0,0,0.8)] ${
+                            lastBatch.rolls.length === 1 ? 'my-2 h-24 w-24' : 'my-0.5 h-10 w-10'
+                          }`}
+                        />
+                        {inspectId && (
+                          <span
+                            data-testid={`summon-card-inspect-${idx}`}
+                            aria-hidden="true"
+                            className="sc-pill-stroke absolute -right-1.5 -bottom-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full border border-sky-200 bg-[#0d1836]/95 text-[9.5px] leading-none font-black text-sky-200 shadow"
+                          >
+                            ?
+                          </span>
+                        )}
+                      </div>
 
                       {/* Bottom Name + SubLabel (Zero Ellipsis Truncation) */}
                       <div className="flex w-full flex-col items-center gap-0.5">
@@ -1343,8 +1483,8 @@ export const SummonAltarSheet: React.FC = () => {
               </div>
 
               <div className="text-center">
-                <span className="sc-pill-stroke rounded-full bg-black/55 px-3 py-0.5 text-[10px] text-cyan-200">
-                  点按任意卡牌可检视流派技能与神装词条详情
+                <span className="sc-pill-stroke rounded-full border border-sky-400/40 bg-black/60 px-3 py-0.5 text-[10px] text-cyan-200">
+                  点按任意带 [?] 标记的卡牌，立即检视技能、套装与神装详情
                 </span>
               </div>
 

@@ -138,6 +138,7 @@ function cloneCombatStateForLookahead(state: CombatRunState): CombatRunState {
     skillChoices: [...state.skillChoices],
     ownedSkills: { ...state.ownedSkills },
     ballDeck: [...state.ballDeck],
+    ballTiers: state.ballTiers ? { ...state.ballTiers } : undefined,
     launchQueue: [...state.launchQueue],
     launchAimDir: { ...state.launchAimDir },
     balls: state.balls.map((b) => ({
@@ -1219,13 +1220,13 @@ export function buildExpectedSaveAtChapter(
   const validOverride: MageHeroId | undefined =
     mageOverride && ALL_MAGE_IDS.includes(mageOverride) ? mageOverride : undefined;
 
-  const equipped: Record<GearSlotId, GearItemData> = {
-    staff: { uid: 'starter_eq_staff', slot: 'staff', tier: 1, level: 1 },
-    robe: { uid: 'starter_eq_robe', slot: 'robe', tier: 1, level: 1 },
-    ring: { uid: 'starter_eq_ring', slot: 'ring', tier: 1, level: 1 },
-    crown: { uid: 'starter_eq_crown', slot: 'crown', tier: 1, level: 1 },
-    bracer: { uid: 'starter_eq_bracer', slot: 'bracer', tier: 1, level: 1 },
-    boots: { uid: 'starter_eq_boots', slot: 'boots', tier: 1, level: 1 },
+  const equipped: Record<GearSlotId, GearItemData | null> = {
+    staff: { uid: 'starter_eq_staff', slot: 'staff', tier: 1, level: 1, setId: 'arcane_storm' },
+    robe: { uid: 'starter_eq_robe', slot: 'robe', tier: 1, level: 1, setId: 'frost_soul' },
+    ring: null,
+    crown: null,
+    bracer: null,
+    boots: null,
   };
 
   const talents: Record<TalentNodeId, number> = {
@@ -1242,7 +1243,7 @@ export function buildExpectedSaveAtChapter(
 
   const mages = buildDefaultMages();
 
-  // Chapter 1 onboarding baseline: fresh uninvested starter save (100 ATK / 1000 HP for default Allen)
+  // Chapter 1 pure onboarding baseline: Staff + Robe only (exact 100 ATK / 1000 HP), no pet, 5 normal balls
   if (targetCh <= 1) {
     const ch1MageId: MageHeroId = validOverride ?? 'arcane_apprentice';
     if (ch1MageId !== 'arcane_apprentice') {
@@ -1255,9 +1256,9 @@ export function buildExpectedSaveAtChapter(
       };
     }
     return {
-      gold: 600,
-      gems: 260,
-      crystals: 6,
+      gold: 120,
+      gems: 50,
+      crystals: 0,
       unlockedChapter: 1,
       selectedChapter: 1,
       bestWaves: { 1: 0 },
@@ -1265,13 +1266,10 @@ export function buildExpectedSaveAtChapter(
       claimedStarMilestones: [],
       endlessBestWave: 0,
       equipped,
-      inventory: [
-        { uid: 'starter_bag_staff_1', slot: 'staff', tier: 1, level: 1 },
-        { uid: 'starter_bag_staff_2', slot: 'staff', tier: 1, level: 1 },
-      ],
-      activePetId: 'ice_dragon',
+      inventory: [],
+      activePetId: null,
       unlockedPets: {
-        ice_dragon: 1,
+        ice_dragon: 0,
         flame_fox: 0,
         thunder_owl: 0,
         gold_slime: 0,
@@ -1281,7 +1279,7 @@ export function buildExpectedSaveAtChapter(
       paragonLevel: 0,
       activeMageId: ch1MageId,
       mages,
-      wishScrolls: 10,
+      wishScrolls: 0,
       astralEmbers: 0,
       pityCounter: 0,
       totalSummons: 0,
@@ -1291,12 +1289,12 @@ export function buildExpectedSaveAtChapter(
     };
   }
 
-  // Incrementally simulate campaign progression Ch.2 .. targetCh so levels/tiers/stats NEVER regress
+  // Incrementally simulate v7.0 progressive campaign unlocks Ch.2 .. targetCh so levels/tiers/stats NEVER regress
   const REPLAY_FACTOR = 1.22;
-  let gold = 600;
-  let gems = 260;
-  let crystals = 6;
-  let wishScrolls = 10;
+  let gold = 120;
+  let gems = 50;
+  let crystals = 0;
+  let wishScrolls = 0;
   let totalSummons = 0;
   let claimedMilestoneCount = 0;
   let paragonLevel = 0;
@@ -1308,12 +1306,21 @@ export function buildExpectedSaveAtChapter(
   let totalStars = 0;
 
   const unlockedPets: Record<PetId, number> = {
-    ice_dragon: 1,
+    ice_dragon: 0,
     flame_fox: 0,
     thunder_owl: 0,
     gold_slime: 0,
   };
-  let activePetId: PetId = 'ice_dragon';
+  let activePetId: PetId | null = null;
+
+  const SLOT_UNLOCK_CHAPTER: Record<GearSlotId, number> = {
+    staff: 1,
+    robe: 1,
+    ring: 2,
+    crown: 3,
+    bracer: 4,
+    boots: 5,
+  };
 
   const activeMageId: MageHeroId = validOverride ?? (targetCh >= 15 ? 'frost_archmage' : 'arcane_apprentice');
   if (activeMageId !== 'arcane_apprentice') {
@@ -1355,7 +1362,7 @@ export function buildExpectedSaveAtChapter(
     const estMobCount = Math.max(12, (chCfg.maxWaves - 1) * 5.2);
     const estLootGold = Math.round((estMobCount * (14 + c * 3.0) + 270) * troveMult);
     const victoryBonusGold = 190 + c * 95;
-    const patrolAndBountyGold = 140 + c * 150 + Math.floor(c * c * 0.7);
+    const patrolAndBountyGold = c >= 3 ? 140 + c * 150 + Math.floor(c * c * 0.7) : 0;
     gold += Math.round((estLootGold + victoryBonusGold) * REPLAY_FACTOR + patrolAndBountyGold);
 
     const inRunGems = 22;
@@ -1363,7 +1370,7 @@ export function buildExpectedSaveAtChapter(
     gems += Math.round(firstClearGems + inRunGems * REPLAY_FACTOR);
 
     const inRunCrystals = 3.6;
-    const patrolAndBountyCrystals = 3 + Math.floor(c / 7);
+    const patrolAndBountyCrystals = c >= 3 ? 3 + Math.floor(c / 7) : 0;
     crystals += Math.round(
       (inRunCrystals + chCfg.clearCrystals) * REPLAY_FACTOR + patrolAndBountyCrystals,
     );
@@ -1376,8 +1383,13 @@ export function buildExpectedSaveAtChapter(
       wishScrolls += chestReward.wishScrolls;
     }
 
-    wishScrolls += chCfg.stageIndexInRealm % 5 === 0 ? 2 : 1;
-    let gainedShards = Math.round((4 + Math.min(7, Math.floor(c / 4))) * REPLAY_FACTOR);
+    if (c === 3) {
+      // v7.0 Ch.3 first-clear bonus grants +5 Wish Scrolls for Summon Sanctuary unlock at Ch.4
+      wishScrolls += 5;
+    } else if (c >= 4) {
+      wishScrolls += chCfg.stageIndexInRealm % 5 === 0 ? 2 : 1;
+    }
+    let gainedShards = c >= 3 ? Math.round((4 + Math.min(7, Math.floor(c / 4))) * REPLAY_FACTOR) : 0;
 
     while (
       claimedMilestoneCount < STAR_MILESTONES.length &&
@@ -1390,52 +1402,60 @@ export function buildExpectedSaveAtChapter(
       claimedMilestoneCount += 1;
     }
 
-    const gemTenPulls = Math.floor(Math.max(0, gems - 200) / 300);
-    if (wishScrolls > 0 || gemTenPulls > 0) {
-      const batchPulls = wishScrolls + gemTenPulls * 10;
-      totalSummons += batchPulls;
-      gems -= gemTenPulls * 300;
-      wishScrolls = 0;
-      gainedShards += Math.floor(batchPulls * 1.15);
+    if (stepCh >= 4) {
+      const gemTenPulls = Math.floor(Math.max(0, gems - 200) / 300);
+      if (wishScrolls > 0 || gemTenPulls > 0) {
+        const batchPulls = wishScrolls + gemTenPulls * 10;
+        totalSummons += batchPulls;
+        gems -= gemTenPulls * 300;
+        wishScrolls = 0;
+        gainedShards += Math.floor(batchPulls * 1.15);
+      }
     }
 
-    if (shardDebtRemaining > 0) {
-      const paid = Math.min(shardDebtRemaining, gainedShards);
-      shardDebtRemaining -= paid;
-      gainedShards -= paid;
-    }
-    activeMage.shards += gainedShards;
-    while (activeMage.stars < 5) {
-      const req = MAGE_STAR_SHARD_COSTS[activeMage.stars as 1 | 2 | 3 | 4];
-      if (activeMage.shards < req) break;
-      activeMage.shards -= req;
-      activeMage.stars = (activeMage.stars + 1) as 1 | 2 | 3 | 4 | 5;
+    if (stepCh >= 3) {
+      if (shardDebtRemaining > 0) {
+        const paid = Math.min(shardDebtRemaining, gainedShards);
+        shardDebtRemaining -= paid;
+        gainedShards -= paid;
+      }
+      activeMage.shards += gainedShards;
+      while (activeMage.stars < 5) {
+        const req = MAGE_STAR_SHARD_COSTS[activeMage.stars as 1 | 2 | 3 | 4];
+        if (activeMage.shards < req) break;
+        activeMage.shards -= req;
+        activeMage.stars = (activeMage.stars + 1) as 1 | 2 | 3 | 4 | 5;
+      }
     }
 
-    // Unlock newly reached pets without downgrading existing pet levels
+    // Unlock newly reached pets (v7.0: ice_dragon auto-unlocks at Ch.6, flame_fox at Ch.9, etc.)
     for (const pid of ALL_PET_IDS) {
       if (PET_META[pid].unlockChapter <= stepCh && unlockedPets[pid] === 0) {
         unlockedPets[pid] = 1;
+        if (!activePetId) {
+          activePetId = pid;
+        }
       }
     }
-    if (stepCh >= 3 && unlockedPets.flame_fox >= 1 && activePetId !== 'flame_fox') {
-      unlockedPets.flame_fox = Math.max(unlockedPets.flame_fox, unlockedPets[activePetId]);
+    if (stepCh >= 9 && unlockedPets.flame_fox >= 1 && activePetId !== 'flame_fox') {
+      const prevLv = activePetId ? unlockedPets[activePetId] : 1;
+      unlockedPets.flame_fox = Math.max(unlockedPets.flame_fox, prevLv);
       activePetId = 'flame_fox';
     }
 
-    // Tier-up & S-Relic ascension on all 6 slots (preserving existing upgrade level like Forge merge!)
+    // Progressive 6-slot unlocks, tier-ups & S-Relic ascension (preserving existing upgrade level!)
     for (let idx = 0; idx < EQUIP_SLOTS.length; idx += 1) {
       const slot = EQUIP_SLOTS[idx]!;
+      if (stepCh < SLOT_UNLOCK_CHAPTER[slot]) continue;
       const prevPiece = equipped[slot];
       const tier = computeSlotExpectedTier(idx, stepCh);
       const relicRule = SLOT_RELIC_SCHEDULE.find((r) => r.slot === slot && stepCh >= r.unlockCh);
       const relicId = relicRule?.relicId;
       const effectiveTier: GearTier = Math.max(
-        prevPiece.tier,
+        prevPiece?.tier ?? 1,
         relicId ? (Math.max(3, tier) as GearTier) : tier,
       ) as GearTier;
-      const setId: GearSetId | undefined =
-        effectiveTier >= 2 ? getSlotSetForMage(activeMageId, slot) : undefined;
+      const setId: GearSetId | undefined = getSlotSetForMage(activeMageId, slot);
       const affixes =
         effectiveTier >= 2
           ? rollDeterministicAffixes(effectiveTier, idx * 97 + 31, Boolean(relicId))
@@ -1445,17 +1465,17 @@ export function buildExpectedSaveAtChapter(
         uid: `exp_ch${stepCh}_${slot}`,
         slot,
         tier: effectiveTier,
-        level: prevPiece.level,
+        level: prevPiece?.level ?? 1,
         ...(setId ? { setId } : {}),
         ...(affixes && affixes.length > 0 ? { affixes } : {}),
         ...(relicId ? { relicId } : {}),
       };
     }
 
-    const maxMageLevelCap = Math.min(60, 1 + Math.floor(stepCh * 1.35));
+    const maxMageLevelCap = stepCh >= 3 ? Math.min(60, 1 + Math.floor(stepCh * 1.35)) : 1;
     const maxGearLevelCap = 2 + Math.floor(stepCh * 1.08);
-    const maxPetLevelCap = Math.min(MAX_PET_LEVEL, 1 + Math.floor(stepCh / 4));
-    const maxPrimaryTalentCap = 1 + Math.floor(stepCh * 0.52);
+    const maxPetLevelCap = stepCh >= 6 ? Math.min(MAX_PET_LEVEL, 1 + Math.floor(stepCh / 4)) : 0;
+    const maxPrimaryTalentCap = stepCh >= 5 ? 1 + Math.floor(stepCh * 0.52) : 0;
 
     let madeProgress = true;
     let safetyRounds = 0;
@@ -1463,7 +1483,7 @@ export function buildExpectedSaveAtChapter(
       madeProgress = false;
       safetyRounds += 1;
 
-      if (activeMage.level < maxMageLevelCap) {
+      if (stepCh >= 3 && activeMage.level < maxMageLevelCap) {
         const mCost = computeMageLevelUpCost(activeMage.level);
         if (gold >= mCost.gold && crystals >= mCost.crystals) {
           gold -= mCost.gold;
@@ -1473,42 +1493,47 @@ export function buildExpectedSaveAtChapter(
         }
       }
 
-      for (const tid of talentPriority) {
-        const meta = talentMetaMap.get(tid)!;
-        const curLv = talents[tid];
-        const nodeCap = Math.min(meta.maxLevel, maxPrimaryTalentCap);
-        if (curLv >= nodeCap) continue;
-        if (
-          tid !== 'might' &&
-          tid !== 'vitality' &&
-          tid !== 'arsenal' &&
-          tid !== 'precision' &&
-          curLv >= Math.max(2, Math.floor(talents.might * 0.65))
-        ) {
-          continue;
-        }
-        const { costGold, costCrystals } = getTalentCost(meta, curLv);
-        if (gold >= costGold && crystals >= costCrystals) {
-          gold -= costGold;
-          crystals -= costCrystals;
-          talents[tid] = curLv + 1;
-          madeProgress = true;
+      if (stepCh >= 5) {
+        for (const tid of talentPriority) {
+          const meta = talentMetaMap.get(tid)!;
+          const curLv = talents[tid];
+          const nodeCap = Math.min(meta.maxLevel, maxPrimaryTalentCap);
+          if (curLv >= nodeCap) continue;
+          if (
+            tid !== 'might' &&
+            tid !== 'vitality' &&
+            tid !== 'arsenal' &&
+            tid !== 'precision' &&
+            curLv >= Math.max(2, Math.floor(talents.might * 0.65))
+          ) {
+            continue;
+          }
+          const { costGold, costCrystals } = getTalentCost(meta, curLv);
+          if (gold >= costGold && crystals >= costCrystals) {
+            gold -= costGold;
+            crystals -= costCrystals;
+            talents[tid] = curLv + 1;
+            madeProgress = true;
+          }
         }
       }
 
-      const petLv = unlockedPets[activePetId];
-      if (petLv < maxPetLevelCap) {
-        const pCost = getPetLevelUpCost(petLv);
-        if (gold >= pCost.costGold && crystals >= pCost.costCrystals) {
-          gold -= pCost.costGold;
-          crystals -= pCost.costCrystals;
-          unlockedPets[activePetId] = petLv + 1;
-          madeProgress = true;
+      if (activePetId && stepCh >= 6) {
+        const petLv = unlockedPets[activePetId];
+        if (petLv > 0 && petLv < maxPetLevelCap) {
+          const pCost = getPetLevelUpCost(petLv);
+          if (gold >= pCost.costGold && crystals >= pCost.costCrystals) {
+            gold -= pCost.costGold;
+            crystals -= pCost.costCrystals;
+            unlockedPets[activePetId] = petLv + 1;
+            madeProgress = true;
+          }
         }
       }
 
       for (const slot of EQUIP_SLOTS) {
         const piece = equipped[slot];
+        if (!piece) continue;
         const slotLevelCap = Math.min(maxGearLevelCap, GEAR_TIER_MAX_LEVEL[piece.tier]);
         if (piece.level >= slotLevelCap) continue;
         const cost = getGearUpgradeGoldCost(piece);
@@ -1520,12 +1545,14 @@ export function buildExpectedSaveAtChapter(
       }
     }
 
-    for (const branch of TALENT_BRANCH_META) {
-      if (unlockedKeystones.includes(branch.keystoneId)) continue;
-      const branchSum = branch.nodeIds.reduce((acc, id) => acc + talents[id], 0);
-      if (branchSum >= branch.unlockTotalLevels && crystals >= branch.unlockCrystals) {
-        crystals -= branch.unlockCrystals;
-        unlockedKeystones.push(branch.keystoneId);
+    if (stepCh >= 10) {
+      for (const branch of TALENT_BRANCH_META) {
+        if (unlockedKeystones.includes(branch.keystoneId)) continue;
+        const branchSum = branch.nodeIds.reduce((acc, id) => acc + talents[id], 0);
+        if (branchSum >= branch.unlockTotalLevels && crystals >= branch.unlockCrystals) {
+          crystals -= branch.unlockCrystals;
+          unlockedKeystones.push(branch.keystoneId);
+        }
       }
     }
 

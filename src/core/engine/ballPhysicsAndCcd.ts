@@ -21,6 +21,7 @@ import {
   resolveMonsterFootprintProps,
   resolvePropCollision,
   shredBossBreakGauge,
+  triggerTempestCrownShieldBreak,
   tryRelocateVoidReaver,
   trySpawnChainBloomMiniBall,
 } from './damageAndMonsters';
@@ -868,10 +869,11 @@ export function triggerBallSpecialEffects(
       break;
 
     case 'lightning': {
+      const ballTier = Math.max(1, Math.min(3, state.ballTiers?.lightning ?? 1));
       if (struck.hp > 0) {
         struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
       }
-      const maxChain = (state.modifierId === 'storm_magnet' ? 5 : 3) + coilBonus;
+      const maxChain = (state.modifierId === 'storm_magnet' ? 5 : 3) + coilBonus + (ballTier - 1);
       const aliveOthers = state.monsters
         .filter((m) => m.hp > 0 && m.id !== struck.id)
         .map((m) => {
@@ -882,7 +884,8 @@ export function triggerBallSpecialEffects(
         .slice(0, maxChain);
 
       const chain: Vec2[] = [{ x: ball.x, y: ball.y }, struckCenter];
-      const shockDmg = Math.max(1, Math.round(effectiveBallDmg * 0.5));
+      const shockRatio = ballTier === 1 ? 0.5 : ballTier === 2 ? 0.65 : 0.8;
+      const shockDmg = Math.max(1, Math.round(effectiveBallDmg * shockRatio));
       if (aliveOthers.length > 0) {
         for (const item of aliveOthers) {
           chain.push(item.c);
@@ -890,9 +893,10 @@ export function triggerBallSpecialEffects(
           if (item.m.divineShield) {
             item.m.divineShield = false;
             targetShock = Math.round(targetShock * 1.5);
+            triggerTempestCrownShieldBreak(state, item.m);
           }
           item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);
-          shredBossBreakGauge(state, item.m, 3.5, 1);
+          shredBossBreakGauge(state, item.m, 3.5 + (ballTier - 1) * 1.0, 1);
           damageMonster(state, item.m, applyFrostCrownIfFrozen(state, item.m, targetShock), {
             hitX: item.c.x,
             hitY: item.c.y,
@@ -901,12 +905,20 @@ export function triggerBallSpecialEffects(
           triggerOverloadOnce(item.m);
         }
       } else if (struck.hp > 0) {
-        shredBossBreakGauge(state, struck, 3.5, 1);
-        damageMonster(state, struck, applyFrostCrownIfFrozen(state, struck, shockDmg), {
-          hitX: struckCenter.x,
-          hitY: struckCenter.y,
-          attributionSource: 'lightning',
-        });
+        // Solo target (e.g. Boss): multi-strike 2 / 3 / 4 times scaling with Lightning tier
+        const soloStrikes = ballTier + 1;
+        const perStrikeDmg = Math.max(1, Math.round(shockDmg * 0.58));
+        for (let k = 0; k < soloStrikes && struck.hp > 0; k += 1) {
+          const jitterX = struckCenter.x + (k % 2 === 0 ? -16 : 16);
+          const jitterY = struckCenter.y - 12 + k * 8;
+          chain.push({ x: jitterX, y: jitterY });
+          shredBossBreakGauge(state, struck, 2.2, 1);
+          damageMonster(state, struck, applyFrostCrownIfFrozen(state, struck, perStrikeDmg), {
+            hitX: jitterX,
+            hitY: jitterY,
+            attributionSource: 'lightning',
+          });
+        }
       }
       state.events.push({ type: 'vfx_lightning', chain });
       break;
@@ -953,6 +965,7 @@ export function triggerBallSpecialEffects(
           if (item.m.divineShield) {
             item.m.divineShield = false;
             targetShock = Math.round(targetShock * 1.5);
+            triggerTempestCrownShieldBreak(state, item.m);
           }
           item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);
           shredBossBreakGauge(state, item.m, 4.0, 1);
@@ -985,11 +998,16 @@ export function triggerBallSpecialEffects(
     }
 
     case 'fire': {
+      const ballTier = Math.max(1, Math.min(3, state.ballTiers?.fire ?? 1));
       const firstBlast = !ball.specialUsed;
       ball.specialUsed = true;
-      const splashRatio = (firstBlast ? 0.65 : 0.35) * pyroBurnMult;
+      const baseSplash = firstBlast
+        ? [0.65, 0.85, 1.05][ballTier - 1]!
+        : [0.35, 0.48, 0.62][ballTier - 1]!;
+      const splashRatio = baseSplash * pyroBurnMult;
       const splashDmg = Math.max(1, Math.round(effectiveBallDmg * splashRatio));
-      const burnDot = Math.max(1, Math.round(effectiveBallDmg * 0.45 * pyroBurnMult));
+      const burnCoeff = [0.45, 0.56, 0.68][ballTier - 1]!;
+      const burnDot = Math.max(1, Math.round(effectiveBallDmg * burnCoeff * pyroBurnMult));
 
       state.events.push({
         type: 'vfx_explosion',
@@ -1000,7 +1018,7 @@ export function triggerBallSpecialEffects(
       });
 
       if (struck.hp > 0) {
-        struck.burnTurns = Math.max(struck.burnTurns, 2);
+        struck.burnTurns = Math.max(struck.burnTurns, ballTier >= 3 ? 3 : 2);
         struck.burnTickDmg = Math.max(struck.burnTickDmg, burnDot);
       }
 
@@ -1008,12 +1026,12 @@ export function triggerBallSpecialEffects(
         (m) => m.hp > 0 && m.id !== struck.id && isWithinTileRadius(struck, m, 1),
       );
       for (const target of areaTargets) {
-        target.burnTurns = Math.max(target.burnTurns, 2);
+        target.burnTurns = Math.max(target.burnTurns, ballTier >= 3 ? 3 : 2);
         target.burnTickDmg = Math.max(target.burnTickDmg, burnDot);
         if (target.frostArmorActive) {
           target.frostArmorActive = false;
         }
-        shredBossBreakGauge(state, target, firstBlast ? 4.0 : 2.0, 1, true);
+        shredBossBreakGauge(state, target, (firstBlast ? 4.0 : 2.0) + (ballTier - 1) * 1.0, 1, true);
         damageMonster(state, target, applyFrostCrownIfFrozen(state, target, splashDmg), {
           heavyHit: firstBlast,
           isFireDamage: true,
@@ -1110,14 +1128,16 @@ export function triggerBallSpecialEffects(
     }
 
     case 'ice': {
+      const ballTier = Math.max(1, Math.min(3, state.ballTiers?.ice ?? 1));
       const guaranteedFirst = !ball.specialUsed;
       ball.specialUsed = true;
       const extraFreeze =
         (state.activePetId === 'ice_dragon' ? 0.12 : 0) +
         (state.freezeChanceBonus ?? 0) +
-        (hasRunRelic(state, 'relic_frost_crown') ? 0.15 : 0);
+        (hasRunRelic(state, 'relic_frost_crown') ? 0.15 : 0) +
+        (ballTier - 1) * 0.14;
       const freezeChance = Math.min(
-        0.9,
+        0.95,
         (state.modifierId === 'frost_vein' ? 0.52 : 0.32) + extraFreeze,
       );
       if (struck.hp > 0 && (guaranteedFirst || nextRandom(state) < freezeChance)) {
@@ -1125,10 +1145,20 @@ export function triggerBallSpecialEffects(
           triggerOverloadOnce(struck);
         }
       }
+      if (ballTier >= 3 && struck.hp > 0 && (struck.frozenTurns > 0 || struck.isBoss || struck.isMiniBoss)) {
+        const lanceDmg = Math.max(1, Math.round(effectiveBallDmg * 0.45));
+        shredBossBreakGauge(state, struck, 2.5, 1);
+        damageMonster(state, struck, lanceDmg, {
+          hitX: struckCenter.x,
+          hitY: struckCenter.y,
+          attributionSource: 'ice',
+        });
+      }
       break;
     }
 
     case 'laser_h': {
+      const ballTier = Math.max(1, Math.min(3, state.ballTiers?.laser_h ?? 1));
       grantStormWarderLaserShield(state);
       if (state.activeMageId === 'storm_warder' && struck.hp > 0) {
         struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
@@ -1150,13 +1180,14 @@ export function triggerBallSpecialEffects(
           m.row <= beamRowBottom &&
           m.row + m.gridH - 1 >= beamRowTop,
       );
-      const laserDmg = Math.max(1, Math.round(effectiveBallDmg * 0.65));
+      const laserRatio = [0.65, 0.82, 1.0][ballTier - 1]!;
+      const laserDmg = Math.max(1, Math.round(effectiveBallDmg * laserRatio));
       for (const target of rowTargets) {
         if (state.activeMageId === 'storm_warder') {
           target.paralyzedTurns = Math.max(target.paralyzedTurns ?? 0, 2);
         }
         const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
-        shredBossBreakGauge(state, target, 2.5, 1, true);
+        shredBossBreakGauge(state, target, 2.5 + (ballTier - 1) * 0.8, 1, true);
         damageMonster(
           state,
           target,
@@ -1168,10 +1199,34 @@ export function triggerBallSpecialEffects(
           },
         );
       }
+      if (ballTier >= 3) {
+        state.events.push({
+          type: 'vfx_laser',
+          x1: struckCenter.x,
+          y1: BOARD.top,
+          x2: struckCenter.x,
+          y2: BOARD.bottom,
+          isHorizontal: false,
+        });
+        const colLeft = struck.col;
+        const colRight = struck.col + struck.gridW - 1;
+        const orthoDmg = Math.max(1, Math.round(effectiveBallDmg * 0.55));
+        for (const target of state.monsters.filter(
+          (m) => m.hp > 0 && m.id !== struck.id && m.col <= colRight && m.col + m.gridW - 1 >= colLeft,
+        )) {
+          shredBossBreakGauge(state, target, 1.8, 1, true);
+          damageMonster(state, target, applyFrostCrownIfFrozen(state, target, orthoDmg), {
+            dirX: 0,
+            dirY: -1,
+            attributionSource: 'laser_h',
+          });
+        }
+      }
       break;
     }
 
     case 'laser_v': {
+      const ballTier = Math.max(1, Math.min(3, state.ballTiers?.laser_v ?? 1));
       grantStormWarderLaserShield(state);
       if (state.activeMageId === 'storm_warder' && struck.hp > 0) {
         struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
@@ -1193,13 +1248,14 @@ export function triggerBallSpecialEffects(
           m.col <= beamColRight &&
           m.col + m.gridW - 1 >= beamColLeft,
       );
-      const laserDmg = Math.max(1, Math.round(effectiveBallDmg * 0.65));
+      const laserRatio = [0.65, 0.82, 1.0][ballTier - 1]!;
+      const laserDmg = Math.max(1, Math.round(effectiveBallDmg * laserRatio));
       for (const target of colTargets) {
         if (state.activeMageId === 'storm_warder') {
           target.paralyzedTurns = Math.max(target.paralyzedTurns ?? 0, 2);
         }
         const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
-        shredBossBreakGauge(state, target, 2.5, 1, true);
+        shredBossBreakGauge(state, target, 2.5 + (ballTier - 1) * 0.8, 1, true);
         damageMonster(
           state,
           target,
@@ -1210,6 +1266,29 @@ export function triggerBallSpecialEffects(
             attributionSource: 'laser_v',
           },
         );
+      }
+      if (ballTier >= 3) {
+        state.events.push({
+          type: 'vfx_laser',
+          x1: BOARD.left,
+          y1: struckCenter.y,
+          x2: BOARD.right,
+          y2: struckCenter.y,
+          isHorizontal: true,
+        });
+        const rowTop = struck.row;
+        const rowBottom = struck.row + struck.gridH - 1;
+        const orthoDmg = Math.max(1, Math.round(effectiveBallDmg * 0.55));
+        for (const target of state.monsters.filter(
+          (m) => m.hp > 0 && m.id !== struck.id && m.row <= rowBottom && m.row + m.gridH - 1 >= rowTop,
+        )) {
+          shredBossBreakGauge(state, target, 1.8, 1, true);
+          damageMonster(state, target, applyFrostCrownIfFrozen(state, target, orthoDmg), {
+            dirX: 1,
+            dirY: 0,
+            attributionSource: 'laser_v',
+          });
+        }
       }
       break;
     }
@@ -1271,14 +1350,22 @@ export function triggerBallSpecialEffects(
 
     case 'split': {
       if (!ball.specialUsed && !ball.isMiniClone) {
+        const ballTier = Math.max(1, Math.min(3, state.ballTiers?.split ?? 1));
         ball.specialUsed = true;
         const activeBallsCount = state.balls.reduce((acc, b) => acc + (b.active ? 1 : 0), 0);
         const counters = getCounters(state);
         const baseAngle = Math.atan2(ball.vy, ball.vx);
         const speed = Math.hypot(ball.vx, ball.vy) || BALL_SPEED;
-        const cloneDmg = Math.max(1, Math.round(ball.damage * 0.55));
+        const cloneRatio = [0.55, 0.72, 0.88][ballTier - 1]!;
+        const cloneDmg = Math.max(1, Math.round(ball.damage * cloneRatio));
+        const effectiveSplitAngles =
+          ballTier >= 3
+            ? hasRunRelic(state, 'relic_split_prism')
+              ? [-34, -12, 12, 34]
+              : [-26, 0, 26]
+            : splitAngles;
 
-        for (const offsetDeg of splitAngles) {
+        for (const offsetDeg of effectiveSplitAngles) {
           if (
             activeBallsCount + state.launchQueue.length + spawnedClones.length >=
             MAX_ACTIVE_BALLS_CAP
@@ -1313,20 +1400,23 @@ export function triggerBallSpecialEffects(
 
     case 'blackhole': {
       if (!ball.specialUsed) {
+        const ballTier = Math.max(1, Math.min(3, state.ballTiers?.blackhole ?? 1));
         ball.specialUsed = true;
+        const bhRadius = [195, 215, 235][ballTier - 1]!;
         state.events.push({
           type: 'vfx_explosion',
           x: struckCenter.x,
           y: struckCenter.y,
-          radius: 195,
+          radius: bhRadius,
           color: 0x9333ea,
         });
 
-        const implosionDmg = Math.max(1, Math.round(effectiveBallDmg * 1.65));
+        const implosionRatio = [1.65, 2.05, 2.45][ballTier - 1]!;
+        const implosionDmg = Math.max(1, Math.round(effectiveBallDmg * implosionRatio));
         const vortexTargets = state.monsters.filter((m) => {
           if (m.hp <= 0) return false;
           const c = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
-          return Math.hypot(c.x - struckCenter.x, c.y - struckCenter.y) <= 200;
+          return Math.hypot(c.x - struckCenter.x, c.y - struckCenter.y) <= bhRadius + 5;
         });
 
         for (const target of vortexTargets) {
@@ -1366,7 +1456,7 @@ export function triggerBallSpecialEffects(
           }
           if (target.hp > 0) {
             const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
-            shredBossBreakGauge(state, target, 5.0, 1, true);
+            shredBossBreakGauge(state, target, 5.0 + (ballTier - 1) * 1.5, 1, true);
             damageMonster(
               state,
               target,
@@ -1785,6 +1875,36 @@ export function triggerBallSpecialEffects(
   }
 }
 
+function maybeTriggerGravityBracerPulse(state: CombatRunState, ball: SimBall): void {
+  if (!hasRelicGear(state, 'relic_bracer_gravity')) return;
+  ball.gravityPulseBounces = (ball.gravityPulseBounces ?? 0) + 1;
+  if (ball.gravityPulseBounces % 4 !== 0) return;
+
+  state.events.push({
+    type: 'vfx_explosion',
+    x: ball.x,
+    y: ball.y,
+    radius: 128,
+    color: 0xa855f7,
+  });
+  const pulseDmg = Math.max(1, Math.round(0.75 * state.baseBallAtk * state.atkMultiplier));
+  const hitRadius = BOARD.tileSize * 1.85;
+  for (const m of [...state.monsters]) {
+    if (m.hp <= 0) continue;
+    const mc = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+    if (Math.hypot(mc.x - ball.x, mc.y - ball.y) <= hitRadius) {
+      shredBossBreakGauge(state, m, 2.5, 1);
+      damageMonster(state, m, applyFrostCrownIfFrozen(state, m, pulseDmg), {
+        hitX: mc.x,
+        hitY: mc.y,
+        isAoE: true,
+        skipSchoolCounter: true,
+        attributionSource: 'relic_proc',
+      });
+    }
+  }
+}
+
 export function stepSingleBallCCD(
   state: CombatRunState,
   ball: SimBall,
@@ -1799,6 +1919,9 @@ export function stepSingleBallCCD(
 
   if (ball.portalCooldownMs && ball.portalCooldownMs > 0) {
     ball.portalCooldownMs = Math.max(0, ball.portalCooldownMs - dtSec * 1000);
+  }
+  if (!ball.returning) {
+    ball.flightTimeMs = (ball.flightTimeMs ?? 0) + dtSec * 1000;
   }
 
   if (ball.returning) {
@@ -1944,6 +2067,7 @@ export function stepSingleBallCCD(
       ball.bounces += 1;
       ball.piercedIds.clear();
       applyShallowBounceGuard(ball);
+      maybeTriggerGravityBracerPulse(state, ball);
 
       // Prime guaranteed backstab crit on downward rebound from top wall (shadow_trickster ★5 or relic_backstab_dagger)
       if (
@@ -1954,13 +2078,15 @@ export function stepSingleBallCCD(
         ball.topReboundPrimed = true;
       }
 
+      // v7.0: Linear additive wall bounce stacking capped at 2.2x initial volley damage
       if (state.wallBounceBonus > 0) {
         const initialVolleyDmg = Math.max(1, Math.round(state.baseBallAtk * state.atkMultiplier));
-        const maxWallScaledDmg = Math.max(ball.damage, Math.round(initialVolleyDmg * 3.2));
-        ball.damage = Math.min(
-          maxWallScaledDmg,
-          Math.max(1, Math.round(ball.damage * (1 + Math.min(0.35, state.wallBounceBonus)))),
+        const maxWallScaledDmg = Math.max(ball.damage, Math.round(initialVolleyDmg * 2.2));
+        const additiveStep = Math.max(
+          1,
+          Math.round(initialVolleyDmg * Math.min(0.35, state.wallBounceBonus)),
         );
+        ball.damage = Math.min(maxWallScaledDmg, ball.damage + additiveStep);
       }
 
       // relic_bracer_thunder fires an 85% ATK lightning arc on a ball's first wall bounce
@@ -2004,7 +2130,9 @@ export function stepSingleBallCCD(
       if (ball.kind === 'sniper' || ball.kind === 'god_lance') {
         if ((ball.homingRedirects ?? 0) < MAX_HOMING_REDIRECTS) {
           ball.homingRedirects = (ball.homingRedirects ?? 0) + 1;
-          redirectSniperBall(state, ball, ball.kind === 'god_lance');
+          const sniperBossPriority =
+            ball.kind === 'god_lance' || (state.ballTiers?.sniper ?? 1) >= 3;
+          redirectSniperBall(state, ball, sniperBossPriority);
           applyShallowBounceGuard(ball);
         }
       }
@@ -2059,6 +2187,7 @@ export function stepSingleBallCCD(
       ball.piercedIds.clear();
       applyShallowBounceGuard(ball);
       applyVerticalColumnGuard(ball);
+      maybeTriggerGravityBracerPulse(state, ball);
 
       resolvePropCollision(state, ball, hit.prop, spawnedClones, hit.ny);
 
@@ -2095,18 +2224,18 @@ export function stepSingleBallCCD(
       const reactionBonus = Math.max(0, state.reactionDamageBonus ?? 0);
 
       let dynamicBallMult = 1.0;
+      const isBeamOrLightning =
+        ball.kind === 'laser_h' ||
+        ball.kind === 'laser_v' ||
+        ball.kind === 'cross_laser' ||
+        ball.kind === 'lightning' ||
+        ball.kind === 'blizzard' ||
+        ball.kind === 'railgun_pulse' ||
+        ball.kind === 'supernova';
       if (state.activeMageId === 'arcane_apprentice' && state.mageStars >= 3) {
         dynamicBallMult *= 1.18;
       }
       if (state.activeMageId === 'storm_warder' && state.heroShield > 0) {
-        const isBeamOrLightning =
-          ball.kind === 'laser_h' ||
-          ball.kind === 'laser_v' ||
-          ball.kind === 'cross_laser' ||
-          ball.kind === 'lightning' ||
-          ball.kind === 'blizzard' ||
-          ball.kind === 'railgun_pulse' ||
-          ball.kind === 'supernova';
         if (state.mageStars >= 2) {
           dynamicBallMult *= 1.18;
           if (isBeamOrLightning) {
@@ -2118,6 +2247,37 @@ export function stepSingleBallCCD(
       }
       if (hasKeystone(state, 'keystone_overdrive') && state.flightElapsedMs >= 3200) {
         dynamicBallMult *= 1.35;
+      }
+      if (ball.kind !== 'normal' && (state.gearElemDmgBonus ?? 0) > 0) {
+        dynamicBallMult *= 1 + (state.gearElemDmgBonus ?? 0);
+      }
+      if (isBeamOrLightning) {
+        if (getSetCount(state, 'radiant_aegis') >= 2) {
+          dynamicBallMult *= 1.15;
+        }
+        if (hasRelicGear(state, 'relic_crown_tempest')) {
+          dynamicBallMult *= 1.3;
+        }
+      }
+      if (getSetCount(state, 'radiant_aegis') >= 4 && state.heroShield > 0) {
+        dynamicBallMult *= 1.18;
+      }
+      if (getSetCount(state, 'verdant_pact') >= 4 && state.verdantThornTurn) {
+        dynamicBallMult *= 1.16;
+      }
+      if (getSetCount(state, 'chrono_weaver') >= 4 && (ball.flightTimeMs ?? 0) >= 2500) {
+        dynamicBallMult *= 1.28;
+        if ((state.volleyBounceMana ?? 0) < 12) {
+          state.volleyBounceMana = (state.volleyBounceMana ?? 0) + 1;
+          addManaCharge(state, 1.5);
+        }
+      }
+      let windwalkerGuaranteedCrit = false;
+      if (state.windwalkerStepCritPrimed && !ball.windwalkerBoosted) {
+        state.windwalkerStepCritPrimed = false;
+        ball.windwalkerBoosted = true;
+        windwalkerGuaranteedCrit = true;
+        dynamicBallMult *= 1.25;
       }
 
       const effectiveBallDmg = Math.max(1, Math.round(ball.damage * dynamicBallMult));
@@ -2172,6 +2332,7 @@ export function stepSingleBallCCD(
       ) {
         m.divineShield = false;
         dmg *= 1.5;
+        triggerTempestCrownShieldBreak(state, m);
       }
 
       // Direct fire ball multipliers (ember_pyromancer / inferno_core 2pc) and relic_frost_crown bonus vs frozen
@@ -2255,7 +2416,8 @@ export function stepSingleBallCCD(
       }
 
       if (ball.kind === 'drill') {
-        dmg *= 1.15;
+        const drillTier = Math.max(1, Math.min(3, state.ballTiers?.drill ?? 1));
+        dmg *= [1.15, 1.38, 1.62][drillTier - 1]!;
         ball.piercedIds.add(m.id);
         ball.x += (preVx / (Math.hypot(preVx, preVy) || 1)) * 0.5;
         ball.y += (preVy / (Math.hypot(preVx, preVy) || 1)) * 0.5;
@@ -2270,7 +2432,10 @@ export function stepSingleBallCCD(
         ball.x += (preVx / (Math.hypot(preVx, preVy) || 1)) * 0.5;
         ball.y += (preVy / (Math.hypot(preVx, preVy) || 1)) * 0.5;
       } else {
-        if (
+        if (ball.kind === 'sniper') {
+          const sniperTier = Math.max(1, Math.min(3, state.ballTiers?.sniper ?? 1));
+          dmg *= [1.0, 1.25, 1.5][sniperTier - 1]!;
+        } else if (
           ball.kind === 'blizzard' ||
           ball.kind === 'meteor' ||
           ball.kind === 'cross_laser' ||
@@ -2299,6 +2464,7 @@ export function stepSingleBallCCD(
       }
 
       ball.bounces += 1;
+      maybeTriggerGravityBracerPulse(state, ball);
       if (ball.bounces % 16 === 0 && (state.volleyBounceMana ?? 0) < MAX_VOLLEY_BOUNCE_MANA) {
         state.volleyBounceMana = (state.volleyBounceMana ?? 0) + 1;
         addManaCharge(state, 1);
@@ -2330,9 +2496,10 @@ export function stepSingleBallCCD(
       }
 
       const isCrit =
-        !isShieldBlocked && (guaranteedTopBackstab || nextRandom(state) < effectiveCritRate);
+        !isShieldBlocked &&
+        (guaranteedTopBackstab || windwalkerGuaranteedCrit || nextRandom(state) < effectiveCritRate);
       if (isCrit) {
-        dmg *= 2.0;
+        dmg *= 1.75 + (state.gearCritDmgBonus ?? 0);
       }
 
       // Shred boss break gauge prior to damageMonster so breaking on this hit immediately applies break vulnerability
@@ -2354,10 +2521,12 @@ export function stepSingleBallCCD(
         triggersSwirl;
       const dragonBreakMult = ball.isRelicDragonShot ? 2.0 : 1.0;
       const magmaDrillBreakMult = ball.kind === 'magma_drill' ? 1.8 : 1.0;
+      const drillTierBreakAdd =
+        ball.kind === 'drill' ? Math.max(0, (state.ballTiers?.drill ?? 1) - 1) * 1.2 : 0;
       shredBossBreakGauge(
         state,
         m,
-        2.0,
+        2.0 + drillTierBreakAdd,
         (hasHeavyBreakModifier ? 2.2 : 1.0) * dragonBreakMult * magmaDrillBreakMult,
       );
 
@@ -2413,6 +2582,60 @@ export function stepSingleBallCCD(
 
       if (triggersMelt && m.hp > 0) {
         m.frozenTurns = 0;
+      }
+
+      // radiant_aegis 4pc: first hit each turn while shielded summons sky thunderbolts paralyzing up to 3 enemies
+      if (getSetCount(state, 'radiant_aegis') >= 4 && state.heroShield > 0) {
+        const counters = getCounters(state);
+        if (counters.radiantAegisThunderTurn !== state.turnsPlayed) {
+          counters.radiantAegisThunderTurn = state.turnsPlayed;
+          const thunderTargets = state.monsters
+            .filter((cand) => cand.hp > 0)
+            .sort((a, b) => b.row - a.row)
+            .slice(0, 3);
+          if (thunderTargets.length > 0) {
+            const boltDmg = Math.max(1, Math.round(0.7 * state.baseBallAtk * state.atkMultiplier));
+            const chain: Vec2[] = [{ x: state.heroX, y: BOARD.top }];
+            for (const t of thunderTargets) {
+              const tc = gridCellCenter(t.col, t.row, t.gridW, t.gridH);
+              chain.push(tc);
+              t.paralyzedTurns = Math.max(t.paralyzedTurns ?? 0, 2);
+              damageMonster(state, t, applyFrostCrownIfFrozen(state, t, boltDmg), {
+                hitX: tc.x,
+                hitY: tc.y,
+                skipSchoolCounter: true,
+                attributionSource: 'relic_proc',
+              });
+            }
+            state.events.push({ type: 'vfx_lightning', chain });
+          }
+        }
+      }
+
+      // relic_ring_phoenix: crits have 35% chance to burst 65% ATK phoenix flame around the target
+      if (isCrit && hasRelicGear(state, 'relic_ring_phoenix') && nextRandom(state) < 0.35) {
+        const phoenixDmg = Math.max(1, Math.round(0.65 * state.baseBallAtk * state.atkMultiplier));
+        state.events.push({
+          type: 'vfx_explosion',
+          x: mCenter.x,
+          y: mCenter.y,
+          radius: 120,
+          color: 0xf97316,
+        });
+        const phoenixTargets = state.monsters.filter(
+          (other) => other.hp > 0 && isWithinTileRadius(m, other, 1),
+        );
+        for (const other of phoenixTargets) {
+          const oc = gridCellCenter(other.col, other.row, other.gridW, other.gridH);
+          damageMonster(state, other, applyFrostCrownIfFrozen(state, other, phoenixDmg), {
+            hitX: oc.x,
+            hitY: oc.y,
+            isFireDamage: true,
+            isAoE: true,
+            skipSchoolCounter: true,
+            attributionSource: 'relic_proc',
+          });
+        }
       }
 
       if (m.hp > 0 && m.kind === 'void_reaver' && m.voidEvadeReady) {
@@ -2634,6 +2857,10 @@ export function spawnSingleLaunchBall(state: CombatRunState, kind: BallKind): vo
     Math.round(baseDmg * (isHourglassBonusBall ? 1.25 : 1) * (isDragonShot ? 1.35 : 1)),
   );
 
+  const hasFrostfireStaff = hasRelicGear(state, 'relic_staff_frostfire');
+  const tempFrostEnchant = hasFrostfireStaff && launchedIdx === 0 ? true : undefined;
+  const tempFireEnchant = hasFrostfireStaff && launchedIdx === 3 ? true : undefined;
+
   state.balls.push({
     id: counters.nextBallId++,
     kind,
@@ -2650,6 +2877,8 @@ export function spawnSingleLaunchBall(state: CombatRunState, kind: BallKind): vo
     piercedIds: new Set<string>(),
     clonedGateIds: [],
     isRelicDragonShot: isDragonShot || undefined,
+    tempFrostEnchant,
+    tempFireEnchant,
     returning: false,
     active: true,
   });

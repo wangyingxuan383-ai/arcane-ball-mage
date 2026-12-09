@@ -401,6 +401,46 @@ export const GEAR_SET_META: Record<GearSetId, GearSetMetaDef> = {
     twoPieceDesc: '2件：暴击率 +10%，侧后方背刺伤害 +20%',
     fourPieceDesc: '4件：击杀远程或精英怪时，本回合飞行弹珠增伤 +22% 并恢复 4% 生命',
   },
+  radiant_aegis: {
+    id: 'radiant_aegis',
+    name: '圣堂雷光套',
+    shortName: '圣堂套',
+    icon: '✝️',
+    colorHex: '#facc15',
+    badgeClass: 'border-amber-300/75 bg-amber-950/90 text-amber-100',
+    twoPieceDesc: '2件：过波护盾 +8%，闪电与激光特效伤害 +15%',
+    fourPieceDesc: '4件：持盾期间全弹增伤 +18%，且每回合首次命中召唤天雷麻痹敌群',
+  },
+  titan_breaker: {
+    id: 'titan_breaker',
+    name: '泰坦破城套',
+    shortName: '泰坦套',
+    icon: '🔨',
+    colorHex: '#fb7185',
+    badgeClass: 'border-rose-400/75 bg-rose-950/90 text-rose-100',
+    twoPieceDesc: '2件：首领与精英伤害 +12%，首领削韧效率 +20%',
+    fourPieceDesc: '4件：首领破韧瘫痪期间全伤害再 +25%，且破韧瞬间额外回复 15% 奥义魔力',
+  },
+  chrono_weaver: {
+    id: 'chrono_weaver',
+    name: '时砂织梦套',
+    shortName: '时砂套',
+    icon: '⏳',
+    colorHex: '#2dd4bf',
+    badgeClass: 'border-teal-400/75 bg-teal-950/90 text-teal-100',
+    twoPieceDesc: '2件：开局奥义能量 +20%，每波首次战术滑步免消耗并恢复 5% 生命',
+    fourPieceDesc: '4件：弹珠滞空超 2.5 秒触发【时砂加速】，后续伤害 +28% 且每次撞击 +1.5% 魔力',
+  },
+  verdant_pact: {
+    id: 'verdant_pact',
+    name: '翡翠灵脉套',
+    shortName: '翡翠套',
+    icon: '🌿',
+    colorHex: '#4ade80',
+    badgeClass: 'border-emerald-400/75 bg-emerald-950/90 text-emerald-100',
+    twoPieceDesc: '2件：生命上限 +12%，护甲减伤 +6%，过波额外回复 +4% 生命',
+    fourPieceDesc: '4件：触发回血或护盾后本回合全弹附加 +16% 灵脉穿透伤，受击反震全场 35% 攻',
+  },
 };
 
 export const ALL_GEAR_SET_IDS: readonly GearSetId[] = [
@@ -408,16 +448,24 @@ export const ALL_GEAR_SET_IDS: readonly GearSetId[] = [
   'inferno_core',
   'arcane_storm',
   'shadow_stalker',
+  'radiant_aegis',
+  'titan_breaker',
+  'chrono_weaver',
+  'verdant_pact',
 ];
 
 export function computeEquippedSetCounts(
-  equipped: Partial<Record<GearSlotId, GearItemData>>,
+  equipped: Partial<Record<GearSlotId, GearItemData | null>>,
 ): Record<GearSetId, number> {
   const counts: Record<GearSetId, number> = {
     frost_soul: 0,
     inferno_core: 0,
     arcane_storm: 0,
     shadow_stalker: 0,
+    radiant_aegis: 0,
+    titan_breaker: 0,
+    chrono_weaver: 0,
+    verdant_pact: 0,
   };
   for (const piece of Object.values(equipped)) {
     if (piece?.setId && counts[piece.setId] !== undefined) {
@@ -459,7 +507,10 @@ export function formatGearAffixChip(affix: GearAffix): string {
 }
 
 export function getAffixCountForTier(tier: GearTier, isRelic = false): number {
-  if (isRelic) return 3;
+  if (isRelic) {
+    // v7.0: S-Relics drop at T3 with 1 affix; ascending T3->T4 with normal gear unlocks all 3 affixes
+    return tier <= 3 ? 1 : 3;
+  }
   if (tier <= 1) return 0;
   if (tier === 2) return 1;
   if (tier === 3) return 2;
@@ -499,7 +550,7 @@ export function rollDeterministicSetId(seedInput: number): GearSetId {
 }
 
 // ============================================================================
-// 3. 六件 S 级传世神装法器（直接穿戴在对应 6 装备槽，改变弹道与技能形态！）
+// 3. 十二件 S 级传世神装法器（每部位2件不同流派传世神器，直接改变弹道与技能形态！）
 // ============================================================================
 
 export interface RelicGearMetaDef {
@@ -522,6 +573,15 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     morphTitle: '双龙破界弹道',
     morphDesc: '每次发射的首球与末球化为双龙巨弹（伤害+35%·削韧+100%），命中释放星辰震荡波',
   },
+  relic_staff_frostfire: {
+    id: 'relic_staff_frostfire',
+    slot: 'staff',
+    name: 'S·冰火双极权杖',
+    spritePath: '/assets/sprites/relic_staff_frostfire.png',
+    defaultSetId: 'inferno_core',
+    morphTitle: '冰火元素共鸣',
+    morphDesc: '每次发射第1/4颗弹珠交替附魔冰霜与烈焰，元素反应（融化/超导/爆燃）伤害额外 +40%',
+  },
   relic_robe_astral: {
     id: 'relic_robe_astral',
     slot: 'robe',
@@ -530,6 +590,15 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     defaultSetId: 'frost_soul',
     morphTitle: '星穹冰涅结界',
     morphDesc: '过波回血提升至 10%；绝境锁血触发时瞬间撑开 35% 最大生命圣盾并冰封全场 1 回合',
+  },
+  relic_robe_dragonscale: {
+    id: 'relic_robe_dragonscale',
+    slot: 'robe',
+    name: 'S·龙炎壁垒圣袍',
+    spritePath: '/assets/sprites/relic_robe_dragonscale.png',
+    defaultSetId: 'titan_breaker',
+    morphTitle: '龙鳞反震壁垒',
+    morphDesc: '护甲减伤 +10%，每回合开局自动生成 12% 龙炎护盾；受击时对全场反震 120% 攻烈焰波并灼烧 2 回合',
   },
   relic_ring_ouroboros: {
     id: 'relic_ring_ouroboros',
@@ -540,6 +609,15 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     morphTitle: '噬魔连击雷罚',
     morphDesc: '单回合每达成 15 连击，自动劈下一道 110% 攻击噬魔落雷（前 2 次另汲取 +3% 奥义魔力）',
   },
+  relic_ring_phoenix: {
+    id: 'relic_ring_phoenix',
+    slot: 'ring',
+    name: 'S·焚天凤羽指环',
+    spritePath: '/assets/sprites/relic_ring_phoenix.png',
+    defaultSetId: 'inferno_core',
+    morphTitle: '凤羽暴击涅槃',
+    morphDesc: '暴击率 +10%、暴击伤害 +30%；弹珠触发暴击时 35% 概率迸发 65% 攻击范围凤火溅射',
+  },
   relic_crown_solstice: {
     id: 'relic_crown_solstice',
     slot: 'crown',
@@ -548,6 +626,15 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     defaultSetId: 'arcane_storm',
     morphTitle: '日月轮回超载',
     morphDesc: '开局奥义能量额外 +40%；释放 200% 超载奥义后立即返还 20% 魔力',
+  },
+  relic_crown_tempest: {
+    id: 'relic_crown_tempest',
+    slot: 'crown',
+    name: 'S·苍穹雷帝圣冕',
+    spritePath: '/assets/sprites/relic_crown_tempest.png',
+    defaultSetId: 'radiant_aegis',
+    morphTitle: '雷帝连锁统御',
+    morphDesc: '闪电链与激光伤害 +30%，每击破敌盾或首领破韧瘫痪时劈落 180% 攻天雷并回复 12% 奥义魔力',
   },
   relic_bracer_thunder: {
     id: 'relic_bracer_thunder',
@@ -558,6 +645,15 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     morphTitle: '墙反电弧迸射',
     morphDesc: '每颗弹珠首次撞击石墙反弹时，自动向最近敌人迸射一道 85% 攻击的感电雷弧',
   },
+  relic_bracer_gravity: {
+    id: 'relic_bracer_gravity',
+    slot: 'bracer',
+    name: 'S·虚空引力臂环',
+    spritePath: '/assets/sprites/relic_bracer_gravity.png',
+    defaultSetId: 'chrono_weaver',
+    morphTitle: '虚空折跃聚爆',
+    morphDesc: '弹珠每反弹 4 次释放微型引力牵引与 75% 攻击范围脉冲，且对首领削韧效率额外 +25%',
+  },
   relic_boots_phantom: {
     id: 'relic_boots_phantom',
     slot: 'boots',
@@ -567,15 +663,30 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     morphTitle: '次元神行背刺',
     morphDesc: '侧后背刺增伤 +25%；穿过空间虫洞或倍增门时伤害 +22% 且暴击率 +20%',
   },
+  relic_boots_windwalker: {
+    id: 'relic_boots_windwalker',
+    slot: 'boots',
+    name: 'S·疾风瞬步战靴',
+    spritePath: '/assets/sprites/relic_boots_windwalker.png',
+    defaultSetId: 'verdant_pact',
+    morphTitle: '疾风战术追猎',
+    morphDesc: '每波额外 +1 次战术滑步；使用滑步后张开 14% 疾风护盾，本回合首击必暴且伤害 +25%',
+  },
 };
 
 export const ALL_RELIC_GEAR_IDS: readonly RelicGearId[] = [
   'relic_staff_eternal',
+  'relic_staff_frostfire',
   'relic_robe_astral',
+  'relic_robe_dragonscale',
   'relic_ring_ouroboros',
+  'relic_ring_phoenix',
   'relic_crown_solstice',
+  'relic_crown_tempest',
   'relic_bracer_thunder',
+  'relic_bracer_gravity',
   'relic_boots_phantom',
+  'relic_boots_windwalker',
 ];
 
 // ============================================================================
@@ -694,49 +805,218 @@ export interface SummonBannerDef {
   title: string;
   subtitle: string;
   badgeText: string;
+  poolSummary: string;
   accentHex: string;
   featuredMages: MageHeroId[];
   featuredRelics: RelicGearId[];
   featuredPets: PetId[];
+  featuredSets?: GearSetId[];
+  dailyUpLabel?: string;
+  dailyRotationDayKey?: string;
 }
 
 export const SUMMON_BANNERS: readonly SummonBannerDef[] = [
   {
     id: 'banner_archmages',
     title: '元素大魔导祈愿',
-    subtitle: '凛冬霜语者·瑟琳 & 灰烬炎术士·凯尔 概率大幅提升',
-    badgeText: '🔥❄️ 双大魔导 UP',
+    subtitle: '100% 纯法师与魂晶池 · 每日轮换 1 位★5大魔导 + ★4法师 UP（绝不歪装备/魔宠）',
+    badgeText: '🧙 纯法师池',
+    poolSummary: '★5 仅出大魔导(UP占75%) · ★4 仅出史诗法师 · ★3 仅出升星魂晶',
     accentHex: '#38bdf8',
-    featuredMages: ['frost_archmage', 'ember_pyromancer', 'shadow_trickster'],
-    featuredRelics: ['relic_staff_eternal', 'relic_crown_solstice'],
-    featuredPets: ['flame_fox'],
+    featuredMages: ['frost_archmage', 'shadow_trickster'],
+    featuredRelics: [],
+    featuredPets: [],
   },
   {
-    id: 'banner_relics',
-    title: '传世神装法器池',
-    subtitle: '6大S级传世神装（改变弹道形态）& 星界占星师·露娜 UP',
-    badgeText: '⚔️ S级神装 UP',
-    accentHex: '#f59e0b',
-    featuredMages: ['void_chronomancer', 'storm_warder'],
-    featuredRelics: [
-      'relic_staff_eternal',
-      'relic_robe_astral',
-      'relic_ring_ouroboros',
-      'relic_bracer_thunder',
-    ],
-    featuredPets: ['thunder_owl'],
+    id: 'banner_mixed',
+    title: '星界万象混合池',
+    subtitle: '全系万象池 · 法师/12件S神装/四大魔宠/8大套装全收录，每日轮换三线 UP！',
+    badgeText: '🌌 万象混合',
+    poolSummary: '★5 含大魔导+S神装+圣兽契约 · ★4 法师/魔宠/T3套装 · ★3 魂晶/T2套装',
+    accentHex: '#ec4899',
+    featuredMages: ['ember_pyromancer', 'storm_warder'],
+    featuredRelics: ['relic_staff_eternal', 'relic_ring_phoenix'],
+    featuredPets: ['flame_fox'],
+    featuredSets: ['inferno_core', 'arcane_storm'],
   },
   {
     id: 'banner_sanctuary',
-    title: '星辉常驻圣坛',
-    subtitle: '全流派可操控法师 · S级传世神装 · 四大元素魔宠常驻祈愿',
-    badgeText: '🌟 全图鉴常驻',
+    title: '契约魔宠圣坛',
+    subtitle: '四大元素魔宠专精池（★5/★4 75%出魔宠）· 每日轮换 1 位主打魔宠 UP（第6章解锁）',
+    badgeText: '🐾 魔宠专精',
+    poolSummary: '★5 75%圣兽契约(+2级)/25%法师 · ★4 75%魔宠(+1级) · ★3 晶石/魂晶',
     accentHex: '#a855f7',
-    featuredMages: ['frost_archmage', 'void_chronomancer', 'ember_pyromancer'],
-    featuredRelics: ['relic_boots_phantom', 'relic_robe_astral'],
-    featuredPets: ['gold_slime', 'thunder_owl'],
+    featuredMages: ['void_chronomancer', 'storm_warder'],
+    featuredRelics: [],
+    featuredPets: ['ice_dragon'],
+  },
+  {
+    id: 'banner_relics',
+    title: '传世神装锻造池',
+    subtitle: '100% 纯神装与8大套装池 · 12件S神装(T3紫阶起步)，每日轮换双神装+双套装 UP！',
+    badgeText: '⚔️ 纯神装池',
+    poolSummary: '★5 仅出S神装(UP占75%) · ★4 仅出T3套装 · ★3 仅出T2套装',
+    accentHex: '#f59e0b',
+    featuredMages: [],
+    featuredRelics: ['relic_staff_eternal', 'relic_robe_astral'],
+    featuredPets: [],
+    featuredSets: ['arcane_storm', 'frost_soul'],
   },
 ];
+
+const ARCHMAGE_DAILY_UP_ROTATION: readonly {
+  mages: MageHeroId[];
+  label: string;
+}[] = [
+  { mages: ['frost_archmage', 'shadow_trickster'], label: '今日 UP：凛冬瑟琳(★5) · 暗影夜刃(★4)' },
+  { mages: ['ember_pyromancer', 'storm_warder'], label: '今日 UP：灰烬凯尔(★5) · 雷霆瓦伦(★4)' },
+  {
+    mages: ['void_chronomancer', 'shadow_trickster', 'storm_warder'],
+    label: '今日 UP：星界露娜(★5) · 夜刃/瓦伦(★4)',
+  },
+];
+
+const RELIC_DAILY_UP_ROTATION: readonly {
+  relics: RelicGearId[];
+  sets: GearSetId[];
+  label: string;
+}[] = [
+  {
+    relics: ['relic_staff_eternal', 'relic_robe_astral'],
+    sets: ['arcane_storm', 'frost_soul'],
+    label: '今日 UP：永恒星杖 · 星穹法袍 · 星穹/凛霜套',
+  },
+  {
+    relics: ['relic_ring_ouroboros', 'relic_crown_solstice'],
+    sets: ['inferno_core', 'arcane_storm'],
+    label: '今日 UP：衔尾蛇戒 · 日月圣冠 · 熔核/星穹套',
+  },
+  {
+    relics: ['relic_bracer_thunder', 'relic_boots_phantom'],
+    sets: ['frost_soul', 'shadow_stalker'],
+    label: '今日 UP：雷铸护腕 · 幻影战靴 · 凛霜/暗影套',
+  },
+  {
+    relics: ['relic_staff_frostfire', 'relic_robe_dragonscale'],
+    sets: ['inferno_core', 'titan_breaker'],
+    label: '今日 UP：冰火权杖 · 龙炎圣袍 · 熔核/泰坦套',
+  },
+  {
+    relics: ['relic_ring_phoenix', 'relic_crown_tempest'],
+    sets: ['radiant_aegis', 'inferno_core'],
+    label: '今日 UP：凤羽指环 · 雷帝圣冕 · 圣堂/熔核套',
+  },
+  {
+    relics: ['relic_bracer_gravity', 'relic_boots_windwalker'],
+    sets: ['chrono_weaver', 'verdant_pact'],
+    label: '今日 UP：虚空臂环 · 疾风战靴 · 时砂/翡翠套',
+  },
+];
+
+const PET_DAILY_UP_ROTATION: readonly {
+  pets: PetId[];
+  mages: MageHeroId[];
+  label: string;
+}[] = [
+  { pets: ['ice_dragon'], mages: ['frost_archmage', 'storm_warder'], label: '今日 UP：极寒冰龙皇 · 寒霜契约' },
+  { pets: ['flame_fox'], mages: ['ember_pyromancer', 'shadow_trickster'], label: '今日 UP：九尾天狐皇 · 烈焰契约' },
+  { pets: ['thunder_owl'], mages: ['void_chronomancer', 'storm_warder'], label: '今日 UP：苍穹雷帝枭 · 雷鸣契约' },
+  { pets: ['gold_slime'], mages: ['frost_archmage', 'shadow_trickster'], label: '今日 UP：黄金丰饶神灵 · 丰饶契约' },
+];
+
+export function getDayIndexFromKey(dayKey: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((dayKey || '').trim());
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+  }
+  let hash = 0;
+  for (let i = 0; i < dayKey.length; i += 1) {
+    hash = (hash * 31 + dayKey.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
+function positiveMod(val: number, len: number): number {
+  return ((val % len) + len) % len;
+}
+
+export function getDailySummonBanner(
+  bannerId: SummonBannerId,
+  dayKey: string = getLocalDayKey(),
+): SummonBannerDef {
+  const base = SUMMON_BANNERS.find((b) => b.id === bannerId) ?? SUMMON_BANNERS[0]!;
+  const dayIdx = getDayIndexFromKey(dayKey);
+
+  if (base.id === 'banner_archmages') {
+    const rot = ARCHMAGE_DAILY_UP_ROTATION[positiveMod(dayIdx, ARCHMAGE_DAILY_UP_ROTATION.length)]!;
+    return {
+      ...base,
+      featuredMages: [...rot.mages],
+      featuredRelics: [],
+      featuredPets: [],
+      dailyUpLabel: rot.label,
+      dailyRotationDayKey: dayKey,
+    };
+  }
+
+  if (base.id === 'banner_relics') {
+    const rot = RELIC_DAILY_UP_ROTATION[positiveMod(dayIdx, RELIC_DAILY_UP_ROTATION.length)]!;
+    return {
+      ...base,
+      featuredMages: [],
+      featuredRelics: [...rot.relics],
+      featuredPets: [],
+      featuredSets: [...rot.sets],
+      dailyUpLabel: rot.label,
+      dailyRotationDayKey: dayKey,
+    };
+  }
+
+  if (base.id === 'banner_sanctuary') {
+    const rot = PET_DAILY_UP_ROTATION[positiveMod(dayIdx, PET_DAILY_UP_ROTATION.length)]!;
+    return {
+      ...base,
+      featuredMages: [...rot.mages],
+      featuredRelics: [],
+      featuredPets: [...rot.pets],
+      dailyUpLabel: rot.label,
+      dailyRotationDayKey: dayKey,
+    };
+  }
+
+  // banner_mixed: rotates 1 ★5 Mage + 1 ★4 Mage + 2 S-Relics + 1 Pet + 2 Sets daily!
+  const mageRot =
+    ARCHMAGE_DAILY_UP_ROTATION[positiveMod(dayIdx + 1, ARCHMAGE_DAILY_UP_ROTATION.length)]!;
+  const relicRot =
+    RELIC_DAILY_UP_ROTATION[positiveMod(dayIdx + 2, RELIC_DAILY_UP_ROTATION.length)]!;
+  const petRot = PET_DAILY_UP_ROTATION[positiveMod(dayIdx + 1, PET_DAILY_UP_ROTATION.length)]!;
+  const leadMage = MAGE_HERO_META[mageRot.mages[0]!]?.shortName ?? '大魔导';
+  const leadRelic = RELIC_GEAR_META[relicRot.relics[0]!]?.name.replace(/^S·/, '') ?? 'S神装';
+  const petLabels: Record<PetId, string> = {
+    ice_dragon: '冰龙',
+    flame_fox: '火狐',
+    thunder_owl: '雷枭',
+    gold_slime: '金灵',
+  };
+  const leadPet = petLabels[petRot.pets[0]!] ?? '魔宠';
+
+  return {
+    ...base,
+    featuredMages: [...mageRot.mages],
+    featuredRelics: [...relicRot.relics],
+    featuredPets: [...petRot.pets],
+    featuredSets: [...relicRot.sets],
+    dailyUpLabel: `今日三线 UP：${leadMage} · ${leadRelic} · ${leadPet}`,
+    dailyRotationDayKey: dayKey,
+  };
+}
+
+export function getDailySummonBanners(dayKey: string = getLocalDayKey()): SummonBannerDef[] {
+  return SUMMON_BANNERS.map((b) => getDailySummonBanner(b.id, dayKey));
+}
 
 export interface EmberShopItemDef {
   id: string;
@@ -1410,37 +1690,49 @@ const DEFAULT_BOUNTY_TIER_REWARDS: Record<DailyBountyTier, DailyBountyTierReward
   1: {
     tier: 1,
     label: '先锋悬赏',
-    hpScale: 0.85,
-    atkScale: 0.85,
-    gold: 680,
-    gems: 45,
-    crystals: 4,
-    astralEmbers: 6,
-    mageShards: 3,
+    hpScale: 1.35,
+    atkScale: 1.25,
+    gold: 880,
+    gems: 55,
+    crystals: 5,
+    astralEmbers: 8,
+    mageShards: 4,
     ascendCores: 0,
   },
   2: {
     tier: 2,
-    label: '大师悬赏',
-    hpScale: 1.12,
-    atkScale: 1.05,
-    gold: 1180,
-    gems: 75,
-    crystals: 7,
-    astralEmbers: 10,
-    mageShards: 5,
+    label: '精英悬赏',
+    hpScale: 1.9,
+    atkScale: 1.55,
+    gold: 1480,
+    gems: 85,
+    crystals: 9,
+    astralEmbers: 13,
+    mageShards: 6,
     ascendCores: 0,
   },
   3: {
     tier: 3,
+    label: '大师悬赏',
+    hpScale: 2.65,
+    atkScale: 1.9,
+    gold: 2350,
+    gems: 125,
+    crystals: 14,
+    astralEmbers: 20,
+    mageShards: 9,
+    ascendCores: 1,
+  },
+  4: {
+    tier: 4,
     label: '炼狱霸主',
-    hpScale: 1.42,
-    atkScale: 1.24,
-    gold: 1880,
-    gems: 110,
-    crystals: 12,
-    astralEmbers: 16,
-    mageShards: 8,
+    hpScale: 3.6,
+    atkScale: 2.35,
+    gold: 3500,
+    gems: 170,
+    crystals: 20,
+    astralEmbers: 28,
+    mageShards: 12,
     ascendCores: 1,
   },
 };

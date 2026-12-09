@@ -25,6 +25,11 @@ import {
   rollDeterministicSetId,
 } from '../core/mageArsenalCatalog';
 import {
+  getUnlockedGearSlots,
+  isGearSlotUnlocked,
+  isGearUpgradeUnlocked,
+} from './progressionGates';
+import {
   drawGachaRandom,
   drawMetaRandom,
   enrichGearItemIfNeeded,
@@ -36,6 +41,16 @@ import {
   CHEST_GEM_COST,
   REFORGE_CRYSTAL_COST,
   REFORGE_GOLD_COST,
+  RELIC_ASCEND_NORMAL_FODDER_COUNT,
+  RELIC_ASCEND_RELIC_MERGE_FODDER_COUNT,
+  RELIC_ASCEND_T3_MERGE_CRYSTAL_COST,
+  RELIC_ASCEND_T3_MERGE_GOLD_COST,
+  RELIC_ASCEND_T3_NORMAL_CRYSTAL_COST,
+  RELIC_ASCEND_T3_NORMAL_GOLD_COST,
+  RELIC_ASCEND_T4_MERGE_CRYSTAL_COST,
+  RELIC_ASCEND_T4_MERGE_GOLD_COST,
+  RELIC_ASCEND_T4_NORMAL_CRYSTAL_COST,
+  RELIC_ASCEND_T4_NORMAL_GOLD_COST,
   SET_CONVERT_CRYSTAL_COST,
   SET_CONVERT_GOLD_COST,
   countMergeableTriplets,
@@ -96,7 +111,7 @@ export function resolveGearTarget(
   if (typeof target === 'string' && target.length > 0) {
     for (const slot of ALL_GEAR_SLOTS) {
       const eq = save.equipped[slot];
-      if (eq.uid === target) {
+      if (eq && eq.uid === target) {
         return { location: 'equipped', slot, piece: eq, bagIndex: -1 };
       }
     }
@@ -107,7 +122,9 @@ export function resolveGearTarget(
     }
     if (ALL_GEAR_SLOTS.includes(target as GearSlotId)) {
       const slot = target as GearSlotId;
-      return { location: 'equipped', slot, piece: save.equipped[slot], bagIndex: -1 };
+      const eq = save.equipped[slot];
+      if (!eq) return null;
+      return { location: 'equipped', slot, piece: eq, bagIndex: -1 };
     }
   }
 
@@ -153,15 +170,17 @@ export function rollSeededGearDrop(
   tier: GearTier,
   prefix = 'drop',
   fixedSlot?: GearSlotId,
+  allowedSlots?: readonly GearSlotId[],
 ): { item: GearItemData; nextRngState: number } {
   let rng = normalizeMetaRngState(rngStateInput);
   let slot: GearSlotId;
   if (fixedSlot) {
     slot = fixedSlot;
   } else {
+    const slotPool = allowedSlots && allowedSlots.length > 0 ? allowedSlots : ALL_GEAR_SLOTS;
     const slotDraw = drawMetaRandom(rng);
     rng = slotDraw.nextState;
-    slot = ALL_GEAR_SLOTS[Math.floor(slotDraw.u * ALL_GEAR_SLOTS.length)] ?? 'staff';
+    slot = slotPool[Math.floor(slotDraw.u * slotPool.length)] ?? 'staff';
   }
 
   const seedDraw = drawMetaRandom(rng);
@@ -252,7 +271,17 @@ export function upgradeEquippedSlotState(
   stepsUpgraded: number;
   nextSave: PersistentSave;
 } {
-  let workingPiece = { ...save.equipped[slot] };
+  const existingPiece = save.equipped[slot];
+  if (!isGearUpgradeUnlocked(save) || !existingPiece) {
+    return {
+      ok: false,
+      cost: existingPiece ? getGearUpgradeCost(existingPiece) : 0,
+      newLevel: existingPiece?.level ?? 0,
+      stepsUpgraded: 0,
+      nextSave: save,
+    };
+  }
+  let workingPiece = { ...existingPiece };
   const maxLevelCap = GEAR_TIER_MAX_LEVEL[workingPiece.tier];
   const firstCost = getGearUpgradeCost(workingPiece);
   if (workingPiece.level >= maxLevelCap || save.gold < firstCost) {
@@ -312,12 +341,29 @@ export function equipInventoryItemState(save: PersistentSave, uid: string): Pers
   if (idx < 0) return null;
   const picked = save.inventory[idx];
   if (!picked) return null;
+  if (!isGearSlotUnlocked(save, picked.slot)) {
+    return null;
+  }
 
   const prevEquipped = save.equipped[picked.slot];
   const pendingUid = save.pendingReforgePreview?.targetUid ?? null;
   if (pendingUid && (picked.uid === pendingUid || prevEquipped?.uid === pendingUid)) {
     return save;
   }
+
+  const nextInventory = [...save.inventory];
+  if (!prevEquipped) {
+    nextInventory.splice(idx, 1);
+    return {
+      ...save,
+      equipped: {
+        ...save.equipped,
+        [picked.slot]: picked,
+      },
+      inventory: nextInventory,
+    };
+  }
+
   const inheritedLevel = Math.max(
     picked.level,
     Math.min(prevEquipped.level, GEAR_TIER_MAX_LEVEL[picked.tier]),
@@ -330,7 +376,6 @@ export function equipInventoryItemState(save: PersistentSave, uid: string): Pers
     ...prevEquipped,
     level: Math.max(1, picked.level + prevEquipped.level - inheritedLevel),
   };
-  const nextInventory = [...save.inventory];
   nextInventory.splice(idx, 1, archivedPrev);
 
   return {
@@ -545,9 +590,9 @@ function planSingleThreeInOneMerge(
     if (!resolved) return null;
     const { location, slot, piece } = resolved;
     if (piece.tier >= 5) return null;
-    if (piece.tier === 4 && piece.relicId) return null;
+    if (piece.relicId) return null;
     if (piece.uid === pendingReforgeUid) return null;
-    if (location === 'bag' && (piece.locked || piece.relicId)) {
+    if (location === 'bag' && piece.locked) {
       return null;
     }
 
@@ -578,10 +623,9 @@ function planSingleThreeInOneMerge(
   // Pass 1: Equipped anchor + 2 bag fodders
   for (const slot of ALL_GEAR_SLOTS) {
     const eq = save.equipped[slot];
-    if (eq.uid === pendingReforgeUid) continue;
+    if (!eq || eq.relicId || eq.uid === pendingReforgeUid) continue;
     for (const tier of tiers) {
       if (eq.tier !== tier) continue;
-      if (tier === 4 && eq.relicId) continue;
 
       const candidates = sortBagFodderCandidates(
         save.inventory.filter(
@@ -692,27 +736,32 @@ export function mergeThreeInOneState(
   );
   let forgedItem = forgedRes.forgedItem;
 
-  let nextEquippedSlot = eq;
+  let nextEquippedSlot: GearItemData | null = eq;
   const nextInventory = save.inventory.filter((it) => !removedBagIds.has(it.uid));
-
-  const forgedWithSlotLevel: GearItemData = {
-    ...forgedItem,
-    level: Math.max(forgedItem.level, Math.min(eq.level, GEAR_TIER_MAX_LEVEL[forgedItem.tier])),
-  };
 
   if (eqMatches) {
     nextEquippedSlot = forgedItem;
-  } else if (
-    computePieceStat(forgedWithSlotLevel) > computePieceStat(eq) &&
-    !eq.locked &&
-    !eq.relicId &&
-    eq.uid !== save.pendingReforgePreview?.targetUid &&
-    !(eq.tier >= 3 && Boolean(eq.setId))
-  ) {
-    const archivedLevel = Math.max(1, forgedItem.level + eq.level - forgedWithSlotLevel.level);
-    forgedItem = forgedWithSlotLevel;
-    nextEquippedSlot = forgedWithSlotLevel;
-    nextInventory.unshift({ ...eq, level: archivedLevel });
+  } else if (!eq && isGearSlotUnlocked(save, slot)) {
+    nextEquippedSlot = forgedItem;
+  } else if (eq) {
+    const forgedWithSlotLevel: GearItemData = {
+      ...forgedItem,
+      level: Math.max(forgedItem.level, Math.min(eq.level, GEAR_TIER_MAX_LEVEL[forgedItem.tier])),
+    };
+    if (
+      computePieceStat(forgedWithSlotLevel) > computePieceStat(eq) &&
+      !eq.locked &&
+      !eq.relicId &&
+      eq.uid !== save.pendingReforgePreview?.targetUid &&
+      !(eq.tier >= 3 && Boolean(eq.setId))
+    ) {
+      const archivedLevel = Math.max(1, forgedItem.level + eq.level - forgedWithSlotLevel.level);
+      forgedItem = forgedWithSlotLevel;
+      nextEquippedSlot = forgedWithSlotLevel;
+      nextInventory.unshift({ ...eq, level: archivedLevel });
+    } else {
+      nextInventory.unshift(forgedItem);
+    }
   } else {
     nextInventory.unshift(forgedItem);
   }
@@ -1166,94 +1215,241 @@ export function convertGearSetState(
   };
 }
 
+export type RelicAscendMode = 'auto' | 'relic_merge' | 'normal_fodder';
+
+export interface RelicAscendPreview {
+  eligible: boolean;
+  fromTier: 3 | 4;
+  toTier: 4 | 5;
+  // Route A: 3-in-1 S-Relic Merge (1 self + 2 same-tier unlocked S-Relics; each Ascend Core substitutes 1 S-Relic)
+  canRelicMerge: boolean;
+  relicMergeGoldCost: number;
+  relicMergeCrystalCost: number;
+  relicMergeFodderNeeded: number;
+  relicMergeCoresUsed: number;
+  relicMergeFoddersUsed: GearItemData[];
+  availableRelicFodders: GearItemData[];
+  availableCores: number;
+  relicMergeReason?: string;
+  // Route B: Double Normal Fodder (1 self + 4 same-slot same-tier unlocked normal pieces) + Materials
+  canNormalFodder: boolean;
+  normalFodderGoldCost: number;
+  normalFodderCrystalCost: number;
+  normalFodderNeeded: number;
+  availableNormalFodders: GearItemData[];
+  normalFodderReason?: string;
+}
+
+export function getRelicAscendPreview(
+  save: PersistentSave,
+  target: FlexibleGearTarget,
+): RelicAscendPreview | null {
+  const resolved = resolveGearTarget(save, target);
+  if (!resolved) return null;
+  const { piece, slot } = resolved;
+  if (!piece.relicId || (piece.tier !== 3 && piece.tier !== 4)) {
+    return null;
+  }
+
+  const fromTier: 3 | 4 = piece.tier;
+  const toTier: 4 | 5 = fromTier === 3 ? 4 : 5;
+  const pendingReforgeUid = save.pendingReforgePreview?.targetUid;
+  const isBlockedByReforge = Boolean(pendingReforgeUid && piece.uid === pendingReforgeUid);
+
+  const equippedSetCounts = computeEquippedSetCounts(save.equipped);
+
+  // Route A: Same-slot same-tier unlocked S-Relic fodders (prefer exact same relicId first, then other same-slot S-Relic)
+  const availableRelicFodders = save.inventory
+    .filter(
+      (it) =>
+        it.uid !== piece.uid &&
+        it.uid !== pendingReforgeUid &&
+        !it.locked &&
+        Boolean(it.relicId) &&
+        it.slot === slot &&
+        it.tier === fromTier,
+    )
+    .sort((a, b) => {
+      const aSameRelic = a.relicId === piece.relicId ? 0 : 1;
+      const bSameRelic = b.relicId === piece.relicId ? 0 : 1;
+      if (aSameRelic !== bSameRelic) return aSameRelic - bSameRelic;
+      return a.level - b.level;
+    });
+
+  const availableCores = Math.max(0, Math.floor(save.relicAscendCores ?? 0));
+  const relicMergeFodderNeeded = RELIC_ASCEND_RELIC_MERGE_FODDER_COUNT;
+  const relicMergeGoldCost =
+    fromTier === 3 ? RELIC_ASCEND_T3_MERGE_GOLD_COST : RELIC_ASCEND_T4_MERGE_GOLD_COST;
+  const relicMergeCrystalCost =
+    fromTier === 3 ? RELIC_ASCEND_T3_MERGE_CRYSTAL_COST : RELIC_ASCEND_T4_MERGE_CRYSTAL_COST;
+
+  // Use unlocked S-Relic fodders first when player has 2+, or substitute with Ascend Cores
+  const relicFoddersToUseCount = Math.min(availableRelicFodders.length, relicMergeFodderNeeded);
+  const coresNeeded = Math.max(0, relicMergeFodderNeeded - relicFoddersToUseCount);
+  const hasEnoughRelicOrCores =
+    relicFoddersToUseCount + Math.min(availableCores, coresNeeded) >= relicMergeFodderNeeded;
+  const relicMergeCoresUsed = hasEnoughRelicOrCores ? coresNeeded : 0;
+  const relicMergeFoddersUsed = hasEnoughRelicOrCores
+    ? availableRelicFodders.slice(0, relicFoddersToUseCount)
+    : [];
+
+  let relicMergeReason: string | undefined;
+  if (isBlockedByReforge) {
+    relicMergeReason = '请先确认或保留当前洗练预览';
+  } else if (!hasEnoughRelicOrCores) {
+    relicMergeReason = `需 ${relicMergeFodderNeeded} 件同部位未锁定T${fromTier}神装（每枚星核可抵1件，当前神装 ${availableRelicFodders.length} + 星核 ${availableCores}）`;
+  } else if (save.gold < relicMergeGoldCost || save.crystals < relicMergeCrystalCost) {
+    relicMergeReason = `材料不足（需 ${relicMergeGoldCost} 金币 + ${relicMergeCrystalCost} 晶石）`;
+  }
+
+  // Route B: Double normal same-slot fodders (4 pieces) + gold & crystals
+  const availableNormalFodders = sortBagFodderCandidates(
+    save.inventory.filter(
+      (it) =>
+        it.uid !== piece.uid &&
+        it.uid !== pendingReforgeUid &&
+        !it.locked &&
+        !it.relicId &&
+        it.slot === slot &&
+        it.tier === fromTier,
+    ),
+    equippedSetCounts,
+  );
+  const normalFodderNeeded = RELIC_ASCEND_NORMAL_FODDER_COUNT;
+  const normalFodderGoldCost =
+    fromTier === 3 ? RELIC_ASCEND_T3_NORMAL_GOLD_COST : RELIC_ASCEND_T4_NORMAL_GOLD_COST;
+  const normalFodderCrystalCost =
+    fromTier === 3 ? RELIC_ASCEND_T3_NORMAL_CRYSTAL_COST : RELIC_ASCEND_T4_NORMAL_CRYSTAL_COST;
+
+  let normalFodderReason: string | undefined;
+  if (isBlockedByReforge) {
+    normalFodderReason = '请先确认或保留当前洗练预览';
+  } else if (availableNormalFodders.length < normalFodderNeeded) {
+    normalFodderReason = `需 ${normalFodderNeeded} 件同部位未锁定T${fromTier}普通装备（当前 ${availableNormalFodders.length}/${normalFodderNeeded}）`;
+  } else if (save.gold < normalFodderGoldCost || save.crystals < normalFodderCrystalCost) {
+    normalFodderReason = `材料不足（需 ${normalFodderGoldCost} 金币 + ${normalFodderCrystalCost} 晶石）`;
+  }
+
+  return {
+    eligible: true,
+    fromTier,
+    toTier,
+    canRelicMerge: !relicMergeReason,
+    relicMergeGoldCost,
+    relicMergeCrystalCost,
+    relicMergeFodderNeeded,
+    relicMergeCoresUsed,
+    relicMergeFoddersUsed,
+    availableRelicFodders,
+    availableCores,
+    relicMergeReason,
+    canNormalFodder: !normalFodderReason,
+    normalFodderGoldCost,
+    normalFodderCrystalCost,
+    normalFodderNeeded,
+    availableNormalFodders,
+    normalFodderReason,
+  };
+}
+
 export function ascendRelicGearState(
   save: PersistentSave,
   target: FlexibleGearTarget,
+  mode: RelicAscendMode = 'auto',
 ): {
   ok: boolean;
   updated: GearItemData | null;
   consumedCore: boolean;
+  consumedCoresCount: number;
   consumedDuplicateUid: string | null;
+  consumedFodderUids: string[];
+  goldSpent: number;
+  crystalsSpent: number;
+  methodUsed: 'relic_merge' | 'normal_fodder' | null;
   label: string;
   nextSave: PersistentSave;
 } {
+  const fail = (label: string) => ({
+    ok: false,
+    updated: null,
+    consumedCore: false,
+    consumedCoresCount: 0,
+    consumedDuplicateUid: null,
+    consumedFodderUids: [],
+    goldSpent: 0,
+    crystalsSpent: 0,
+    methodUsed: null as 'relic_merge' | 'normal_fodder' | null,
+    label,
+    nextSave: save,
+  });
+
   const resolved = resolveGearTarget(save, target);
   if (!resolved) {
-    return {
-      ok: false,
-      updated: null,
-      consumedCore: false,
-      consumedDuplicateUid: null,
-      label: '未找到目标传世神装',
-      nextSave: save,
-    };
+    return fail('未找到目标传世神装');
   }
 
   const { location, slot, piece } = resolved;
-  if (!piece.relicId || piece.tier !== 4) {
-    return {
-      ok: false,
-      updated: null,
-      consumedCore: false,
-      consumedDuplicateUid: null,
-      label: '仅传说阶(T4)传世神装可升阶至神话阶(T5)',
-      nextSave: save,
-    };
+  if (!piece.relicId || (piece.tier !== 3 && piece.tier !== 4)) {
+    return fail('仅史诗阶(T3)或传说阶(T4)传世神装可升阶');
   }
 
-  const pendingReforgeUid = save.pendingReforgePreview?.targetUid;
-  if (pendingReforgeUid && piece.uid === pendingReforgeUid) {
-    return {
-      ok: false,
-      updated: null,
-      consumedCore: false,
-      consumedDuplicateUid: null,
-      label: '请先确认或保留当前词条洗练预览后再升阶',
-      nextSave: save,
-    };
+  const preview = getRelicAscendPreview(save, target);
+  if (!preview) {
+    return fail('当前神装无法升阶');
   }
-  const curCores = Math.max(0, Math.floor(save.relicAscendCores ?? 0));
-  let consumedCore = false;
-  let consumedDuplicate: GearItemData | null = null;
 
-  if (curCores >= 1) {
-    consumedCore = true;
-  } else {
-    const duplicateCandidates = save.inventory
-      .filter(
-        (it) =>
-          it.uid !== piece.uid &&
-          it.uid !== pendingReforgeUid &&
-          !it.locked &&
-          it.relicId === piece.relicId &&
-          it.tier === 4,
-      )
-      .sort((a, b) => a.level - b.level);
-    if (duplicateCandidates.length === 0) {
-      return {
-        ok: false,
-        updated: null,
-        consumedCore: false,
-        consumedDuplicateUid: null,
-        label: '需消耗 1 枚神装升阶星核 或 1 件未锁定的同名传说阶神装',
-        nextSave: save,
-      };
+  let chosenMode: 'relic_merge' | 'normal_fodder' | null = null;
+  if (mode === 'relic_merge') {
+    if (!preview.canRelicMerge) {
+      return fail(preview.relicMergeReason ?? '神装三合一材料不足');
     }
-    consumedDuplicate = duplicateCandidates[0]!;
+    chosenMode = 'relic_merge';
+  } else if (mode === 'normal_fodder') {
+    if (!preview.canNormalFodder) {
+      return fail(preview.normalFodderReason ?? '普通装备升阶材料不足');
+    }
+    chosenMode = 'normal_fodder';
+  } else {
+    if (preview.canRelicMerge) {
+      chosenMode = 'relic_merge';
+    } else if (preview.canNormalFodder) {
+      chosenMode = 'normal_fodder';
+    } else {
+      return fail(
+        `升阶条件不足：可【神装3合1(${preview.availableRelicFodders.length + preview.availableCores}/${preview.relicMergeFodderNeeded})】或【${preview.normalFodderNeeded}件同部位T${preview.fromTier}普装(${preview.availableNormalFodders.length}/${preview.normalFodderNeeded})+${preview.normalFodderGoldCost}金+${preview.normalFodderCrystalCost}晶石】`,
+      );
+    }
   }
 
-  const relicName = RELIC_GEAR_META[piece.relicId]?.name ?? '传世神装';
-  const nextLevel = Math.max(piece.level, consumedDuplicate?.level ?? 1);
-  const updated = enrichGearItemIfNeeded({
-    ...piece,
-    tier: 5,
-    level: nextLevel,
-    locked: true,
-  });
+  const goldSpent =
+    chosenMode === 'relic_merge' ? preview.relicMergeGoldCost : preview.normalFodderGoldCost;
+  const crystalsSpent =
+    chosenMode === 'relic_merge' ? preview.relicMergeCrystalCost : preview.normalFodderCrystalCost;
+  const consumedCoresCount = chosenMode === 'relic_merge' ? preview.relicMergeCoresUsed : 0;
+  const consumedFodders =
+    chosenMode === 'relic_merge'
+      ? preview.relicMergeFoddersUsed
+      : preview.availableNormalFodders.slice(0, preview.normalFodderNeeded);
+  const consumedFodderUids = consumedFodders.map((f) => f.uid);
+  const consumedSet = new Set(consumedFodderUids);
+  const consumedDuplicateUid =
+    chosenMode === 'relic_merge' ? (consumedFodders[0]?.uid ?? null) : null;
 
-  let nextInventory = save.inventory.filter((it) => it.uid !== consumedDuplicate?.uid);
+  const maxLevel = Math.max(piece.level, ...consumedFodders.map((f) => f.level));
+  const forgedRes = forgeUpgradedPieceWithRng(
+    slot,
+    preview.toTier,
+    maxLevel,
+    piece.relicId,
+    piece.setId ?? RELIC_GEAR_META[piece.relicId]?.defaultSetId,
+    true,
+    piece.affixes,
+    normalizeMetaRngState(save.metaRngState),
+  );
+  const updated = forgedRes.forgedItem;
+
+  let nextInventory = save.inventory.filter((it) => !consumedSet.has(it.uid));
   let nextEquipped = save.equipped;
-
   if (location === 'equipped') {
     nextEquipped = {
       ...save.equipped,
@@ -1263,15 +1459,29 @@ export function ascendRelicGearState(
     nextInventory = nextInventory.map((it) => (it.uid === piece.uid ? updated : it));
   }
 
+  const relicName = RELIC_GEAR_META[piece.relicId]?.name ?? '传世神装';
+  const tierLabel =
+    preview.toTier === 4
+      ? '传说阶 T4（解锁全部3条高阶副词条！）'
+      : '神话阶 T5（等级上限解锁至 Lv.80！）';
+
   return {
     ok: true,
     updated,
-    consumedCore,
-    consumedDuplicateUid: consumedDuplicate?.uid ?? null,
-    label: `【${relicName}】成功升阶至神话 T5（等级上限解锁至 Lv.80）！`,
+    consumedCore: consumedCoresCount > 0,
+    consumedCoresCount,
+    consumedDuplicateUid,
+    consumedFodderUids,
+    goldSpent,
+    crystalsSpent,
+    methodUsed: chosenMode,
+    label: `【${relicName}】成功升阶至${tierLabel}`,
     nextSave: {
       ...save,
-      relicAscendCores: consumedCore ? curCores - 1 : curCores,
+      metaRngState: forgedRes.nextRngState,
+      gold: save.gold - goldSpent,
+      crystals: save.crystals - crystalsSpent,
+      relicAscendCores: Math.max(0, (save.relicAscendCores ?? 0) - consumedCoresCount),
       equipped: nextEquipped,
       inventory: nextInventory,
     },
@@ -1336,8 +1546,9 @@ export function openTreasureChestState(
     gachaRngState: normalizeGachaRngState(save.gachaRngState, save.metaRngState),
     metaRngState: save.metaRngState,
   };
+  const unlockedSlots = getUnlockedGearSlots(save);
   const slotU = drawGachaRandom(gachaRngHolder);
-  const slot = ALL_GEAR_SLOTS[Math.floor(slotU * ALL_GEAR_SLOTS.length)] ?? 'staff';
+  const slot = unlockedSlots[Math.floor(slotU * unlockedSlots.length)] ?? 'staff';
 
   const tierU = drawGachaRandom(gachaRngHolder);
   const tier = rollChestGearTier(save.unlockedChapter, tierU);
@@ -1366,6 +1577,34 @@ export function openTreasureChestState(
   }
 
   const currentEq = save.equipped[slot];
+  if (!currentEq) {
+    const nextSave: PersistentSave = {
+      ...save,
+      gachaRngState: gachaRngHolder.gachaRngState,
+      dailyChestDayKey: nextDailyChestDayKey,
+      gold: save.gold + bonusSmeltGold,
+      crystals: save.crystals + bonusSmeltCrystals,
+      gems: save.gems - costGems,
+      equipped: {
+        ...save.equipped,
+        [slot]: dropped,
+      },
+      inventory: workingInventory,
+      discoveredCodexIds: Array.from(nextDiscovered),
+    };
+    return {
+      ok: true,
+      item: dropped,
+      costGems,
+      autoEquipped: true,
+      deltaStat: computePieceStat(dropped),
+      autoSmelted: bonusSmeltCrystals > 0,
+      smeltedReward:
+        bonusSmeltCrystals > 0 ? { gold: bonusSmeltGold, crystals: bonusSmeltCrystals } : undefined,
+      nextSave,
+    };
+  }
+
   const currentEqStat = computePieceStat(currentEq);
   const candidateAtSlotLevel: GearItemData = {
     ...dropped,
@@ -1456,10 +1695,11 @@ export function claimStarMilestoneState(
   }
 
   const pendingReforgeUid = save.pendingReforgePreview?.targetUid;
+  const unlockedSlots = getUnlockedGearSlots(save);
   let rng = normalizeMetaRngState(save.metaRngState);
   const slotDraw = drawMetaRandom(rng);
   rng = slotDraw.nextState;
-  const slot = ALL_GEAR_SLOTS[Math.floor(slotDraw.u * ALL_GEAR_SLOTS.length)] ?? 'staff';
+  const slot = unlockedSlots[Math.floor(slotDraw.u * unlockedSlots.length)] ?? 'staff';
 
   const seedDraw = drawMetaRandom(rng);
   rng = seedDraw.nextState;
@@ -1482,20 +1722,7 @@ export function claimStarMilestoneState(
   }
 
   const currentEq = save.equipped[slot];
-  const currentEqStat = computePieceStat(currentEq);
-  const candidateAtSlotLevel: GearItemData = {
-    ...dropped,
-    level: Math.max(1, Math.min(currentEq.level, GEAR_TIER_MAX_LEVEL[dropped.tier])),
-  };
-  const candidateStat = computePieceStat(candidateAtSlotLevel);
   const nextInventory = [...save.inventory];
-
-  const shouldAutoEquip =
-    candidateStat > currentEqStat &&
-    !currentEq.locked &&
-    !currentEq.relicId &&
-    currentEq.uid !== pendingReforgeUid &&
-    !(currentEq.tier >= 3 && Boolean(currentEq.setId));
 
   let bonusSmeltGold = 0;
   let bonusSmeltCrystals = 0;
@@ -1503,62 +1730,87 @@ export function claimStarMilestoneState(
   let autoEquipped = false;
   let nextEquipped = save.equipped;
 
-  if (shouldAutoEquip) {
-    const archivedLevel = Math.max(1, dropped.level + currentEq.level - candidateAtSlotLevel.level);
-    const archivedOld: GearItemData = { ...currentEq, level: archivedLevel };
+  if (!currentEq) {
+    nextEquipped = {
+      ...save.equipped,
+      [slot]: dropped,
+    };
+    finalItem = dropped;
+    autoEquipped = true;
+  } else {
+    const currentEqStat = computePieceStat(currentEq);
+    const candidateAtSlotLevel: GearItemData = {
+      ...dropped,
+      level: Math.max(1, Math.min(currentEq.level, GEAR_TIER_MAX_LEVEL[dropped.tier])),
+    };
+    const candidateStat = computePieceStat(candidateAtSlotLevel);
+    const shouldAutoEquip =
+      candidateStat > currentEqStat &&
+      !currentEq.locked &&
+      !currentEq.relicId &&
+      currentEq.uid !== pendingReforgeUid &&
+      !(currentEq.tier >= 3 && Boolean(currentEq.setId));
 
-    if (nextInventory.length >= MAX_INVENTORY_CAPACITY) {
-      if (!save.autoSmeltTier1WhenFull) {
-        return { ok: false, milestone: null, item: null, autoEquipped: false, nextSave: save };
-      }
-      const sacIdx = nextInventory.findIndex(
-        (it) => !it.locked && !it.relicId && it.uid !== pendingReforgeUid && it.tier === 1,
+    if (shouldAutoEquip) {
+      const archivedLevel = Math.max(
+        1,
+        dropped.level + currentEq.level - candidateAtSlotLevel.level,
       );
-      if (sacIdx >= 0) {
+      const archivedOld: GearItemData = { ...currentEq, level: archivedLevel };
+
+      if (nextInventory.length >= MAX_INVENTORY_CAPACITY) {
+        if (!save.autoSmeltTier1WhenFull) {
+          return { ok: false, milestone: null, item: null, autoEquipped: false, nextSave: save };
+        }
+        const sacIdx = nextInventory.findIndex(
+          (it) => !it.locked && !it.relicId && it.uid !== pendingReforgeUid && it.tier === 1,
+        );
+        if (sacIdx >= 0) {
+          const sacrificed = nextInventory.splice(sacIdx, 1)[0]!;
+          const rw = getGearSmeltReward(sacrificed);
+          bonusSmeltGold += rw.gold;
+          bonusSmeltCrystals += rw.crystals;
+          nextInventory.unshift(archivedOld);
+        } else if (
+          !archivedOld.locked &&
+          !archivedOld.relicId &&
+          archivedOld.uid !== pendingReforgeUid &&
+          archivedOld.tier === 1
+        ) {
+          const rw = getGearSmeltReward(archivedOld);
+          bonusSmeltGold += rw.gold;
+          bonusSmeltCrystals += rw.crystals;
+        } else {
+          return { ok: false, milestone: null, item: null, autoEquipped: false, nextSave: save };
+        }
+      } else {
+        nextInventory.unshift(archivedOld);
+      }
+
+      nextEquipped = {
+        ...save.equipped,
+        [slot]: candidateAtSlotLevel,
+      };
+      finalItem = candidateAtSlotLevel;
+      autoEquipped = true;
+    } else {
+      if (nextInventory.length >= MAX_INVENTORY_CAPACITY) {
+        if (!save.autoSmeltTier1WhenFull) {
+          return { ok: false, milestone: null, item: null, autoEquipped: false, nextSave: save };
+        }
+        const sacIdx = nextInventory.findIndex(
+          (it) => !it.locked && !it.relicId && it.uid !== pendingReforgeUid && it.tier === 1,
+        );
+        if (sacIdx < 0) {
+          return { ok: false, milestone: null, item: null, autoEquipped: false, nextSave: save };
+        }
         const sacrificed = nextInventory.splice(sacIdx, 1)[0]!;
         const rw = getGearSmeltReward(sacrificed);
         bonusSmeltGold += rw.gold;
         bonusSmeltCrystals += rw.crystals;
-        nextInventory.unshift(archivedOld);
-      } else if (
-        !archivedOld.locked &&
-        !archivedOld.relicId &&
-        archivedOld.uid !== pendingReforgeUid &&
-        archivedOld.tier === 1
-      ) {
-        const rw = getGearSmeltReward(archivedOld);
-        bonusSmeltGold += rw.gold;
-        bonusSmeltCrystals += rw.crystals;
-      } else {
-        return { ok: false, milestone: null, item: null, autoEquipped: false, nextSave: save };
       }
-    } else {
-      nextInventory.unshift(archivedOld);
+      nextInventory.unshift(dropped);
     }
-
-    nextEquipped = {
-      ...save.equipped,
-      [slot]: candidateAtSlotLevel,
-    };
-    finalItem = candidateAtSlotLevel;
-    autoEquipped = true;
-  } else {
-    if (nextInventory.length >= MAX_INVENTORY_CAPACITY) {
-      if (!save.autoSmeltTier1WhenFull) {
-        return { ok: false, milestone: null, item: null, autoEquipped: false, nextSave: save };
-      }
-      const sacIdx = nextInventory.findIndex(
-        (it) => !it.locked && !it.relicId && it.uid !== pendingReforgeUid && it.tier === 1,
-      );
-      if (sacIdx < 0) {
-        return { ok: false, milestone: null, item: null, autoEquipped: false, nextSave: save };
-      }
-      const sacrificed = nextInventory.splice(sacIdx, 1)[0]!;
-      const rw = getGearSmeltReward(sacrificed);
-      bonusSmeltGold += rw.gold;
-      bonusSmeltCrystals += rw.crystals;
-    }
-    nextInventory.unshift(dropped);
   }
 
   const nextSave: PersistentSave = {

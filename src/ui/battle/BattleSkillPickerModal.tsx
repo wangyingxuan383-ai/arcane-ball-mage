@@ -2,11 +2,24 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { soundDirector } from '../../audio/SoundDirector';
 import { SKILL_SCHOOL_META, SKILL_UPGRADES } from '../../core/catalog';
 import type {
+  BallKind,
   CombatPhase,
   SkillArchetype,
   SkillUpgradeDef,
 } from '../../core/contracts';
 import { renderEmojiSafeText } from '../emojiText';
+
+const BASE_CONVERTIBLE_SPECIAL_BALLS: ReadonlySet<BallKind> = new Set<BallKind>([
+  'lightning',
+  'fire',
+  'ice',
+  'laser_h',
+  'laser_v',
+  'split',
+  'drill',
+  'blackhole',
+  'sniper',
+]);
 
 const ARCHETYPE_THEME: Record<
   SkillArchetype,
@@ -62,6 +75,8 @@ export interface BattleSkillPickerModalProps {
   pendingLevelUps: number;
   runInstanceId: number;
   ownedSkills: Record<string, number>;
+  ballDeck?: readonly BallKind[];
+  ballTiers?: Partial<Record<BallKind, number>>;
   skillChoices: readonly SkillUpgradeDef[];
   onApplySkill: (skillId: string) => void;
   onInspectEntry: (entryId: string) => void;
@@ -72,6 +87,8 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
   pendingLevelUps,
   runInstanceId,
   ownedSkills,
+  ballDeck,
+  ballTiers,
   skillChoices,
   onApplySkill,
   onInspectEntry,
@@ -109,6 +126,8 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
     if (!skillPickerReady) return;
     onApplySkill(skillId);
   };
+
+  const hasNormalBallToConvert = ballDeck ? ballDeck.includes('normal') : true;
 
   return (
     <div
@@ -154,6 +173,17 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
           const curLv = ownedSkills[skill.id] ?? 0;
           const delayMs = 120 + idx * 70;
           const isAwakening = Boolean(skill.isAwakeningCombo);
+          const isConvertibleSpecial = Boolean(
+            !isAwakening &&
+              skill.ballGrant &&
+              BASE_CONVERTIBLE_SPECIAL_BALLS.has(skill.ballGrant),
+          );
+          const curBallTier =
+            isConvertibleSpecial && skill.ballGrant
+              ? (ballTiers?.[skill.ballGrant] ??
+                (ballDeck?.includes(skill.ballGrant) ? 1 : 0))
+              : 0;
+          const nextBallTier = Math.min(3, curBallTier + 1);
           const schoolMeta = skill.schoolTag
             ? SKILL_SCHOOL_META[skill.schoolTag]
             : null;
@@ -214,6 +244,23 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
                     🌟
                   </span>
                   <span className="sc-pill-stroke text-amber-100">觉醒合体!</span>
+                </span>
+              ) : isConvertibleSpecial ? (
+                <span
+                  data-testid={`skill-ball-tier-pill-${idx}`}
+                  className={`sc-pill-stroke mt-1 whitespace-nowrap rounded-full border border-[#120c22] px-1.5 py-0.5 text-[9.5px] ${
+                    curBallTier === 0
+                      ? 'bg-gradient-to-b from-[#f59e0b] to-[#d97706] text-white'
+                      : nextBallTier >= 3
+                        ? 'bg-gradient-to-b from-[#c084fc] to-[#7c3aed] text-amber-100'
+                        : 'bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white'
+                  }`}
+                >
+                  {curBallTier === 0
+                    ? hasNormalBallToConvert
+                      ? '🔄转化普球·Lv.1'
+                      : '✨解锁·Lv.1'
+                    : `⬆️Lv.${curBallTier}➔Lv.${nextBallTier}`}
                 </span>
               ) : (
                 <span
@@ -279,16 +326,24 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
               </span>
 
               <span className="sc-pill-stroke mt-1.5 max-w-[94%] truncate whitespace-nowrap rounded-full border border-emerald-950 bg-gradient-to-b from-[#34d399] to-[#059669] px-1.5 py-0.5 text-[10.5px] text-white shadow">
-                {renderEmojiSafeText(skill.deltaChip)}
+                {renderEmojiSafeText(
+                  isConvertibleSpecial && curBallTier >= 1
+                    ? `强化全系至 Lv.${nextBallTier}`
+                    : skill.deltaChip,
+                )}
               </span>
 
-              {skill.subChip && (
+              {(skill.subChip || (isConvertibleSpecial && curBallTier >= 1)) && (
                 <span
                   className={`mt-1 inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 px-1 text-center text-[9.5px] leading-tight font-bold break-keep ${
                     isAwakening ? 'text-amber-200' : 'text-slate-300'
                   }`}
                 >
-                  {renderEmojiSafeText(skill.subChip)}
+                  {renderEmojiSafeText(
+                    isConvertibleSpecial && curBallTier >= 1
+                      ? `${hasNormalBallToConvert ? '+转化1普球 · ' : ''}全系特效/光环升级`
+                      : (skill.subChip ?? ''),
+                  )}
                 </span>
               )}
             </div>

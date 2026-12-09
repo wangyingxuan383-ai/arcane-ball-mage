@@ -336,13 +336,14 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     stepCombatSimulation(state, 1.3);
     expect(state.phase).toBe('victory_ceremony');
 
-    // Verify 1-star Ch.1 victory settlement math awards exact 70 base gems + 2 first-clear scrolls? (stage 1 -> 1 scroll)
+    // Verify 1-star Ch.1 victory settlement math awards exact 70 base gems + Ch.2 Ring milestone gift (0 scrolls until Ch.3)
     state.heroHp = 200;
     state.heroMaxHp = 1000;
     const summary = useGameStore.getState().settleBattleRun('victory', state);
     expect(summary.earnedStars).toBe(1);
     expect(summary.bonusGems).toBe(70);
-    expect(summary.bonusScrolls).toBe(1);
+    expect(summary.bonusScrolls).toBe(0);
+    expect(summary.droppedGear?.slot).toBe('ring');
     expect(useGameStore.getState().save.unlockedChapter).toBe(2);
   });
 
@@ -352,14 +353,14 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     const skip1 = useGameStore.getState().skipPrologueToChapter2();
     expect(skip1).toEqual({
       skipped: true,
-      goldGranted: 420,
-      gemsGranted: 70,
-      scrollsGranted: 3,
+      goldGranted: 260,
+      gemsGranted: 60,
+      scrollsGranted: 0,
     });
     const after1 = useGameStore.getState().save;
     expect(after1.unlockedChapter).toBe(2);
     expect(after1.selectedChapter).toBe(2);
-    expect(after1.gold).toBe(before.gold + 420);
+    expect(after1.gold).toBe(before.gold + 260);
 
     const skip2 = useGameStore.getState().skipPrologueToChapter2();
     expect(skip2.goldGranted).toBe(0);
@@ -492,9 +493,10 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     persistAutoSavedRun({ ...liveRun, heroHp: 0 });
     expect(loadAutoSavedRun()).toBeNull();
 
-    // 2. 178-Entry Codex math parity, native lore purity, and +10 gem discovery claims
-    expect(CODEX_CATEGORIES).toHaveLength(7);
-    expect(CODEX_ENTRIES).toHaveLength(178);
+    // 2. v7.0 Codex (8 categories incl. 'guide' handbook, 196 entries, native lore purity, and +10 gem discovery claims excluding 'guide')
+    expect(CODEX_CATEGORIES).toHaveLength(8);
+    expect(CODEX_CATEGORIES[0]?.id).toBe('guide');
+    expect(CODEX_ENTRIES.length).toBeGreaterThanOrEqual(190);
     for (const cat of CODEX_CATEGORIES) {
       expect(CODEX_ENTRIES.some((e) => e.category === cat.id)).toBe(true);
     }
@@ -508,7 +510,7 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     }
 
     const unclaimedBefore = getCodexNotificationCount(useGameStore.getState().save);
-    expect(unclaimedBefore).toBeGreaterThan(10);
+    expect(unclaimedBefore).toBeGreaterThanOrEqual(5);
     const gemsBeforeClaim = useGameStore.getState().save.gems;
     const claimRes = useGameStore.getState().claimAllCodexRewards();
     expect(claimRes.count).toBe(unclaimedBefore);

@@ -15,11 +15,12 @@ import {
 import {
   CodexBookIcon,
   CoinIcon,
+  CrystalIcon,
   GemIcon,
   NextIcon,
   SettingsGearIcon,
-  TicketIcon,
 } from './GameIcons';
+import { AppUpdateCard } from './AppUpdateCard';
 import { JuicyButton } from './JuicyButton';
 
 export interface SettingsModalProps {
@@ -101,6 +102,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   const openCodex = useGameStore((s) => s.openCodex);
   const replayTutorial = useGameStore((s) => s.replayTutorial);
   const skipPrologueToChapter2 = useGameStore((s) => s.skipPrologueToChapter2);
+  const resetSaveToStarter = useGameStore((s) => s.resetSaveToStarter);
 
   const [exportedCode, setExportedCode] = useState('');
   const [exportFeedback, setExportFeedback] = useState('');
@@ -109,6 +111,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   const [importPreview, setImportPreview] = useState<
     Extract<SaveCodePreviewResult, { ok: true }> | null
   >(null);
+  const [confirmResetStep, setConfirmResetStep] = useState(false);
 
   const resetBackupUiState = useCallback(() => {
     setExportedCode('');
@@ -116,6 +119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
     setImportInput('');
     setImportError('');
     setImportPreview(null);
+    setConfirmResetStep(false);
   }, []);
 
   const handleClose = () => {
@@ -435,6 +439,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
         {/* Divider */}
         <div className="h-[2px] w-full rounded-full bg-[#131a30]" />
 
+        {/* App Update Checker & Android In-App APK Updater */}
+        <AppUpdateCard />
+
+        {/* Divider */}
+        <div className="h-[2px] w-full rounded-full bg-[#131a30]" />
+
         {/* Quick Actions Area */}
         <div className="flex flex-col gap-2">
           <JuicyButton
@@ -446,14 +456,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
               resetBackupUiState();
               closeSettings();
               onClose?.();
-              openCodex('rules');
+              openCodex('guide');
             }}
             className="w-full"
             faceClassName="px-3 whitespace-nowrap"
             labelClassName="text-sm whitespace-nowrap"
           >
             <CodexBookIcon size={18} />
-            <span>秘术图鉴</span>
+            <span>玩法指南与秘术图鉴</span>
           </JuicyButton>
 
           <JuicyButton
@@ -496,18 +506,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
               <span className="inline-flex items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-0.5 text-[11px]">
                 <span className="inline-flex items-center gap-0.5">
                   <CoinIcon size={12} />
-                  <span className="text-amber-200">+420</span>
+                  <span className="text-amber-200">+260</span>
                 </span>
                 <span className="inline-flex items-center gap-0.5">
                   <GemIcon size={12} />
-                  <span className="text-sky-200">+70</span>
+                  <span className="text-sky-200">+60</span>
                 </span>
                 <span className="inline-flex items-center gap-0.5">
-                  <TicketIcon size={12} />
-                  <span className="text-amber-100">+3</span>
+                  <CrystalIcon size={12} />
+                  <span className="text-fuchsia-200">+2</span>
                 </span>
               </span>
             </JuicyButton>
+          )}
+
+          {/* Double-Confirmed Reset Save to Pure Starter */}
+          {!confirmResetStep ? (
+            <JuicyButton
+              data-testid="btn-settings-reset-save"
+              variant="slate"
+              size="sm"
+              onClick={() => {
+                soundDirector.unlock();
+                soundDirector.playButtonDown();
+                setConfirmResetStep(true);
+              }}
+              className="min-h-[44px] w-full"
+              faceClassName="px-3 whitespace-nowrap"
+              labelClassName="text-xs text-rose-200 whitespace-nowrap"
+            >
+              <span className="sc-emoji">🔄</span>
+              <span>重开全新存档（清空本地进度）</span>
+            </JuicyButton>
+          ) : (
+            <div
+              data-testid="confirm-reset-save-box"
+              className="flex flex-col gap-2 rounded-2xl border-2 border-rose-500/80 bg-rose-950/70 p-2.5"
+            >
+              <p className="text-[11px] font-bold leading-snug text-rose-100">
+                ⚠️ 确认重置？将永久清空本地关卡、装备、法师、魔宠与战斗进度（建议先导出 ABM6- 存档码备份），回到纯净第 1 章开局。
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <JuicyButton
+                  data-testid="btn-cancel-reset-save"
+                  variant="slate"
+                  size="sm"
+                  onClick={() => {
+                    soundDirector.playButtonUp();
+                    setConfirmResetStep(false);
+                  }}
+                  className="min-h-[44px] w-full"
+                  faceClassName="px-2 whitespace-nowrap"
+                  labelClassName="text-xs whitespace-nowrap"
+                >
+                  <span>取消</span>
+                </JuicyButton>
+                <JuicyButton
+                  data-testid="btn-confirm-reset-save"
+                  variant="crimson"
+                  size="sm"
+                  onClick={() => {
+                    soundDirector.unlock();
+                    soundDirector.playButtonDown();
+                    resetSaveToStarter();
+                    resetBackupUiState();
+                    closeSettings();
+                    onClose?.();
+                  }}
+                  className="min-h-[44px] w-full"
+                  faceClassName="px-2 whitespace-nowrap"
+                  labelClassName="text-xs whitespace-nowrap"
+                >
+                  <span>确认重开新档</span>
+                </JuicyButton>
+              </div>
+            </div>
           )}
         </div>
 
@@ -517,7 +590,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           className="flex items-center justify-center pt-0.5"
         >
           <span className="sc-pill-stroke rounded-full border border-[#1a2442] bg-[#0b1021]/90 px-3 py-0.5 text-[10.5px] text-slate-300">
-            秘术弹珠法师 · v6.0
+            秘术弹珠法师 · v7.0
           </span>
         </div>
         </div>

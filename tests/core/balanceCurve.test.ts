@@ -116,6 +116,7 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
     useGameStore.setState((s) => ({
       save: {
         ...s.save,
+        unlockedChapter: 2,
         gold: 500_000,
         inventory: [],
       },
@@ -126,7 +127,7 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
     expect(upRes.ok).toBe(true);
     expect(upRes.newLevel).toBe(10);
     expect(upRes.stepsUpgraded).toBe(9);
-    expect(useGameStore.getState().save.equipped.staff.level).toBe(10);
+    expect(useGameStore.getState().save.equipped.staff?.level).toBe(10);
 
     const goldAfterCap = useGameStore.getState().save.gold;
     const cappedAttempt = useGameStore.getState().upgradeEquippedSlot('staff', 1);
@@ -137,9 +138,12 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
 
     // Cap every remaining equipped slot at its tier cap -> zero false red-dot notifications!
     for (const slot of ALL_SLOTS) {
+      if (!useGameStore.getState().save.equipped[slot]) continue;
       useGameStore.getState().upgradeEquippedSlot(slot, 99);
       const eq = useGameStore.getState().save.equipped[slot];
-      expect(eq.level).toBe(GEAR_TIER_MAX_LEVEL[eq.tier]);
+      if (eq) {
+        expect(eq.level).toBe(GEAR_TIER_MAX_LEVEL[eq.tier]);
+      }
     }
     const cappedSave = useGameStore.getState().save;
     expect(canAffordAnyGearUpgrade(cappedSave)).toBe(false);
@@ -168,6 +172,7 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
       const expSave = buildExpectedSaveAtChapter(ch, 'ember_pyromancer');
       for (const slot of ALL_SLOTS) {
         const piece = expSave.equipped[slot];
+        if (!piece) continue;
         expect(piece.level).toBeLessThanOrEqual(GEAR_TIER_MAX_LEVEL[piece.tier]);
       }
       const stats = computeHeroTotalStats(expSave);
@@ -177,8 +182,8 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
       prevHp = stats.maxHp;
     }
     const ch100Save = buildExpectedSaveAtChapter(100);
-    expect(ch100Save.equipped.boots.relicId).toBe('relic_boots_phantom');
-    expect(ch100Save.equipped.staff.tier).toBe(5);
+    expect(ch100Save.equipped.boots?.relicId).toBe('relic_boots_phantom');
+    expect(ch100Save.equipped.staff?.tier).toBe(5);
     expect(ch100Save.paragonLevel ?? 0).toBeGreaterThan(0);
   });
 
@@ -296,8 +301,8 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
     while (revRun.balls[0]?.active && revenant.hp === 5000) {
       stepCombatSimulation(revRun, 1 / 60);
     }
-    // Non-fire hit reduced by 35% (65 dmg) and guaranteed first ice freeze blocked by frostArmorActive!
-    expect(5000 - revenant.hp).toBe(65);
+    // Non-fire hit reduced by 35% (with starter T1 Staff +6% elemDmgBonus -> Math.round(100*1.06*0.65) = 69) and first freeze blocked!
+    expect(5000 - revenant.hp).toBe(69);
     expect(revenant.frozenTurns).toBe(0);
     expect(revenant.frostArmorActive).toBe(false);
 

@@ -3,6 +3,8 @@ import {
   type BoardPropKind,
   CHAPTERS_PER_REALM,
   type ChapterModifierId,
+  type DailyBountyBossId,
+  type DailyBountyTier,
   type DamageSourceKey,
   GEAR_TIER_MAX_LEVEL,
   type GearItemData,
@@ -25,6 +27,7 @@ import {
   RELIC_GEAR_META,
   computeEquippedSetCounts,
   computeMageBonusStats,
+  getDailyBountyById,
 } from './mageArsenalCatalog';
 
 export interface RealmConfig {
@@ -742,19 +745,19 @@ const CHAPTER_CURVE_ANCHORS: ReadonlyArray<{
   atk: number;
 }> = [
   { ch: 1, hp: 1.0, atk: 1.0 },
-  { ch: 2, hp: 5.0, atk: 2.35 },
-  { ch: 3, hp: 10.0, atk: 3.5 },
-  { ch: 4, hp: 16.5, atk: 4.8 },
-  { ch: 5, hp: 26.5, atk: 6.5 },
-  { ch: 8, hp: 53.0, atk: 9.3 },
-  { ch: 10, hp: 105.0, atk: 12.4 },
+  { ch: 2, hp: 3.6, atk: 1.85 },
+  { ch: 3, hp: 6.8, atk: 2.7 },
+  { ch: 4, hp: 11.0, atk: 3.55 },
+  { ch: 5, hp: 15.5, atk: 4.35 },
+  { ch: 8, hp: 45.0, atk: 8.4 },
+  { ch: 10, hp: 96.0, atk: 11.8 },
   { ch: 15, hp: 252.0, atk: 20.9 },
   { ch: 20, hp: 480.0, atk: 31.3 },
   { ch: 25, hp: 860.0, atk: 44.2 },
   { ch: 35, hp: 1540.0, atk: 62.2 },
   { ch: 50, hp: 2540.0, atk: 82.8 },
   { ch: 60, hp: 3960.0, atk: 95.0 },
-  { ch: 75, hp: 9650.0, atk: 123.0 },
+  { ch: 75, hp: 8200.0, atk: 118.0 },
   { ch: 100, hp: 11200.0, atk: 135.5 },
 ];
 
@@ -994,12 +997,12 @@ export const SKILL_SCHOOL_META: Record<
 };
 
 export const SKILL_UPGRADES: SkillUpgradeDef[] = [
-  // --- 9 基础特殊魔球 ---
+  // --- 9 基础特殊魔球（v7.0：优先转化1颗普通球提纯弹仓，重复抽取升阶Lv.1→Lv.3并激活全局光环） ---
   {
     id: 'ball_lightning',
     title: '闪电魔球',
-    deltaChip: '+1 连锁闪电球',
-    subChip: '弹跳3目标',
+    deltaChip: '转/升闪电球',
+    subChip: '链伤+链数↑·单王连劈',
     schoolTag: 'thunder',
     icon: '⚡',
     archetype: 'offense',
@@ -1008,8 +1011,8 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'ball_fire',
     title: '爆裂火球',
-    deltaChip: '+1 爆裂火球',
-    subChip: '3x3灼烧',
+    deltaChip: '转/升爆裂火',
+    subChip: '3×3灼烧·全队灼烧易伤',
     schoolTag: 'fire',
     icon: '🔥',
     archetype: 'offense',
@@ -1018,8 +1021,8 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'ball_ice',
     title: '冰封寒球',
-    deltaChip: '+1 冰封寒球',
-    subChip: '冻结停行动',
+    deltaChip: '转/升冰封球',
+    subChip: '冻结↑·全队碎冰增伤',
     schoolTag: 'frost',
     icon: '❄️',
     archetype: 'survival',
@@ -1028,8 +1031,8 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'ball_laser_h',
     title: '横扫激光',
-    deltaChip: '+1 横向激光',
-    subChip: '整排贯穿',
+    deltaChip: '转/升横激光',
+    subChip: '整排贯穿·高阶双波脉冲',
     schoolTag: 'thunder',
     icon: '💠',
     archetype: 'offense',
@@ -1038,8 +1041,8 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'ball_laser_v',
     title: '天罚光束',
-    deltaChip: '+1 纵向激光',
-    subChip: '整列贯穿',
+    deltaChip: '转/升纵激光',
+    subChip: '整列贯穿·高阶双波脉冲',
     schoolTag: 'thunder',
     icon: '🔷',
     archetype: 'offense',
@@ -1048,8 +1051,8 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'ball_split',
     title: '分裂魔球',
-    deltaChip: '+1 分裂魔球',
-    subChip: '撞怪分2球',
+    deltaChip: '转/升分裂球',
+    subChip: '子球倍率↑·高阶+1子球',
     schoolTag: 'split',
     icon: '🫧',
     archetype: 'speed_tech',
@@ -1058,8 +1061,8 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'ball_drill',
     title: '破盾钻头',
-    deltaChip: '+1 穿透钻头',
-    subChip: '无视正面盾',
+    deltaChip: '转/升穿透钻',
+    subChip: '破盾贯列·高额破韧增伤',
     schoolTag: 'pierce',
     icon: '🔩',
     archetype: 'speed_tech',
@@ -1068,8 +1071,8 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'ball_blackhole',
     title: '引力黑洞',
-    deltaChip: '+1 引力黑洞',
-    subChip: '大范围聚爆',
+    deltaChip: '转/升引力洞',
+    subChip: '聚爆倍率↑·范围引力牵引',
     schoolTag: 'split',
     icon: '🌀',
     archetype: 'mythic',
@@ -1078,8 +1081,8 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'ball_sniper',
     title: '追踪狙击',
-    deltaChip: '+1 追踪狙击',
-    subChip: '折返锁后排',
+    deltaChip: '转/升追踪狙',
+    subChip: '锁头暴击↑·斩首后排首领',
     schoolTag: 'pierce',
     icon: '🎯',
     archetype: 'speed_tech',
@@ -1216,42 +1219,42 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'arcane_power',
     title: '奥术增幅',
-    deltaChip: '+25% 伤害',
-    subChip: '全弹增伤',
+    deltaChip: '+16% 伤害',
+    subChip: '全弹乘区放大',
     schoolTag: 'fire',
     icon: '⚔️',
     archetype: 'offense',
-    atkMultAdd: 0.25,
+    atkMultAdd: 0.16,
   },
   {
     id: 'eagle_crit',
     title: '弱点洞悉',
-    deltaChip: '+15% 暴击率',
+    deltaChip: '+14% 暴击率',
     subChip: '双倍暴伤',
     schoolTag: 'pierce',
     icon: '💥',
     archetype: 'offense',
-    critAdd: 0.15,
+    critAdd: 0.14,
   },
   {
     id: 'ricochet_master',
     title: '折跃增压',
-    deltaChip: '+18% 墙反伤',
-    subChip: '越弹越痛',
+    deltaChip: '+12% 墙反伤',
+    subChip: '线性叠加最高2.2×',
     schoolTag: 'split',
     icon: '🔀',
     archetype: 'speed_tech',
-    wallBounceDmgAdd: 0.18,
+    wallBounceDmgAdd: 0.12,
   },
   {
     id: 'boss_slayer',
     title: '弑王威压',
-    deltaChip: '+35% 首领伤',
+    deltaChip: '+24% 首领伤',
     subChip: '专克巨兽',
     schoolTag: 'pierce',
     icon: '👑',
     archetype: 'offense',
-    bossDmgAdd: 0.35,
+    bossDmgAdd: 0.24,
   },
   {
     id: 'vampire_sigil',
@@ -1344,51 +1347,51 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'frost_polar_lance',
     title: '极地寒芒',
-    deltaChip: '+28%首领伤',
-    subChip: '全弹+12%伤害',
+    deltaChip: '+18%首领伤',
+    subChip: '全弹+8%伤害',
     schoolTag: 'frost',
     icon: '💠',
     archetype: 'offense',
-    bossDmgAdd: 0.28,
-    atkMultAdd: 0.12,
+    bossDmgAdd: 0.18,
+    atkMultAdd: 0.08,
   },
   {
     id: 'ember_multi_volley',
     title: '余烬齐射',
-    deltaChip: '火球+1·连发',
-    subChip: '补火球与普通球',
+    deltaChip: '火球升阶·连发',
+    subChip: '转化火球与连发球',
     schoolTag: 'fire',
     icon: '🔥',
     archetype: 'offense',
     ballGrant: 'fire',
     extraBalls: 1,
-    atkMultAdd: 0.08,
+    atkMultAdd: 0.06,
   },
   {
     id: 'ember_core_overload',
     title: '熔核爆燃',
-    deltaChip: '+32% 伤害',
-    subChip: '重炮火力增幅',
+    deltaChip: '+20% 伤害',
+    subChip: '重炮火力乘区',
     schoolTag: 'fire',
     icon: '🌋',
     archetype: 'mythic',
-    atkMultAdd: 0.32,
+    atkMultAdd: 0.2,
   },
   {
     id: 'ember_dragon_bane',
     title: '焚城破甲',
-    deltaChip: '+25%首领伤害',
+    deltaChip: '+18%首领伤害',
     subChip: '暴击率+8%',
     schoolTag: 'fire',
     icon: '☄️',
     archetype: 'offense',
-    bossDmgAdd: 0.25,
+    bossDmgAdd: 0.18,
     critAdd: 0.08,
   },
   {
     id: 'storm_chain_mana',
     title: '雷涌回能',
-    deltaChip: '闪电球·+2能量',
+    deltaChip: '闪电升阶·+2能',
     subChip: '击杀加速充能',
     schoolTag: 'thunder',
     icon: '⚡',
@@ -1399,40 +1402,40 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'storm_arc_overload',
     title: '磁暴超频',
-    deltaChip: '+18%伤·充能',
+    deltaChip: '+14%伤·充能',
     subChip: '击杀+3%能量',
     schoolTag: 'thunder',
     icon: '🌩️',
     archetype: 'offense',
-    atkMultAdd: 0.18,
+    atkMultAdd: 0.14,
     manaOnKillAdd: 3,
   },
   {
     id: 'storm_prism_ray',
     title: '棱光贯穿',
-    deltaChip: '横激光·墙反↑',
-    subChip: '墙反伤害+14%',
+    deltaChip: '横光升阶·墙反',
+    subChip: '墙反伤害+10%',
     schoolTag: 'thunder',
     icon: '🔷',
     archetype: 'speed_tech',
     ballGrant: 'laser_h',
-    wallBounceDmgAdd: 0.14,
+    wallBounceDmgAdd: 0.1,
   },
   {
     id: 'ricochet_wall_surge',
     title: '弹射狂潮',
-    deltaChip: '+26% 墙反伤',
+    deltaChip: '+16% 墙反伤',
     subChip: '额外+1连发球',
     schoolTag: 'split',
     icon: '🔀',
     archetype: 'speed_tech',
-    wallBounceDmgAdd: 0.26,
+    wallBounceDmgAdd: 0.16,
     extraBalls: 1,
   },
   {
     id: 'split_twin_clone',
     title: '镜像裂变',
-    deltaChip: '分裂球·+1连发',
+    deltaChip: '分裂升阶·连发',
     subChip: '高频连击铺场',
     schoolTag: 'split',
     icon: '🫧',
@@ -1443,40 +1446,40 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
   {
     id: 'gravity_singularity',
     title: '奇点掌控',
-    deltaChip: '黑洞·+15%伤',
+    deltaChip: '升黑洞+10%伤',
     subChip: '引力聚怪增伤',
     schoolTag: 'split',
     icon: '🌀',
     archetype: 'mythic',
     ballGrant: 'blackhole',
-    atkMultAdd: 0.15,
+    atkMultAdd: 0.1,
   },
   {
     id: 'backstab_execution',
     title: '暗影处决',
-    deltaChip: '+12%暴·墙反',
-    subChip: '墙反伤害+16%',
+    deltaChip: '+10%暴·墙反',
+    subChip: '墙反伤害+12%',
     schoolTag: 'pierce',
     icon: '🗡️',
     archetype: 'offense',
-    critAdd: 0.12,
-    wallBounceDmgAdd: 0.16,
+    critAdd: 0.1,
+    wallBounceDmgAdd: 0.12,
   },
   {
     id: 'twin_drill_lance',
     title: '双生破甲',
-    deltaChip: '钻头·+20%王',
+    deltaChip: '升钻头+16%王',
     subChip: '穿透重盾克首领',
     schoolTag: 'pierce',
     icon: '🔩',
     archetype: 'speed_tech',
     ballGrant: 'drill',
-    bossDmgAdd: 0.2,
+    bossDmgAdd: 0.16,
   },
   {
     id: 'hawk_sniper_mark',
     title: '鹰眼追猎',
-    deltaChip: '狙击·+10%暴',
+    deltaChip: '升狙击+10%暴',
     subChip: '折返锁杀后排',
     schoolTag: 'pierce',
     icon: '🎯',
@@ -1523,7 +1526,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     skillTitle: '极寒龙息',
     passiveChip: '冰冻率 +12%',
     activeChip: '每2回合吐息冰封前排',
-    unlockChapter: 1,
+    unlockChapter: 6,
     unlockGems: 0,
   },
   flame_fox: {
@@ -1534,7 +1537,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     skillTitle: '狐火天陨',
     passiveChip: '攻击 +14%',
     activeChip: '每2回合轰炸密集怪群',
-    unlockChapter: 3,
+    unlockChapter: 9,
     unlockGems: 180,
   },
   thunder_owl: {
@@ -1545,7 +1548,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     skillTitle: '天雷狙杀',
     passiveChip: '暴击+8% · 闪电+1',
     activeChip: '每2回合落雷劈后排射手',
-    unlockChapter: 6,
+    unlockChapter: 12,
     unlockGems: 260,
   },
   gold_slime: {
@@ -1556,7 +1559,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     skillTitle: '黄金圣佑',
     passiveChip: '金币+25% · 生命+8%',
     activeChip: '每2回合套15%生命金盾',
-    unlockChapter: 10,
+    unlockChapter: 16,
     unlockGems: 320,
   },
 };
@@ -1569,8 +1572,21 @@ export const ALL_PET_IDS: readonly PetId[] = [
 ];
 
 // ============================================================================
-// 6 部位 5 阶神话纸娃娃装备（史诗紫阶 Tier >= 3 解锁专属觉醒词条！）
+// 6 部位 5 阶神话纸娃娃装备（v7.0：6槽差异化主/副固有属性 + 史诗紫阶觉醒）
 // ============================================================================
+
+export interface GearSlotSecondaryBonus {
+  elemDmgBonus?: number;
+  critRate?: number;
+  critDmgBonus?: number;
+  wallBounce?: number;
+  bossBreak?: number;
+  armorReduction?: number;
+  ultCharge?: number;
+  starterMana?: number;
+  waveShield?: number;
+  extraTacticalSteps?: number;
+}
 
 export const GEAR_META: Record<
   GearSlotId,
@@ -1579,6 +1595,8 @@ export const GEAR_META: Record<
     iconPath: string;
     statType: 'atk' | 'hp';
     baseStat: number;
+    roleTag: string;
+    secondaryLabel: string;
     epicAwakenChip: string;
   }
 > = {
@@ -1586,14 +1604,18 @@ export const GEAR_META: Record<
     name: '秘术法杖',
     iconPath: '/assets/sprites/icon_weapon_staff.png',
     statType: 'atk',
-    baseStat: 18,
+    baseStat: 22,
+    roleTag: '攻击 · 元素增幅',
+    secondaryLabel: '元素特效伤',
     epicAwakenChip: '紫阶：开局+1闪电球',
   },
   robe: {
     name: '星辰法袍',
     iconPath: '/assets/sprites/icon_armor_robe.png',
     statType: 'hp',
-    baseStat: 160,
+    baseStat: 180,
+    roleTag: '生命 · 护甲减伤',
+    secondaryLabel: '全伤减免',
     epicAwakenChip: '紫阶：过波回血+6%',
   },
   ring: {
@@ -1601,6 +1623,8 @@ export const GEAR_META: Record<
     iconPath: '/assets/sprites/icon_acc_ring.png',
     statType: 'atk',
     baseStat: 12,
+    roleTag: '暴击 · 暴伤特化',
+    secondaryLabel: '暴击/暴伤',
     epicAwakenChip: '紫阶：暴击率+10%',
   },
   crown: {
@@ -1608,23 +1632,80 @@ export const GEAR_META: Record<
     iconPath: '/assets/sprites/icon_helm_crown.png',
     statType: 'hp',
     baseStat: 120,
+    roleTag: '生命 · 奥义充能',
+    secondaryLabel: '充能/初能',
     epicAwakenChip: '紫阶：开局能量40%',
   },
   bracer: {
     name: '符文护腕',
     iconPath: '/assets/sprites/icon_bracer_gloves.png',
     statType: 'atk',
-    baseStat: 10,
+    baseStat: 11,
+    roleTag: '墙反 · 破韧专精',
+    secondaryLabel: '墙反/削韧',
     epicAwakenChip: '紫阶：墙反伤害+20%',
   },
   boots: {
     name: '疾风魔靴',
     iconPath: '/assets/sprites/icon_boots.png',
     statType: 'hp',
-    baseStat: 100,
+    baseStat: 105,
+    roleTag: '护盾 · 战术机动',
+    secondaryLabel: '过波盾/步数',
     epicAwakenChip: '紫阶：开局弹珠+1',
   },
 };
+
+export function getGearSlotSecondaryBonus(
+  slot: GearSlotId,
+  tier: GearTier,
+): GearSlotSecondaryBonus {
+  const idx = Math.max(0, Math.min(4, tier - 1));
+  switch (slot) {
+    case 'staff':
+      return { elemDmgBonus: [0.06, 0.11, 0.16, 0.21, 0.26][idx]! };
+    case 'robe':
+      return { armorReduction: [0.04, 0.07, 0.1, 0.13, 0.16][idx]! };
+    case 'ring':
+      return {
+        critRate: [0.03, 0.05, 0.07, 0.09, 0.12][idx]!,
+        critDmgBonus: [0.1, 0.16, 0.22, 0.28, 0.35][idx]!,
+      };
+    case 'crown':
+      return {
+        ultCharge: [0.06, 0.1, 0.14, 0.19, 0.24][idx]!,
+        starterMana: [8, 12, 16, 20, 24][idx]!,
+      };
+    case 'bracer':
+      return {
+        wallBounce: [0.06, 0.1, 0.14, 0.19, 0.24][idx]!,
+        bossBreak: [0.08, 0.12, 0.16, 0.2, 0.24][idx]!,
+      };
+    case 'boots':
+      return {
+        waveShield: [0.04, 0.06, 0.09, 0.11, 0.14][idx]!,
+        extraTacticalSteps: idx >= 2 ? 1 : 0,
+      };
+  }
+}
+
+export function formatGearSlotSecondaryChip(slot: GearSlotId, tier: GearTier): string {
+  const b = getGearSlotSecondaryBonus(slot, tier);
+  switch (slot) {
+    case 'staff':
+      return `✨元素特效 +${Math.round((b.elemDmgBonus ?? 0) * 100)}%`;
+    case 'robe':
+      return `🛡️护甲减伤 ${Math.round((b.armorReduction ?? 0) * 100)}%`;
+    case 'ring':
+      return `💥暴击+${Math.round((b.critRate ?? 0) * 100)}% · 暴伤+${Math.round((b.critDmgBonus ?? 0) * 100)}%`;
+    case 'crown':
+      return `🔋充能+${Math.round((b.ultCharge ?? 0) * 100)}% · 初能+${b.starterMana ?? 0}%`;
+    case 'bracer':
+      return `🔀墙反+${Math.round((b.wallBounce ?? 0) * 100)}% · 削韧+${Math.round((b.bossBreak ?? 0) * 100)}%`;
+    case 'boots':
+      return `🥾过波盾+${Math.round((b.waveShield ?? 0) * 100)}%${(b.extraTacticalSteps ?? 0) > 0 ? ' · 步数+1' : ''}`;
+  }
+}
 
 export const TIER_META: Record<GearTier, { name: string; mult: number; colorHex: string }> = {
   1: { name: '优秀', mult: 1.0, colorHex: '#22c55e' },
@@ -1755,8 +1836,8 @@ export const STAR_MILESTONES: readonly StarMilestoneDef[] = [
   { starsRequired: 300, rewardGems: 2000, rewardCrystals: 180, guaranteedGearTier: 5 },
 ];
 
-const BASE_NAKED_HERO_ATK = 60;
-const BASE_NAKED_HERO_HP = 620;
+const BASE_NAKED_HERO_ATK = 78;
+const BASE_NAKED_HERO_HP = 820;
 const GEAR_SLOTS: GearSlotId[] = ['staff', 'robe', 'ring', 'crown', 'bracer', 'boots'];
 
 export function getGearDisplayName(item: GearItemData): string {
@@ -1779,7 +1860,14 @@ export function computePieceStat(item: GearItemData): number {
   const tierMeta = TIER_META[item.tier] ?? TIER_META[1];
   const safeLevel = Math.max(1, item.level);
   const levelMult = 1 + (safeLevel - 1) * 0.15;
-  const relicMult = item.relicId ? 1.25 : 1.0;
+  // v7.0: S-Relics start at T3 (1.10x) and grow to 1.20x (T4) / 1.28x (T5) via normal gear ascension
+  const relicMult = !item.relicId
+    ? 1.0
+    : item.tier >= 5
+      ? 1.28
+      : item.tier === 4
+        ? 1.2
+        : 1.1;
   return Math.round(meta.baseStat * tierMeta.mult * levelMult * relicMult);
 }
 
@@ -1790,7 +1878,7 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
   let bonusHpPct = 0;
 
   for (const slot of GEAR_SLOTS) {
-    const piece = save.equipped[slot];
+    const piece = save.equipped?.[slot];
     if (!piece) continue;
     const stat = computePieceStat(piece);
     if (GEAR_META[slot].statType === 'atk') {
@@ -1816,13 +1904,16 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
     maxHp += mageBonus.hp;
   }
 
-  // 6件套装备套装 2件共鸣面板加成
-  const setCounts = computeEquippedSetCounts(save.equipped);
+  // 8大装备套装 2件共鸣面板加成
+  const setCounts = computeEquippedSetCounts(save.equipped ?? {});
   if (setCounts.inferno_core >= 2) {
     bonusAtkPct += 0.08;
   }
   if (setCounts.frost_soul >= 2) {
     bonusHpPct += 0.1;
+  }
+  if (setCounts.verdant_pact >= 2) {
+    bonusHpPct += 0.12;
   }
 
   if (bonusAtkPct > 0) {
@@ -1832,21 +1923,24 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
     maxHp = Math.round(maxHp * (1 + bonusHpPct));
   }
 
-  // 随身出战魔宠被动加成（Lv.1 冰晶幼龙保持 1.0x 基准；显式 null 时为 1.0x，等级上限 MAX_PET_LEVEL=15）
-  if (save.activePetId !== null) {
-    const activePet = save.activePetId ?? 'ice_dragon';
-    const petLv = Math.max(1, Math.min(MAX_PET_LEVEL, save.unlockedPets?.[activePet] ?? 1));
-    const petLevelScale = 1 + (petLv - 1) * 0.03;
+  // 随身出战魔宠被动加成（未解锁或 activePetId 为 null 时为 1.0x，等级上限 MAX_PET_LEVEL=15）
+  if (save.activePetId !== null && save.activePetId !== undefined) {
+    const activePet = save.activePetId;
+    const ownedLv = save.unlockedPets?.[activePet] ?? 0;
+    if (ownedLv >= 1) {
+      const petLv = Math.max(1, Math.min(MAX_PET_LEVEL, ownedLv));
+      const petLevelScale = 1 + (petLv - 1) * 0.03;
 
-    if (activePet === 'flame_fox') {
-      atk = Math.round(atk * (1.14 * petLevelScale));
-      maxHp = Math.round(maxHp * petLevelScale);
-    } else if (activePet === 'gold_slime') {
-      atk = Math.round(atk * petLevelScale);
-      maxHp = Math.round(maxHp * (1.08 * petLevelScale));
-    } else {
-      atk = Math.round(atk * petLevelScale);
-      maxHp = Math.round(maxHp * petLevelScale);
+      if (activePet === 'flame_fox') {
+        atk = Math.round(atk * (1.14 * petLevelScale));
+        maxHp = Math.round(maxHp * petLevelScale);
+      } else if (activePet === 'gold_slime') {
+        atk = Math.round(atk * petLevelScale);
+        maxHp = Math.round(maxHp * (1.08 * petLevelScale));
+      } else {
+        atk = Math.round(atk * petLevelScale);
+        maxHp = Math.round(maxHp * petLevelScale);
+      }
     }
   }
 
@@ -1859,4 +1953,142 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
   }
 
   return { atk: Math.round(atk), maxHp: Math.round(maxHp) };
+}
+
+export function computeHeroCombatPower(save: PersistentSave): number {
+  const { atk, maxHp } = computeHeroTotalStats(save);
+  const activeMageId = save.activeMageId ?? 'arcane_apprentice';
+  const mageStars = save.mages?.[activeMageId]?.stars ?? 1;
+  const relicCount = GEAR_SLOTS.reduce(
+    (acc, slot) => acc + (save.equipped?.[slot]?.relicId ? 1 : 0),
+    0,
+  );
+  const setCounts = computeEquippedSetCounts(save.equipped ?? {});
+  let activeSetBonus = 0;
+  for (const cnt of Object.values(setCounts)) {
+    if (cnt >= 4) activeSetBonus += 0.14;
+    else if (cnt >= 2) activeSetBonus += 0.06;
+  }
+  const starMult = 1 + (mageStars - 1) * 0.08;
+  const relicMult = 1 + relicCount * 0.07;
+  return Math.max(
+    100,
+    Math.round((atk * 6.5 + maxHp * 0.45) * starMult * relicMult * (1 + activeSetBonus)),
+  );
+}
+
+const EXPECTED_POWER_ANCHORS: ReadonlyArray<readonly [number, number]> = [
+  [1, 1100],
+  [6, 2800],
+  [10, 4800],
+  [20, 10500],
+  [35, 20000],
+  [50, 31000],
+  [75, 50000],
+  [100, 70000],
+];
+
+export function getExpectedChapterCombatPower(chapterId: number): number {
+  const ch = Math.max(1, Math.min(TOTAL_CAMPAIGN_CHAPTERS, Math.floor(chapterId || 1)));
+  if (ch <= EXPECTED_POWER_ANCHORS[0]![0]) return EXPECTED_POWER_ANCHORS[0]![1];
+  for (let i = 0; i < EXPECTED_POWER_ANCHORS.length - 1; i += 1) {
+    const [x0, y0] = EXPECTED_POWER_ANCHORS[i]!;
+    const [x1, y1] = EXPECTED_POWER_ANCHORS[i + 1]!;
+    if (ch <= x1) {
+      return Math.round(y0 + ((y1 - y0) * (ch - x0)) / Math.max(1, x1 - x0));
+    }
+  }
+  return EXPECTED_POWER_ANCHORS[EXPECTED_POWER_ANCHORS.length - 1]![1];
+}
+
+export interface DailyBountyDifficultyProfile {
+  tier: DailyBountyTier;
+  tierLabel: string;
+  anchorChapter: number;
+  heroPower: number;
+  expectedPower: number;
+  tierHpScale: number;
+  tierAtkScale: number;
+  powerHpMult: number;
+  powerAtkMult: number;
+  effectiveHpMult: number;
+  effectiveAtkMult: number;
+  estimatedBossHp: number;
+  estimatedBossAtk: number;
+  rewardScale: number;
+  scaledRewards: {
+    gold: number;
+    gems: number;
+    crystals: number;
+    astralEmbers: number;
+    mageShards: number;
+    ascendCores: number;
+  };
+}
+
+/**
+ * 每日元素霸主悬赏专属复合难度系数（仅作用于每日挑战，主线关卡绝不使用战力缩放）：
+ * 最终强度 = 档位固定高难基数 × 最高已解锁章节系数 × 玩家当前战力影响系数
+ */
+export function computeDailyBountyDifficultyProfile(
+  save: PersistentSave,
+  bountyId: DailyBountyBossId,
+  tier: DailyBountyTier,
+): DailyBountyDifficultyProfile {
+  const bounty = getDailyBountyById(bountyId);
+  const safeTier: DailyBountyTier = tier === 2 || tier === 3 || tier === 4 ? tier : 1;
+  const tierCfg = bounty.tierRewards[safeTier] ?? bounty.tierRewards[1];
+  const anchorChapter = Math.max(
+    1,
+    Math.min(TOTAL_CAMPAIGN_CHAPTERS, Math.floor(save.unlockedChapter || 1)),
+  );
+  const baseChapter = getChapterById(anchorChapter);
+  const baseHpMult = anchorChapter <= 1 ? 2.2 : baseChapter.hpMult;
+  const baseAtkMult = anchorChapter <= 1 ? 1.8 : baseChapter.atkMult;
+
+  const heroPower = computeHeroCombatPower(save);
+  const expectedPower = getExpectedChapterCombatPower(anchorChapter);
+  const powerRatio = heroPower / Math.max(1, expectedPower);
+  const powerHpMult = Number(
+    Math.max(1.0, Math.min(2.6, Math.pow(Math.max(0.8, powerRatio), 0.55))).toFixed(2),
+  );
+  const powerAtkMult = Number(
+    Math.max(1.0, Math.min(2.0, Math.pow(powerHpMult, 0.72))).toFixed(2),
+  );
+
+  const effectiveHpMult = Number((baseHpMult * tierCfg.hpScale * powerHpMult).toFixed(2));
+  const effectiveAtkMult = Number((baseAtkMult * tierCfg.atkScale * powerAtkMult).toFixed(2));
+
+  // Estimated final W5 boss HP/ATK for transparent lobby display
+  const estimatedBossHp = Math.round(125 * 1.225 * 100 * effectiveHpMult);
+  const estimatedBossAtk = Math.round(1000 * 0.36 * effectiveAtkMult);
+
+  const rewardScale = Number(
+    (1 + (powerHpMult - 1) * 0.55 + Math.floor(anchorChapter / 10) * 0.12).toFixed(2),
+  );
+
+  return {
+    tier: safeTier,
+    tierLabel: tierCfg.label,
+    anchorChapter,
+    heroPower,
+    expectedPower,
+    tierHpScale: tierCfg.hpScale,
+    tierAtkScale: tierCfg.atkScale,
+    powerHpMult,
+    powerAtkMult,
+    effectiveHpMult,
+    effectiveAtkMult,
+    estimatedBossHp,
+    estimatedBossAtk,
+    rewardScale,
+    scaledRewards: {
+      gold: Math.round(tierCfg.gold * rewardScale),
+      gems: Math.round(tierCfg.gems * (1 + (rewardScale - 1) * 0.4)),
+      crystals: Math.max(tierCfg.crystals, Math.round(tierCfg.crystals * rewardScale)),
+      astralEmbers: Math.max(tierCfg.astralEmbers, Math.round(tierCfg.astralEmbers * (1 + (rewardScale - 1) * 0.45))),
+      mageShards: tierCfg.mageShards,
+      ascendCores: tierCfg.ascendCores,
+    },
+  };
 }

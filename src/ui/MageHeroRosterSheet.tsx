@@ -9,7 +9,11 @@ import {
   computeMageBonusStats,
   computeMageLevelUpCost,
 } from '../core/mageArsenalCatalog';
-import { buildDefaultMagesRecord, useGameStore } from '../store/useGameStore';
+import {
+  buildDefaultMagesRecord,
+  isSummonTabUnlocked,
+  useGameStore,
+} from '../store/useGameStore';
 import { CoinIcon, CrystalIcon, SoulShardIcon, Star3DIcon } from './GameIcons';
 import { JuicyButton } from './JuicyButton';
 import { renderEmojiSafeText } from './emojiText';
@@ -149,7 +153,7 @@ export const MageHeroRosterSheet: React.FC = () => {
   const [heroHopping, setHeroHopping] = useState(false);
   const [rosterToast, setRosterToast] = useState<string | null>(null);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
-  const isSummonUnlocked = save.unlockedChapter >= 3 || (save.totalSummons ?? 0) > 0;
+  const isSummonUnlocked = isSummonTabUnlocked(save);
 
   const hopTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);

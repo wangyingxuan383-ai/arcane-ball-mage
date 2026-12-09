@@ -182,10 +182,13 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     expect(marchBoss.bossStunnedTurns).toBe(1);
     expect(marchBoss.breakGauge).toBe(0);
 
-    // 3. 50% HP Phase-2 Enrage triggers once and executes Boss-specific Phase-2 pattern
+    // 3. 50% HP Phase-2 Enrage triggers once and purges player-helping freebie props (v7.0)
     const p2Run = createCombatRun(2, createStarterSave(), 'campaign', 4003);
     p2Run.critRate = 0;
-    p2Run.props = [];
+    p2Run.props = [
+      { id: 'freebie_keg', kind: 'powder_keg', col: 1, row: 4, hp: 1, maxHp: 1, turnsLeft: 5 },
+      { id: 'freebie_prism', kind: 'prism_bumper', col: 4, row: 4, hp: 1, maxHp: 1, turnsLeft: 5 },
+    ];
     const p2Boss = makeMonster({
       id: 'p2_mino',
       kind: 'boss_minotaur',
@@ -205,7 +208,8 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     stepUntilShootingEnds(p2Run);
     expect(p2Boss.phase2Triggered).toBe(true);
     expect(p2Run.events.some((e) => e.type === 'boss_phase2_enrage')).toBe(true);
-    expect(p2Run.props.filter((p) => p.kind === 'powder_keg').length).toBeGreaterThanOrEqual(2);
+    expect(p2Run.props.filter((p) => p.kind === 'powder_keg')).toHaveLength(0);
+    expect(p2Run.props.filter((p) => p.kind === 'prism_bumper')).toHaveLength(0);
   });
 
   it('guarantees crowded 2x2 Boss spawn across Stage 5 (12w) & Stage 10 (15w), non-overlapping Boss recoil, unique IDs after JSON round-trip, and climax ceremonies', () => {
@@ -320,9 +324,9 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
   });
 
   it('maintains 1:1 computeIncomingThreat parity across Boss slam dodge, Clutch Health Gate, defeat_climax, and relic_robe_astral', () => {
-    // 1. Boss slam dodge vs hit parity
+    // 1. Boss 3-column slam dodge (25% shockwave splash) vs direct hit parity (v7.0)
     const slamRun = createCombatRun(1, createStarterSave(), 'campaign', 4101);
-    slamRun.heroX = BOARD.left + 0.5 * BOARD.tileSize; // Col 0 (outside [2, 3])
+    slamRun.heroX = BOARD.left + 0.5 * BOARD.tileSize; // Col 0 (outside [2, 3, 4])
     slamRun.monsters = [
       makeMonster({
         id: 'm_mini',
@@ -333,13 +337,17 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
         gridW: 2,
         gridH: 2,
         actionCd: 1,
-        actionPeriod: 2,
-        bossSlamCols: [2, 3],
+        actionPeriod: 1,
+        bossSlamCols: [2, 3, 4],
       }),
     ];
-    expect(computeIncomingThreat(slamRun).totalIncomingDamage).toBe(0);
+    const dodgedThreat = computeIncomingThreat(slamRun).totalIncomingDamage;
     slamRun.heroX = BOARD.left + 2.5 * BOARD.tileSize;
-    expect(computeIncomingThreat(slamRun).totalIncomingDamage).toBeGreaterThan(0);
+    const directThreat = computeIncomingThreat(slamRun).totalIncomingDamage;
+    expect(directThreat).toBeGreaterThan(0);
+    // Allow ±1 rounding delta due to starter T1 Robe 4% armor mitigation applied after 25% splash scaling
+    expect(Math.abs(dodgedThreat - Math.max(1, Math.round(directThreat * 0.25)))).toBeLessThanOrEqual(1);
+    expect(dodgedThreat).toBeLessThan(directThreat);
 
     // 2. Single-charge Clutch Gate saves first >=50% HP lethal hit at 50 HP, kills on second hit in same turn
     const gateRun = createCombatRun(1, createStarterSave(), 'campaign', 4102);
@@ -354,8 +362,9 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     ];
     const twoBatThreat = computeIncomingThreat(gateRun);
     expect(twoBatThreat.imminentBreachIds).toEqual(['b1', 'b2']);
-    expect(twoBatThreat.totalIncomingDamage).toBe(1414);
-    expect(twoBatThreat.afterShieldHpLoss).toBe(1414);
+    // v7.0: starter T1 Robe 4% armor mitigation reduces 2 * 707 = 1414 -> 2 * Math.round(707 * 0.96) = 1358; heroHp=600 -> exact simulated HP loss = 600
+    expect(twoBatThreat.totalIncomingDamage).toBe(1358);
+    expect(twoBatThreat.afterShieldHpLoss).toBe(600);
     expect(twoBatThreat.isLethal).toBe(true);
 
     // Non-lethal 2-bat run verifies strict 1:1 parity: actualLoss === threat.afterShieldHpLoss
@@ -524,7 +533,8 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     while (revFire.balls[0]?.active && revenant.hp === 5000) {
       stepCombatSimulation(revFire, 1 / 60);
     }
-    expect(5000 - revenant.hp).toBe(200);
+    // v7.0: Starter T1 Staff +6% elemDmgBonus on fire ball -> Math.round(100 * 1.06 * 2.0) = 212
+    expect(5000 - revenant.hp).toBe(212);
     expect(revenant.frostArmorActive).toBe(false);
 
     // 3. thorn_treant: heals 10% missing HP unburned; fire/burn blocks self-heal AND deals 1.6x fire-vulnerability dmg
@@ -554,7 +564,8 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     while (treantHealRun.balls[0]?.active && treant.hp === 1500) {
       stepCombatSimulation(treantHealRun, 1 / 60);
     }
-    expect(1500 - treant.hp).toBe(160); // 1.6x fire vulnerability!
+    // v7.0: starter T1 Staff +6% elemDmgBonus scales fire ball 1.6x treant vulnerability -> Math.round(100 * 1.06 * 1.6) = 170
+    expect(1500 - treant.hp).toBe(170); // 1.6x fire vulnerability!
     expect(treant.burnTurns).toBe(2);
     const hpBeforeBurnTurn = treant.hp;
     recallVolleyEarly(treantHealRun);
@@ -599,7 +610,8 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
       stepCombatSimulation(sirenRun, 1 / 60);
     }
     expect(guard.divineShield).toBe(false);
-    expect(hpBeforeLightning - guard.hp).toBe(150); // 1.5x lightning shield-strip!
+    // v7.0: starter T1 Staff +6% elemDmgBonus scales 1.5x lightning shield-strip -> Math.round(100 * 1.06 * 1.5) = 159
+    expect(hpBeforeLightning - guard.hp).toBe(159); // 1.5x lightning shield-strip!
 
     // 5. sand_scarab: spawns 1 minion at 35% HP on non-explosive death
     const scarabRun = createCombatRun(8, save, 'campaign', 4214);
@@ -1009,8 +1021,8 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     while (blizAutoRun.balls[0]?.active && blizAutomaton.hp === 3000) {
       stepCombatSimulation(blizAutoRun, 1 / 60);
     }
-    // blizzard v6 +28% combo chain (84) + exactly ONE overload arc (115) = 199 (not 314 from double-firing!)
-    expect(3000 - blizNeighbor.hp).toBe(199);
+    // v7.0: starter T1 Staff +6% elemDmgBonus scales blizzard combo chain (Math.round(100*1.06*0.84)=89) + ONE overload arc (115) = 204
+    expect(3000 - blizNeighbor.hp).toBe(204);
 
     // V5-BUG-04: sand_scarab AoE suppression (fire direct & splash suppress minion spawn)
     const scarabFireRun = createCombatRun(8, save, 'campaign', 5505);
@@ -1075,7 +1087,8 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     recallVolleyEarly(cultistRun);
     stepToNextInteractivePhase(cultistRun);
     expect(cultistRun.heroHp).toBe(1000);
-    expect(cultistRun.heroShield).toBe(100);
+    // v7.0: starter T1 Robe 4% armor mitigation reduces 150 dmg -> 144, leaving 250 - 144 = 106 shield
+    expect(cultistRun.heroShield).toBe(106);
     expect(cultist.hp).toBe(600); // Shield blocked vampiric heal!
 
     // Next armed turn with 0 shield -> cultist heals +150 (15% of 1000) upon orb impact!
@@ -1084,7 +1097,8 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     fireVolley(cultistRun, { x: -0.92, y: -0.39 });
     recallVolleyEarly(cultistRun);
     stepToNextInteractivePhase(cultistRun);
-    expect(cultistRun.heroHp).toBe(850);
+    // v7.0: starter T1 Robe 4% armor mitigation reduces 150 dmg -> 144, leaving 1000 - 144 = 856 HP
+    expect(cultistRun.heroHp).toBe(856);
     expect(cultist.hp).toBe(750);
 
     // V5-BUG-10: Blink avoids spike_grate & portal_in and emits monster_blinked before footprint resolution

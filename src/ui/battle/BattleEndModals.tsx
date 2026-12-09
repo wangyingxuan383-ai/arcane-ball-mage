@@ -13,7 +13,12 @@ import {
   TOTAL_CAMPAIGN_CHAPTERS,
 } from '../../core/contracts';
 import { MAGE_HERO_META } from '../../core/mageArsenalCatalog';
-import { type SettlementSummary, useGameStore } from '../../store/useGameStore';
+import {
+  type SettlementSummary,
+  isMagesTabUnlocked,
+  isTalentsTabUnlocked,
+  useGameStore,
+} from '../../store/useGameStore';
 import { renderEmojiSafeText } from '../emojiText';
 import {
   CoinIcon,
@@ -26,6 +31,16 @@ import {
 } from '../GameIcons';
 import { JuicyButton } from '../JuicyButton';
 import { DamageBreakdownPanel } from './BattlePauseAndDrawer';
+
+const CHAPTER_FIRST_CLEAR_UNLOCK_HINTS: Record<number, string> = {
+  1: '✨ 新功能解锁：装备金币强化 · 奥术魔戒槽位 · 每日秘宝金箱！',
+  2: '✨ 新功能解锁：法师殿堂 · 星界巡逻 · 贤者头冠槽位 · 词缀/精英战！',
+  3: '✨ 新功能解锁：星界祈愿圣坛（纯法师池+万象混合池）· 符文护腕 · 赠 5 张祈愿券！',
+  4: '✨ 新功能解锁：秘术天赋石板 · 疾风魔靴槽位！',
+  5: '✨ 新功能解锁：元素契约魔宠（赠冰晶幼龙 Lv.1）· 魔宠圣坛 · 每日元素悬赏(T1/T2)！',
+  7: '✨ 新功能解锁：传世纯神装锻造池 · 每日元素悬赏 3 阶炼狱！',
+  9: '✨ 新功能解锁：无尽魔塔 · 法则基石 · 安全洗练与套装转换 · 每日悬赏 4 阶神话！',
+};
 
 function easeOutExpo(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -47,8 +62,8 @@ function getDefeatTacticalAdvice(
   if (cause === 'boss_slam') {
     return {
       icon: '👑',
-      title: '战败复盘：首领双列重击',
-      tip: '首领红框列重击伤害极高！蓄满200%超载奥义或击碎星辰韧性条可当场瘫痪断招！',
+      title: '战败复盘：首领3列重击与绝技',
+      tip: '首领每回合交替释放【3列重击】与【招牌主动技能】！闪步出红区仅受25%余震，或击碎星辰韧性条当场断招瘫痪！',
     };
   }
   if (cause === 'frost') {
@@ -339,6 +354,15 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
               : `第 ${activeRun.chapterId} 章 · ${activeRun.chapterName} 通关完成`}
           </span>
 
+          {isDailyBountyMode && (activeRun.dailyBountyPowerMult ?? 1) > 1 && (
+            <span
+              data-testid="bounty-settlement-power-chip"
+              className="sc-pill-stroke mt-1.5 rounded-full border border-cyan-400/50 bg-cyan-950/80 px-2.5 py-0.5 text-[10px] text-cyan-200"
+            >
+              ⚔️ 战力复合适配 ×{activeRun.dailyBountyPowerMult} · 收益同步加成
+            </span>
+          )}
+
           {activeRun.mode === 'campaign' && activeRun.chapterId === 1 && (
             <div
               data-testid="ch1-mastery-summary"
@@ -349,6 +373,19 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
               </span>
             </div>
           )}
+
+          {activeRun.mode === 'campaign' &&
+            settlement?.isFirstClear &&
+            CHAPTER_FIRST_CLEAR_UNLOCK_HINTS[activeRun.chapterId] && (
+              <div
+                data-testid="chapter-unlock-highlight"
+                className="mt-2 w-full rounded-xl border-2 border-emerald-300/80 bg-gradient-to-r from-[#064e3b]/95 via-[#0f766e]/90 to-[#064e3b]/95 px-2.5 py-1.5 text-center shadow"
+              >
+                <span className="sc-pill-stroke block text-[10.5px] leading-snug break-keep text-amber-100">
+                  {renderEmojiSafeText(CHAPTER_FIRST_CLEAR_UNLOCK_HINTS[activeRun.chapterId]!)}
+                </span>
+              </div>
+            )}
 
           <div className="my-3.5 flex items-end justify-center gap-4">
             {[
@@ -525,10 +562,8 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
     (m) => m?.unlocked,
   ).length;
   const showSchoolAffinity = save.unlockedChapter >= 4 || unlockedMageCount > 1;
-  const isMagesUnlocked = save.unlockedChapter >= 2 || unlockedMageCount > 1;
-  const isTalentsUnlocked =
-    save.unlockedChapter >= 5 ||
-    Object.values(save.talents ?? {}).some((lv) => lv > 0);
+  const isMagesUnlocked = isMagesTabUnlocked(save);
+  const isTalentsUnlocked = isTalentsTabUnlocked(save);
   const defeatAdvice = getDefeatTacticalAdvice(
     activeRun.lastDamageCause,
     activeRun.monsters,
