@@ -276,7 +276,7 @@ describe('v7.0 Master Overhaul & User Additions Regression Suite', () => {
   it('3. Module 3 — Codex Handbook (guide category excluded from gem-claim bloat) & 17-Prop Sub-Groups', () => {
     expect(CODEX_CATEGORIES[0]?.id).toBe('guide');
     const guideEntries = CODEX_ENTRIES.filter((e) => e.category === 'guide');
-    expect(guideEntries).toHaveLength(8);
+    expect(guideEntries).toHaveLength(9);
 
     // Claimable codex count NEVER includes 'guide' articles
     const unclaimed = getUnclaimedCodexIds({
@@ -509,7 +509,7 @@ describe('v7.0 Master Overhaul & User Additions Regression Suite', () => {
   });
 
   it('8. Addition #3 — Check-for-Updates Semver Compare & GitHub Release APK Payload Parsing', async () => {
-    expect(APP_CURRENT_VERSION).toBe('7.1.0');
+    expect(APP_CURRENT_VERSION).toBe('7.2.0');
     expect(compareSemver('v7.1.0', '7.0.0')).toBeGreaterThan(0);
     expect(compareSemver('7.0.0', 'v7.0')).toBe(0);
     expect(compareSemver('6.3.0', '7.0.0')).toBeLessThan(0);
