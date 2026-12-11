@@ -1546,7 +1546,8 @@ export function enterAimingPhase(state: CombatRunState): void {
   state.combo = 0;
   state.arcaneStormTriggeredThisTurn = false;
   state.chainBloomUsedThisTurn = false;
-  state.verdantThornTurn = false;
+  // v7.1: verdantThornTurn is no longer cleared here — heals/shields gained between volleys (wave
+  // heal, clutch save) must empower the NEXT volley. It's consumed when the volley ends.
   state.windwalkerStepCritPrimed = false;
 
   for (const p of state.props) {

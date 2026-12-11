@@ -27,6 +27,7 @@ import {
   isSummonBannerUnlocked,
   useGameStore,
 } from '../store/useGameStore';
+import { getBannerPity } from '../store/storeSelectorsAndBadges';
 import {
   AstralEmberIcon,
   CrystalIcon,
@@ -448,7 +449,7 @@ export const SummonAltarSheet: React.FC = () => {
 
   const wishScrolls = save.wishScrolls ?? 0;
   const astralEmbers = save.astralEmbers ?? 0;
-  const pity = save.pityCounter ?? 0;
+  const pity = getBannerPity(save, selectedBannerId);
   const pullsToHardPity = Math.max(1, HARD_PITY_CAP - pity);
 
   const canSummonOne = bannerUnlocked && (wishScrolls >= 1 || save.gems >= SINGLE_SUMMON_GEM_COST);

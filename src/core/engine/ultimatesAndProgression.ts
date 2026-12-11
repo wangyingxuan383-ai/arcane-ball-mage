@@ -164,6 +164,8 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
     if (s.extraBalls && s.extraBalls > 0 && ballDeckGrowth >= MAX_EXTRA_BALL_DECK_GROWTH) continue;
     if (ONCE_PER_RUN_SKILL_IDS.has(s.id) && (state.ownedSkills[s.id] ?? 0) >= 1) continue;
     if (MAX_HP_SKILL_IDS.has(s.id) && (state.ownedSkills[s.id] ?? 0) >= MAX_HP_SKILL_PICK_LIMIT) continue;
+    // v7.1: a pure instant-heal card is a dead pick when the hero is (nearly) full
+    if (isPureHealCard(s) && state.heroMaxHp > 0 && state.heroHp >= state.heroMaxHp * 0.9) continue;
     regularPool.push(s);
   }
 
@@ -179,8 +181,31 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
     return pickWeightedSkills(regularPool, 3, topSchool, state);
   }
 
-  const fallback = SKILL_UPGRADES.filter((s) => !s.isAwakeningCombo);
-  return pickWeightedSkills(fallback, 3, topSchool, state);
+  // v7.1: when the filtered pool runs dry, pad ONLY with repeatable flat-damage cards instead of
+  // ignoring every cap (which used to offer tier-3 balls, a second death nova, crit past the cap…)
+  const picked = pickWeightedSkills(regularPool, regularPool.length, topSchool, state);
+  const pickedIds = new Set(picked.map((s) => s.id));
+  const repeatableFillers = SKILL_UPGRADES.filter(
+    (s) =>
+      !s.isAwakeningCombo &&
+      !pickedIds.has(s.id) &&
+      typeof s.atkMultAdd === 'number' &&
+      s.atkMultAdd > 0 &&
+      !s.ballGrant &&
+      !ONCE_PER_RUN_SKILL_IDS.has(s.id),
+  );
+  return [...picked, ...pickWeightedSkills(repeatableFillers, 3 - picked.length, topSchool, state)];
+}
+
+function isPureHealCard(s: SkillUpgradeDef): boolean {
+  return (
+    typeof s.healRatio === 'number' &&
+    s.healRatio > 0 &&
+    !s.atkMultAdd &&
+    !s.ballGrant &&
+    !s.extraBalls &&
+    !MAX_HP_SKILL_IDS.has(s.id)
+  );
 }
 
 export function applySkillChoice(state: CombatRunState, skillId: string): boolean {

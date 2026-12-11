@@ -2350,7 +2350,8 @@ export function stepSingleBallCCD(
           dmg *= 1.22;
         }
       }
-      if ((wasFrozen || ball.kind === 'frostfire_orb') && hasRunRelic(state, 'relic_frost_crown')) {
+      // v7.1: melt consumes the freeze, so Frost Crown's vs-frozen bonus doesn't stack on a melt hit
+      if (wasFrozen && !triggersMelt && hasRunRelic(state, 'relic_frost_crown')) {
         dmg *= 1.3;
       }
 
@@ -2396,7 +2397,8 @@ export function stepSingleBallCCD(
       // frost_revenant takes 2.0x fire/melt damage and loses frostArmor; otherwise reduces direct hits by 35%
       if (m.kind === 'frost_revenant') {
         if (isFireBall || triggersMelt) {
-          dmg *= 2.0;
+          // v7.1: melt already multiplies 1.8–2.0×; the revenant weakness adds a smaller 1.4× on top
+          dmg *= triggersMelt ? 1.4 : 2.0;
           m.frostArmorActive = false;
         } else if (m.frostArmorActive) {
           dmg *= 0.65;
@@ -2545,6 +2547,11 @@ export function stepSingleBallCCD(
           bonusDamage: Math.max(1, Math.round(dmg - preMelt)),
         });
         recordInfernoBlastAndMaybeFissure(state);
+      }
+
+      // v7.1: melt consumes the freeze BEFORE damage resolves (no frozen-target auras on the melt hit)
+      if (triggersMelt) {
+        m.frozenTurns = 0;
       }
 
       const speedNorm = Math.hypot(preVx, preVy) || 1;
@@ -2712,10 +2719,6 @@ export function stepSingleBallCCD(
       // Superconduct reaction: strips stoneSkin, deals 35% shock within 1.6 tiles, and applies 2-turn vulnerability
       if (triggersSuperconduct) {
         const scDmg = Math.max(1, Math.round(effectiveBallDmg * 0.35 * (1 + reactionBonus)));
-        if (m.hp > 0) {
-          m.superconductTurns = Math.max(m.superconductTurns ?? 0, 2);
-          m.paralyzedTurns = Math.max(m.paralyzedTurns ?? 0, 2);
-        }
         state.events.push({
           type: 'elemental_reaction',
           reaction: 'superconduct',
@@ -2731,8 +2734,6 @@ export function stepSingleBallCCD(
           if (other.stoneSkinActive) {
             other.stoneSkinActive = false;
           }
-          other.superconductTurns = Math.max(other.superconductTurns ?? 0, 2);
-          other.paralyzedTurns = Math.max(other.paralyzedTurns ?? 0, 2);
           shredBossBreakGauge(state, other, 3.0, 1);
           if (other.id !== m.id) {
             const oc = gridCellCenter(other.col, other.row, other.gridW, other.gridH);
@@ -2749,7 +2750,16 @@ export function stepSingleBallCCD(
               attributionSource: 'reaction_superconduct',
             });
           }
+          // v7.1: the vulnerability is applied AFTER the shock splash, so the splash doesn't buff itself
+          if (other.hp > 0) {
+            other.superconductTurns = Math.max(other.superconductTurns ?? 0, 2);
+            other.paralyzedTurns = Math.max(other.paralyzedTurns ?? 0, 2);
+          }
           triggerOverloadOnce(other);
+        }
+        if (m.hp > 0) {
+          m.superconductTurns = Math.max(m.superconductTurns ?? 0, 2);
+          m.paralyzedTurns = Math.max(m.paralyzedTurns ?? 0, 2);
         }
       }
 

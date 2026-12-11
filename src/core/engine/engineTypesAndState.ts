@@ -1001,8 +1001,8 @@ export function deriveInitialRunLoadout(
   const bossDamageBonus = Number(
     (
       giantSlayerLv * 0.05 +
-      ((activeSetCounts.titan_breaker ?? 0) >= 2 ? 0.12 : 0) +
-      affixBossBreakAdd * 0.35
+      // v7.1: the 首领削韧 affix only feeds bossBreakMultiplier (it used to count twice)
+      ((activeSetCounts.titan_breaker ?? 0) >= 2 ? 0.12 : 0)
     ).toFixed(4),
   );
   const robeWaveHealRatio = Number(

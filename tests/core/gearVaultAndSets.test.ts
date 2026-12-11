@@ -100,6 +100,7 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
       freeChestAvailable: true,
       save: {
         ...s.save,
+        unlockedChapter: 10, // v7.1: chest gate is enforced in logic now
         gems: 500,
         dailyChestDayKey: '',
       },
@@ -269,6 +270,7 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
     useGameStore.setState((s) => ({
       save: {
         ...s.save,
+        unlockedChapter: 10, // v7.1: reforge/convert gate (Ch.10) is enforced in logic now
         gold: 5000,
         crystals: 40,
         equipped: {

@@ -1099,6 +1099,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
       { uid: 'fodder_ring_1', slot: 'ring', tier: 2, level: 1 },
       { uid: 'fodder_ring_2', slot: 'ring', tier: 2, level: 1 },
     ];
+    forgeSave.unlockedChapter = Math.max(forgeSave.unlockedChapter, 10);
     resetStoreWithSave(forgeSave);
 
     expect(countMergeableTriplets(useGameStore.getState().save)).toBe(1);
@@ -1399,6 +1400,7 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
       oldAffixes: [{ kind: 'atk_pct', value: 0.05 }],
       newAffixes: [{ kind: 'crit_rate', value: 0.04 }],
     };
+    reforgeGuardSave.unlockedChapter = Math.max(reforgeGuardSave.unlockedChapter, 10);
     resetStoreWithSave(reforgeGuardSave);
 
     const previewEquipped = useGameStore

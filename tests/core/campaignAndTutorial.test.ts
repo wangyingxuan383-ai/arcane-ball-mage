@@ -409,6 +409,8 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     expect(endless.wave).toBe(21);
 
     // Endless salvage settlement on retryCurrentBattle without double-counting settled runs
+    // v7.1: Endless Tower gate (Ch.10) is enforced in the store now
+    useGameStore.setState((st) => ({ save: { ...st.save, unlockedChapter: Math.max(st.save.unlockedChapter, 10) } }));
     useGameStore.getState().startEndlessTower();
     const activeEndless = useGameStore.getState().activeRun!;
     activeEndless.wave = 10; // 9 cleared floors -> 315 bonus gold, 30 gems, 2 crystals

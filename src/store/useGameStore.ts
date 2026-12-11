@@ -146,6 +146,7 @@ import {
   CHEST_GEM_COST,
   DAILY_BOUNTY_EXTRA_GEM_COST,
   DAILY_BOUNTY_FREE_TICKETS,
+  DAILY_BOUNTY_MAX_EXTRA_TICKETS,
   HARD_PITY_CAP,
   PATROL_MAX_MINUTES,
   PATROL_MIN_CLAIM_MINUTES,
@@ -204,6 +205,7 @@ export {
   CHEST_GEM_COST,
   DAILY_BOUNTY_EXTRA_GEM_COST,
   DAILY_BOUNTY_FREE_TICKETS,
+  DAILY_BOUNTY_MAX_EXTRA_TICKETS,
   GEAR_SLOT_UNLOCK_CHAPTER,
   HARD_PITY_CAP,
   LEGACY_SAVE_CODE_PREFIX,
@@ -701,6 +703,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     startEndlessTower: () => {
       const { save, activeRun, autoSavedRun, runInstanceId, settledRunInstanceId } = get();
+      // v7.1: progression gate enforced in the store, not only in the lobby UI
+      if ((save.unlockedChapter ?? 1) < UNLOCK_CHAPTER.endlessTower) return;
       const unsettled =
         activeRun && settledRunInstanceId !== runInstanceId
           ? activeRun
@@ -769,6 +773,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const clearedTiers = sameDay ? [...(prevBountyState?.clearedTiers ?? [])] : [];
       const costGems =
         ticketsUsed < DAILY_BOUNTY_FREE_TICKETS ? 0 : DAILY_BOUNTY_EXTRA_GEM_COST;
+
+      if (ticketsUsed >= DAILY_BOUNTY_FREE_TICKETS + DAILY_BOUNTY_MAX_EXTRA_TICKETS) {
+        if (salvagedSave !== save) {
+          persistSaveDualLayer(salvagedSave);
+          flushPendingSave();
+          set({ save: salvagedSave });
+        }
+        return { ok: false, costGems: 0, error: '今日悬赏讨伐次数已用完，明天再来' };
+      }
 
       if (salvagedSave.gems < costGems) {
         if (salvagedSave !== save) {

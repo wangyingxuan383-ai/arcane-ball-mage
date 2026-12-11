@@ -128,6 +128,31 @@ export function normalizeMetaRngState(raw?: number): number {
   return DEFAULT_META_RNG_SEED;
 }
 
+const SUMMON_BANNER_IDS_FOR_PITY = [
+  'banner_archmages',
+  'banner_mixed',
+  'banner_sanctuary',
+  'banner_relics',
+] as const;
+
+/** Validates the optional per-banner pity record; returns `{}` (field omitted) when absent/invalid. */
+export function sanitizePityByBannerField(
+  raw: unknown,
+): { pityByBanner?: Partial<Record<(typeof SUMMON_BANNER_IDS_FOR_PITY)[number], number>> } {
+  if (!raw || typeof raw !== 'object') return {};
+  const rec = raw as Record<string, unknown>;
+  const out: Partial<Record<(typeof SUMMON_BANNER_IDS_FOR_PITY)[number], number>> = {};
+  let any = false;
+  for (const id of SUMMON_BANNER_IDS_FOR_PITY) {
+    const v = rec[id];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[id] = Math.max(0, Math.min(HARD_PITY_CAP - 1, Math.floor(v)));
+      any = true;
+    }
+  }
+  return any ? { pityByBanner: out } : {};
+}
+
 export function deriveDeterministicMetaRngSeed(prev: Partial<PersistentSave>): number {
   const payload = [
     prev.updatedAt ?? 0,
@@ -721,6 +746,7 @@ export function migrateV2ToV3(raw: Record<string, unknown>): Record<string, unkn
       typeof raw.pityCounter === 'number' && Number.isFinite(raw.pityCounter)
         ? Math.max(0, Math.min(HARD_PITY_CAP - 1, Math.floor(raw.pityCounter)))
         : 0,
+    ...sanitizePityByBannerField(raw.pityByBanner),
     totalSummons:
       typeof raw.totalSummons === 'number' && Number.isFinite(raw.totalSummons)
         ? Math.max(0, Math.floor(raw.totalSummons))
@@ -1093,6 +1119,7 @@ export function migrateV4ToV5(raw: Record<string, unknown>): PersistentSave {
       typeof raw.pityCounter === 'number' && Number.isFinite(raw.pityCounter)
         ? Math.max(0, Math.min(HARD_PITY_CAP - 1, Math.floor(raw.pityCounter)))
         : 0,
+    ...sanitizePityByBannerField(raw.pityByBanner),
     totalSummons:
       typeof raw.totalSummons === 'number' && Number.isFinite(raw.totalSummons)
         ? Math.max(0, Math.floor(raw.totalSummons))
@@ -1649,6 +1676,7 @@ function stripTransientSaveFields(save: PersistentSave): PersistentSave {
     wishScrolls: save.wishScrolls ?? 0,
     astralEmbers: save.astralEmbers ?? 0,
     pityCounter: save.pityCounter ?? 0,
+    ...sanitizePityByBannerField(save.pityByBanner),
     totalSummons: save.totalSummons ?? 0,
     patrolState: sanitizePatrolState(save.patrolState, Date.now()),
     sweepState: sanitizeSweepState(save.sweepState),

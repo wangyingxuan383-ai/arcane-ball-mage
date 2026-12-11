@@ -19,6 +19,7 @@ import {
   MAX_PARAGON_LEVEL,
   MAX_PET_LEVEL,
   type PersistentSave,
+  type SummonBannerId,
   TOTAL_CAMPAIGN_CHAPTERS,
   type TalentNodeId,
 } from '../core/contracts';
@@ -68,8 +69,38 @@ export const SWEEP_FREE_DAILY = 3;
 export const SWEEP_DAILY_LIMIT = 10;
 export const SWEEP_GEM_COST = 20;
 
+export const ALL_SUMMON_BANNER_IDS: readonly SummonBannerId[] = [
+  'banner_archmages',
+  'banner_mixed',
+  'banner_sanctuary',
+  'banner_relics',
+];
+
+/** ★5 pity of one banner. Falls back to the legacy shared counter for banners not yet split. */
+export function getBannerPity(save: PersistentSave, bannerId: SummonBannerId): number {
+  const own = save.pityByBanner?.[bannerId];
+  const raw = typeof own === 'number' ? own : (save.pityCounter ?? 0);
+  return Math.max(0, Math.min(HARD_PITY_CAP - 1, Math.floor(raw)));
+}
+
+/** Returns a fully materialised per-banner pity record with `bannerId` set to `value`. */
+export function withBannerPity(
+  save: PersistentSave,
+  bannerId: SummonBannerId,
+  value: number,
+): Record<SummonBannerId, number> {
+  const out = {} as Record<SummonBannerId, number>;
+  for (const id of ALL_SUMMON_BANNER_IDS) out[id] = getBannerPity(save, id);
+  out[bannerId] = Math.max(0, Math.min(HARD_PITY_CAP - 1, Math.floor(value)));
+  return out;
+}
+
 export const DAILY_BOUNTY_FREE_TICKETS = 2;
 export const DAILY_BOUNTY_EXTRA_GEM_COST = 40;
+/** Max gem-bought extra bounty runs per day (on top of the free tickets). */
+export const DAILY_BOUNTY_MAX_EXTRA_TICKETS = 2;
+/** Repeat (non-first) clears of a tier on the same day pay this share of gold/crystals/embers/shards. */
+export const DAILY_BOUNTY_REPEAT_REWARD_RATE = 0.5;
 
 export const ALL_GEAR_SLOTS: readonly GearSlotId[] = [
   'staff',
@@ -317,10 +348,14 @@ export function getBatchSmeltableItems(
   });
 }
 
+/**
+ * Triplets the one-tap batch merge can actually forge (T1→T2 … T3→T4). T4→T5 is a deliberate manual
+ * merge (T4 normals are also relic Route-B fodder), so it no longer lights the badge / batch button.
+ */
 export function countMergeableTriplets(save: PersistentSave): number {
   let triplets = 0;
   const pendingReforgeUid = save.pendingReforgePreview?.targetUid;
-  const tiers: readonly GearTier[] = [1, 2, 3, 4];
+  const tiers: readonly GearTier[] = [1, 2, 3];
   for (const slot of ALL_GEAR_SLOTS) {
     const eq = save.equipped[slot];
     for (const tier of tiers) {

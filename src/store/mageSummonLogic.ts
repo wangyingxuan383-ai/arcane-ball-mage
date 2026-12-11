@@ -47,11 +47,14 @@ import {
   getLocalDayKey,
 } from '../core/mageArsenalCatalog';
 import {
+  UNLOCK_CHAPTER,
   getUnlockedGearSlots,
   isGearUpgradeUnlocked,
+  isPatrolUnlocked,
   isSummonBannerUnlocked,
 } from './progressionGates';
 import {
+  FULL_BAG_MAX_SACRIFICE_TIER,
   insertGearDropIntoInventory,
   makeGearUid,
   rollScaledDropTier,
@@ -67,6 +70,9 @@ import {
 } from './savePersistence';
 import {
   ALL_GEAR_SLOTS,
+  DAILY_BOUNTY_REPEAT_REWARD_RATE,
+  getBannerPity,
+  withBannerPity,
   HARD_PITY_CAP,
   PATROL_MIN_CLAIM_MINUTES,
   QUICK_PATROL_DAILY_LIMIT,
@@ -120,6 +126,8 @@ export interface SummonMutableContext {
   banner: SummonBannerDef;
   equipped: Record<GearSlotId, GearItemData | null>;
   unlockedGearSlots?: GearSlotId[];
+  /** v7.1: furthest unlocked chapter, so the mixed banner never hands out not-yet-unlocked categories. */
+  unlockedChapter?: number;
   nextMages: Record<MageHeroId, OwnedMageState>;
   nextPets: Record<PetId, number>;
   nextInventory: GearItemData[];
@@ -343,9 +351,11 @@ function rollRelicReward(ctx: SummonMutableContext, isSparkFlip: boolean): Summo
     let bestSacIdx = -1;
     for (let idx = 0; idx < nextInventory.length; idx += 1) {
       const p = nextInventory[idx]!;
+      // v7.1: a summoned relic may only push out low-value bag pieces (T1/T2), never T3+ gear
       if (
         p.locked ||
         p.relicId ||
+        p.tier > FULL_BAG_MAX_SACRIFICE_TIER ||
         (ctx.pendingReforgeUid !== undefined && p.uid === ctx.pendingReforgeUid)
       ) {
         continue;
@@ -581,11 +591,18 @@ export function rollSingleSummon(
         ? rollPetReward(ctx, 5, 2, isSparkFlip)
         : rollMageReward(ctx, 5, isSparkFlip);
     }
-    // banner_mixed: all 3 archetypes with daily UP rotation
+    // banner_mixed: all 3 archetypes with daily UP rotation; categories whose system isn't unlocked
+    // yet by chapter (relics Ch.8, pets Ch.6) fall back to a mage so gacha can't skip progression gates
     const mixRoll = drawCtxRandom(ctx);
     if (mixRoll < 0.42) return rollMageReward(ctx, 5, isSparkFlip);
-    if (mixRoll < 0.8) return rollRelicReward(ctx, isSparkFlip);
-    return rollPetReward(ctx, 5, 2, isSparkFlip);
+    if (mixRoll < 0.8) {
+      return mixedBannerAllowsRelics(ctx)
+        ? rollRelicReward(ctx, isSparkFlip)
+        : rollMageReward(ctx, 5, isSparkFlip);
+    }
+    return mixedBannerAllowsPets(ctx)
+      ? rollPetReward(ctx, 5, 2, isSparkFlip)
+      : rollMageReward(ctx, 5, isSparkFlip);
   }
 
   if (rarity === 4) {
@@ -606,7 +623,11 @@ export function rollSingleSummon(
     // banner_mixed
     const mixRoll = drawCtxRandom(ctx);
     if (mixRoll < 0.35) return rollMageReward(ctx, 4, isSparkFlip);
-    if (mixRoll < 0.7) return rollPetReward(ctx, 4, 1, isSparkFlip);
+    if (mixRoll < 0.7) {
+      return mixedBannerAllowsPets(ctx)
+        ? rollPetReward(ctx, 4, 1, isSparkFlip)
+        : rollMageReward(ctx, 4, isSparkFlip);
+    }
     return rollSetGearReward(ctx, 3, 4);
   }
 
@@ -624,6 +645,14 @@ export function rollSingleSummon(
   return drawCtxRandom(ctx) < 0.5
     ? rollMageShardReward(ctx, 5)
     : rollSetGearReward(ctx, 2, 3);
+}
+
+function mixedBannerAllowsRelics(ctx: SummonMutableContext): boolean {
+  return (ctx.unlockedChapter ?? TOTAL_CAMPAIGN_CHAPTERS) >= UNLOCK_CHAPTER.summonRelics;
+}
+
+function mixedBannerAllowsPets(ctx: SummonMutableContext): boolean {
+  return (ctx.unlockedChapter ?? TOTAL_CAMPAIGN_CHAPTERS) >= UNLOCK_CHAPTER.pets;
 }
 
 export function performSummonPull(
@@ -696,6 +725,7 @@ export function performSummonPull(
     banner,
     equipped: save.equipped,
     unlockedGearSlots: getUnlockedGearSlots(save),
+    unlockedChapter: save.unlockedChapter ?? 1,
     nextMages: {
       ...buildDefaultMagesRecord(),
       ...(save.mages ?? {}),
@@ -703,7 +733,7 @@ export function performSummonPull(
     nextPets: { ...save.unlockedPets },
     nextInventory: [...save.inventory],
     nextDiscovered: new Set<string>(save.discoveredCodexIds ?? []),
-    pity: save.pityCounter ?? 0,
+    pity: getBannerPity(save, bannerId),
     rngState: normalizeMetaRngState(save.metaRngState),
     gachaRngState: normalizeGachaRngState(save.gachaRngState, save.metaRngState),
     hasEpicOrAboveInBatch: false,
@@ -746,6 +776,7 @@ export function performSummonPull(
     gems: save.gems - gemsSpent,
     astralEmbers: (save.astralEmbers ?? 0) + embersGain,
     pityCounter: ctx.pity,
+    pityByBanner: withBannerPity(save, bannerId, ctx.pity),
     totalSummons: (save.totalSummons ?? 0) + count,
     mages: ctx.nextMages,
     activePetId: nextActivePetId,
@@ -827,6 +858,13 @@ export function exchangeEmberShopState(
         ? `兑换成功：${meta.shortName}魂晶 +${shardRes.shardsAdded}（溢出返还余烬 +${shardRes.overflowEmbers}）`
         : `兑换成功：${meta.shortName}魂晶 +${shardRes.shardsAdded}`;
   } else if (item.rewardKind === 'relic_random') {
+    if ((save.unlockedChapter ?? 1) < UNLOCK_CHAPTER.summonRelics) {
+      return {
+        ok: false,
+        label: `传世神装将于第 ${UNLOCK_CHAPTER.summonRelics} 章解锁`,
+        nextSave: save,
+      };
+    }
     const pendingReforgeUid = save.pendingReforgePreview?.targetUid;
     const workingInventory = [...save.inventory];
     let smeltGold = 0;
@@ -1341,7 +1379,7 @@ export function claimOfflinePatrolState(
 } {
   const now = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
   const preview = computePatrolRewardPreview(save, now);
-  if (preview.elapsedMinutes < PATROL_MIN_CLAIM_MINUTES) {
+  if (!isPatrolUnlocked(save) || preview.elapsedMinutes < PATROL_MIN_CLAIM_MINUTES) {
     return {
       ok: false,
       elapsedMinutes: preview.elapsedMinutes,
@@ -1432,7 +1470,7 @@ export function claimQuickPatrolState(
   const usedToday =
     prevPatrol.quickPatrolDayKey === todayKey ? Math.max(0, prevPatrol.quickPatrolsUsed) : 0;
 
-  if (usedToday >= QUICK_PATROL_DAILY_LIMIT) {
+  if (!isPatrolUnlocked(save) || usedToday >= QUICK_PATROL_DAILY_LIMIT) {
     return {
       ok: false,
       costGems: 0,
@@ -1685,18 +1723,26 @@ export function collectDiscoveredIdsFromRun(save: PersistentSave, run: CombatRun
 export const REPLAY_CHEST_GEM_GOLD_RATE = 40;
 
 /**
- * Campaign chest gems are first-clear loot: on a chapter already cleared before this run they are
- * converted to gold so replays can't farm gems.
+ * Campaign chest gems are first-clear loot: they are paid as gems only when this run is the
+ * chapter's first VICTORY. Defeats, quits/salvage and replays of already-cleared chapters convert
+ * them to gold, so "kill the mini-boss then quit" can't farm gems.
  */
 function settleCampaignChestGems(
   save: PersistentSave,
   run: CombatRunState,
+  isVictory: boolean,
 ): { gems: number; gold: number } {
   const chestGems = Math.max(0, Math.round(run.gemsCollected ?? 0));
   const wasClearedBeforeRun = (save.chapterStars[run.chapterId] ?? 0) > 0;
-  return wasClearedBeforeRun
-    ? { gems: 0, gold: chestGems * REPLAY_CHEST_GEM_GOLD_RATE }
-    : { gems: chestGems, gold: 0 };
+  return isVictory && !wasClearedBeforeRun
+    ? { gems: chestGems, gold: 0 }
+    : { gems: 0, gold: chestGems * REPLAY_CHEST_GEM_GOLD_RATE };
+}
+
+/** In-run gems of a daily-bounty run are only paid as gems on victory; otherwise they become gold. */
+function settleBountyRunGems(run: CombatRunState, isVictory: boolean): { gems: number; gold: number } {
+  const g = Math.max(0, Math.round(run.gemsCollected ?? 0));
+  return isVictory ? { gems: g, gold: 0 } : { gems: 0, gold: g * REPLAY_CHEST_GEM_GOLD_RATE };
 }
 
 export function salvageUnsettledRunIntoSave(
@@ -1706,8 +1752,9 @@ export function salvageUnsettledRunIntoSave(
   if (!run) return save;
 
   if (run.mode === 'daily_bounty') {
-    const goldGain = Math.max(0, Math.round(run.goldCollected ?? 0));
-    const gemGain = Math.max(0, Math.round(run.gemsCollected ?? 0));
+    const bountyGems = settleBountyRunGems(run, false);
+    const goldGain = Math.max(0, Math.round((run.goldCollected ?? 0) + bountyGems.gold));
+    const gemGain = bountyGems.gems;
     const crystalGain = Math.max(0, Math.round(run.crystalsCollected ?? 0));
     const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
     const hasDiscoveryDiff = nextDiscovered.length > (save.discoveredCodexIds?.length ?? 0);
@@ -1752,7 +1799,7 @@ export function salvageUnsettledRunIntoSave(
     };
   }
 
-  const chestLoot = settleCampaignChestGems(save, run);
+  const chestLoot = settleCampaignChestGems(save, run, false);
   const goldGain = Math.max(0, Math.round((run.goldCollected ?? 0) + chestLoot.gold));
   const gemGain = chestLoot.gems;
   const crystalGain = Math.max(0, Math.round(run.crystalsCollected ?? 0));
@@ -1834,18 +1881,20 @@ export function computeBattleSettlement(
     let nextClearedTiers = todayClearedTiers;
 
     if (outcome === 'victory') {
+      // Repeat clears of a tier already cleared today pay a reduced share (anti gem→ticket→ember loop)
+      const repeatRate = isFirstClearOfTier ? 1 : DAILY_BOUNTY_REPEAT_REWARD_RATE;
       const shardRes = grantMageShardsWithOverflow(
         baseMages,
         featuredMageId,
-        tierReward.mageShards,
+        Math.max(1, Math.floor(tierReward.mageShards * repeatRate)),
       );
       nextMages = shardRes.nextMages;
       mageShardsGained = shardRes.shardsAdded;
       overflowEmbersGained = shardRes.overflowEmbers;
 
-      bonusGold = tierReward.gold;
-      bonusCrystals = tierReward.crystals;
-      bonusEmbers = tierReward.astralEmbers;
+      bonusGold = Math.round(tierReward.gold * repeatRate);
+      bonusCrystals = Math.floor(tierReward.crystals * repeatRate);
+      bonusEmbers = Math.floor(tierReward.astralEmbers * repeatRate);
       // Gate gem & ascend-core bonus to first daily clear of each tier on the run's dayKey
       bonusGems = isFirstClearOfTier ? tierReward.gems : 0;
       ascendCoresGained = isFirstClearOfTier ? tierReward.ascendCores : 0;
@@ -1861,8 +1910,12 @@ export function computeBattleSettlement(
     const earnedStars: 1 | 2 | 3 =
       outcome === 'victory' ? (hpRatio >= 0.65 ? 3 : hpRatio >= 0.35 ? 2 : 1) : 1;
 
-    const totalGoldGain = Math.max(0, Math.round((run.goldCollected ?? 0) + bonusGold));
-    const totalGemGain = Math.max(0, Math.round((run.gemsCollected ?? 0) + bonusGems));
+    const bountyRunGems = settleBountyRunGems(run, outcome === 'victory');
+    const totalGoldGain = Math.max(
+      0,
+      Math.round((run.goldCollected ?? 0) + bonusGold + bountyRunGems.gold),
+    );
+    const totalGemGain = Math.max(0, Math.round(bountyRunGems.gems + bonusGems));
     const totalCrystalGain = Math.max(
       0,
       Math.round((run.crystalsCollected ?? 0) + bonusCrystals),
@@ -2105,7 +2158,7 @@ export function computeBattleSettlement(
     }
   }
 
-  const chestLoot = settleCampaignChestGems(save, run);
+  const chestLoot = settleCampaignChestGems(save, run, outcome === 'victory');
   const totalGoldGain = Math.max(
     0,
     Math.round(run.goldCollected + bonusGold + repeatDropSmeltGold + chestLoot.gold),

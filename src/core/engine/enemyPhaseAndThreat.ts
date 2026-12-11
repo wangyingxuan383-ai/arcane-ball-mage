@@ -14,6 +14,7 @@ import {
   damageMonster,
   resolveMonsterFootprintProps,
   shredBossBreakGauge,
+  setResolvingEnemyAttackPhase,
 } from './damageAndMonsters';
 import {
   BASELINE_HERO_MAX_HP,
@@ -59,22 +60,33 @@ export function applyMonsterAilmentAtkMultiplier(
   return mult < 1 ? Math.max(1, Math.round(rawDamage * mult)) : rawDamage;
 }
 
+/** Max share of the hero's max HP a single turn-14+ enrage slam may deal. */
+export const BOSS_ENRAGE_MAX_HERO_HP_SHARE = 0.7;
+/** Share of a boss/mini-boss max HP restored by one shaman heal beam. */
+export const SHAMAN_BOSS_HEAL_SHARE = 0.08;
+
 export function computeBossBoulderDamage(
   m: MonsterEntity,
   chapter: ChapterConfig,
   upcomingTurnCounter: number,
   isEndless = false,
+  heroMaxHp?: number,
 ): number {
   const isCh1Prologue = !isEndless && chapter.id === 1;
   // v7.0: Boss acts every turn (alternating 3-col slam w/ 25% splash + signature active skill),
   // so Ch.1 prologue boulder scaling is tuned from 1.86 -> 1.18 to stay deadly without attrition-killing skilled play.
   const effAtkMult = chapter.atkMult * (isCh1Prologue ? 1.18 : 1);
   const berserkMult = m.berserkTriggered ? 1.35 : 1;
-  const phase2Mult = m.phase2Triggered ? 1.15 : 1;
+  // v7.1: berserk (e.g. Minotaur phase-2 rage) replaces the generic phase-2 bonus instead of stacking
+  const phase2Mult = m.phase2Triggered && !m.berserkTriggered ? 1.15 : 1;
   if (upcomingTurnCounter >= 14) {
-    return Math.round(
+    const enrageHit = Math.round(
       BASELINE_HERO_MAX_HP * 0.85 * effAtkMult * berserkMult * phase2Mult,
     );
+    // v7.1: the turn-14 enrage is a pressure timer, not a guaranteed one-shot
+    return typeof heroMaxHp === 'number' && heroMaxHp > 0
+      ? Math.min(enrageHit, Math.round(heroMaxHp * BOSS_ENRAGE_MAX_HERO_HP_SHARE))
+      : enrageHit;
   }
   if (m.isBoss) {
     return Math.round(
@@ -295,6 +307,17 @@ export function applyHeroHit(
 }
 
 export function enterEnemyAttackPhase(state: CombatRunState): boolean {
+  setResolvingEnemyAttackPhase(true);
+  try {
+    return enterEnemyAttackPhaseInner(state);
+  } finally {
+    setResolvingEnemyAttackPhase(false);
+  }
+}
+
+function enterEnemyAttackPhaseInner(state: CombatRunState): boolean {
+  // Volley over: the verdant 4pc thorn empowerment has been spent
+  state.verdantThornTurn = false;
   const chapter = getEffectiveChapterConfig(state);
   const counters = getCounters(state);
   const isEndless = state.mode === 'endless_tower';
@@ -330,10 +353,15 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
 
   const actingSnapshot = state.monsters.filter((m) => preExistingIds.has(m.id));
   for (const m of actingSnapshot) {
-    if (m.hp <= 0 || m.frozenTurns > 0 || (m.bossStunnedTurns ?? 0) > 0) continue;
-
+    if (m.hp <= 0) continue;
+    // v7.1: the boss turn clock keeps ticking while frozen/stunned so the late-fight enrage still arrives
     if (m.isBoss || m.isMiniBoss) {
       m.bossTurnCounter += 1;
+    }
+    if (m.frozenTurns > 0 || (m.bossStunnedTurns ?? 0) > 0) continue;
+    // Boss got a real action phase after its stun: its break gauge becomes shreddable again
+    if (m.bossBreakImmune) {
+      m.bossBreakImmune = false;
     }
 
     if (m.actionPeriod <= 0) continue;
@@ -541,7 +569,7 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
             BOARD.left +
             ((lockedCols[0]! + lockedCols[lockedCols.length - 1]! + 1) * 0.5) * BOARD.tileSize;
           const fullSlamDmg = applyMonsterAilmentAtkMultiplier(
-            computeBossBoulderDamage(m, chapter, m.bossTurnCounter, isEndless),
+            computeBossBoulderDamage(m, chapter, m.bossTurnCounter, isEndless, state.heroMaxHp),
             isBurned,
             isParalyzed,
           );
@@ -581,7 +609,7 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
         } else {
           // Turn B: Boss Signature Active Skill + lock NEXT turn's 3-column slam
           const baseBossHit = applyMonsterAilmentAtkMultiplier(
-            computeBossBoulderDamage(m, chapter, m.bossTurnCounter, isEndless),
+            computeBossBoulderDamage(m, chapter, m.bossTurnCounter, isEndless, state.heroMaxHp),
             isBurned,
             isParalyzed,
           );
@@ -745,8 +773,16 @@ function resolveProjectileArrival(state: CombatRunState, proj: EnemyProjectileEn
   if (proj.kind === 'heal_beam' && proj.healTargetId) {
     const ally = state.monsters.find((m) => m.id === proj.healTargetId && m.hp > 0);
     if (ally) {
-      const healAmount = Math.max(1, Math.round(ally.maxHp * 0.35));
-      ally.hp = Math.min(ally.maxHp, ally.hp + healAmount);
+      const isBossTarget = Boolean(ally.isBoss || ally.isMiniBoss);
+      // v7.1: shamans heal regular monsters for 35%, but bosses only for 8% and never back over
+      // the phase-2 threshold (50%) once they've dropped below it.
+      let healCap = ally.maxHp;
+      let healAmount = Math.max(1, Math.round(ally.maxHp * (isBossTarget ? SHAMAN_BOSS_HEAL_SHARE : 0.35)));
+      if (isBossTarget && ally.hp < ally.maxHp * 0.5) {
+        healCap = Math.floor(ally.maxHp * 0.5);
+      }
+      healAmount = Math.max(0, Math.min(healAmount, healCap - ally.hp));
+      ally.hp = Math.min(healCap, ally.hp + healAmount);
       const c = gridCellCenter(ally.col, ally.row, ally.gridW, ally.gridH);
       state.events.push({
         type: 'monster_healed',
@@ -936,6 +972,8 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
           if (typeof m.breakMax === 'number') {
             m.breakGauge = m.breakMax;
           }
+          // Recovery window: no re-break until the boss has acted once (prevents perma-stun lock)
+          m.bossBreakImmune = true;
           if ((m.isBoss || m.isMiniBoss) && m.actionPeriod > 0) {
             m.actionCd = 1;
             m.bossSlamCols = computeBossSlamColumns(state.heroX);
@@ -1294,7 +1332,7 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
           Math.min(BOARD.cols - 1, Math.floor((state.heroX - BOARD.left) / BOARD.tileSize)),
         );
         const fullSlam = applyMonsterAilmentAtkMultiplier(
-          computeBossBoulderDamage(simMonster, chapter, m.bossTurnCounter + 1, isEndless),
+          computeBossBoulderDamage(simMonster, chapter, m.bossTurnCounter + 1, isEndless, state.heroMaxHp),
           isBurned,
           isParalyzed,
         );

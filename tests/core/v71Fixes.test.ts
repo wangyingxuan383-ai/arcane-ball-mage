@@ -1,0 +1,244 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { getChapterById } from '../../src/core/catalog';
+import { createCombatRun, stepCombatSimulation } from '../../src/core/combatEngine';
+import {
+  type GearItemData,
+  type MonsterEntity,
+  type MonsterKind,
+  type PersistentSave,
+} from '../../src/core/contracts';
+import { shredBossBreakGauge } from '../../src/core/engine/damageAndMonsters';
+import {
+  BOSS_ENRAGE_MAX_HERO_HP_SHARE,
+  SHAMAN_BOSS_HEAL_SHARE,
+  computeBossBoulderDamage,
+} from '../../src/core/engine/enemyPhaseAndThreat';
+import { rollSkillChoices } from '../../src/core/engine/ultimatesAndProgression';
+import { insertGearDropIntoInventory } from '../../src/store/gearVaultLogic';
+import {
+  computeBattleSettlement,
+  performSummonPull,
+  salvageUnsettledRunIntoSave,
+} from '../../src/store/mageSummonLogic';
+import {
+  DAILY_BOUNTY_FREE_TICKETS,
+  DAILY_BOUNTY_MAX_EXTRA_TICKETS,
+  HARD_PITY_CAP,
+  getBannerPity,
+} from '../../src/store/storeSelectorsAndBadges';
+import { createStarterSave, useGameStore } from '../../src/store/useGameStore';
+
+function makeMonster(
+  o: Partial<MonsterEntity> & { id: string; kind: MonsterKind; col: number; row: number },
+): MonsterEntity {
+  return {
+    id: o.id,
+    kind: o.kind,
+    name: o.name ?? o.kind,
+    isBoss: Boolean(o.isBoss),
+    isMiniBoss: Boolean(o.isMiniBoss),
+    col: o.col,
+    row: o.row,
+    gridW: o.gridW ?? 1,
+    gridH: o.gridH ?? 1,
+    hp: o.hp ?? 2000,
+    maxHp: o.maxHp ?? 2000,
+    atk: o.atk ?? 100,
+    isRanged: Boolean(o.isRanged),
+    hasFrontShield: false,
+    isHealer: Boolean(o.isHealer),
+    explodesOnDeath: false,
+    actionCd: o.actionCd ?? 1,
+    actionPeriod: o.actionPeriod ?? (o.isBoss || o.isMiniBoss ? 1 : 0),
+    bossSlamCols: o.bossSlamCols ?? null,
+    bossTurnCounter: o.bossTurnCounter ?? 0,
+    breakGauge: o.breakGauge,
+    breakMax: o.breakMax,
+    bossStunnedTurns: o.bossStunnedTurns ?? 0,
+    phase2Triggered: o.phase2Triggered ?? false,
+    frozenTurns: 0,
+    burnTurns: 0,
+    burnTickDmg: 0,
+    prevCol: o.col,
+    prevRow: o.row,
+    spawnStaggerIndex: 0,
+  };
+}
+
+function saveAtChapter(ch: number): PersistentSave {
+  return { ...createStarterSave(), unlockedChapter: ch, gems: 10_000, wishScrolls: 0 };
+}
+
+describe('v7.1 audit fixes', () => {
+  beforeEach(() => {
+    useGameStore.setState({
+      save: createStarterSave(),
+      screen: 'home',
+      activeRun: null,
+      autoSavedRun: null,
+      settledRunInstanceId: null,
+      lastSettlement: null,
+    });
+  });
+
+  it('A1: boss-chest gems are only paid as gems on a first-clear victory', () => {
+    const save = saveAtChapter(3);
+    const run = createCombatRun(3, save, 'campaign', 4242);
+    run.gemsCollected = 6;
+    run.goldCollected = 0;
+
+    const defeat = computeBattleSettlement(save, 'defeat', run);
+    expect(defeat.summary.totalGemGain).toBe(0);
+    expect(defeat.summary.totalGoldGain).toBeGreaterThanOrEqual(6 * 40);
+
+    const quit = salvageUnsettledRunIntoSave(save, run);
+    expect(quit.gems).toBe(save.gems);
+    expect(quit.gold).toBe(save.gold + 6 * 40);
+
+    run.heroHp = run.heroMaxHp;
+    const win = computeBattleSettlement(save, 'victory', run);
+    expect(win.summary.totalGemGain).toBeGreaterThanOrEqual(6);
+  });
+
+  it('A2: extra bounty tickets are capped per day', () => {
+    const save = { ...saveAtChapter(10), gems: 100_000 };
+    useGameStore.setState({ save });
+    const total = DAILY_BOUNTY_FREE_TICKETS + DAILY_BOUNTY_MAX_EXTRA_TICKETS;
+    for (let i = 0; i < total; i += 1) {
+      const res = useGameStore.getState().startDailyBountyBattle(1);
+      expect(res.ok).toBe(true);
+      useGameStore.setState({ activeRun: null, autoSavedRun: null });
+    }
+    const blocked = useGameStore.getState().startDailyBountyBattle(1);
+    expect(blocked.ok).toBe(false);
+  });
+
+  it('A3: pity is tracked per banner and legacy shared pity migrates to every banner', () => {
+    const legacy = { ...saveAtChapter(10), pityCounter: 30, pityByBanner: undefined };
+    expect(getBannerPity(legacy, 'banner_relics')).toBe(30);
+    expect(getBannerPity(legacy, 'banner_archmages')).toBe(30);
+
+    const after = performSummonPull(legacy, 'banner_mixed', 1).nextSave;
+    expect(getBannerPity(after, 'banner_archmages')).toBe(30);
+    expect(getBannerPity(after, 'banner_relics')).toBe(30);
+    const mixed = getBannerPity(after, 'banner_mixed');
+    expect(mixed === 31 || mixed === 0).toBe(true);
+  });
+
+  it('A4: a stunned-then-recovered boss cannot be re-broken until it has acted once', () => {
+    const run = createCombatRun(5, saveAtChapter(5), 'campaign', 1);
+    const boss = makeMonster({
+      id: 'b',
+      kind: 'boss_minotaur',
+      isBoss: true,
+      col: 2,
+      row: 1,
+      gridW: 2,
+      gridH: 2,
+      hp: 90_000,
+      maxHp: 90_000,
+      breakGauge: 100,
+      breakMax: 100,
+    });
+    boss.bossBreakImmune = true;
+    run.monsters = [boss];
+    shredBossBreakGauge(run, boss, 500);
+    expect(boss.breakGauge).toBe(100);
+    expect(boss.bossStunnedTurns ?? 0).toBe(0);
+
+    boss.bossBreakImmune = false;
+    shredBossBreakGauge(run, boss, 500);
+    expect(boss.bossStunnedTurns).toBe(1);
+  });
+
+  it('A6: the turn-14 enrage slam cannot one-shot the hero', () => {
+    const boss = makeMonster({ id: 'b', kind: 'boss_minotaur', isBoss: true, col: 2, row: 1 });
+    boss.berserkTriggered = true;
+    boss.phase2Triggered = true;
+    const heroMaxHp = 820;
+    const dmg = computeBossBoulderDamage(boss, getChapterById(1), 14, false, heroMaxHp);
+    expect(dmg).toBeLessThanOrEqual(Math.round(heroMaxHp * BOSS_ENRAGE_MAX_HERO_HP_SHARE));
+  });
+
+  it('A5: shaman heals on a boss are small and never lift it back over 50%', () => {
+    const run = createCombatRun(5, saveAtChapter(5), 'campaign', 77);
+    run.props = [];
+    run.heroHp = 1_000_000;
+    run.heroMaxHp = 1_000_000;
+    const boss = makeMonster({
+      id: 'boss',
+      kind: 'boss_minotaur',
+      isBoss: true,
+      col: 2,
+      row: 0,
+      gridW: 2,
+      gridH: 2,
+      hp: 45_000,
+      maxHp: 100_000,
+      actionPeriod: 0,
+      phase2Triggered: true,
+    });
+    const shaman = makeMonster({
+      id: 'sh',
+      kind: 'shaman',
+      col: 5,
+      row: 0,
+      isHealer: true,
+      actionCd: 1,
+      actionPeriod: 2,
+    });
+    run.monsters = [boss, shaman];
+    run.ballDeck = [];
+    run.phase = 'hero_catch_move';
+    run.phaseElapsedMs = 0;
+    run.phaseDurationMs = 1;
+    for (let i = 0; i < 200 && run.phase !== 'aiming'; i += 1) stepCombatSimulation(run, 1 / 30);
+    expect(boss.hp).toBeLessThanOrEqual(50_000);
+    expect(boss.hp).toBeLessThanOrEqual(45_000 + Math.round(100_000 * SHAMAN_BOSS_HEAL_SHARE));
+  });
+
+  it('A12: full bag never auto-smelts T3+ gear to make room', () => {
+    const inv: GearItemData[] = Array.from({ length: 80 }, (_, i) => ({
+      uid: `t3_${i}`,
+      slot: 'staff',
+      tier: 3,
+      level: 1,
+    }));
+    const res = insertGearDropIntoInventory(inv, { uid: 'new_t4', slot: 'ring', tier: 4, level: 1 });
+    expect(res.addedToBag).toBe(false);
+    expect(res.nextInventory.map((g) => g.uid)).toEqual(inv.map((g) => g.uid));
+
+    const relicSave: PersistentSave = {
+      ...saveAtChapter(10),
+      inventory: inv,
+      pityByBanner: { banner_relics: HARD_PITY_CAP - 1 },
+    };
+    const pulled = performSummonPull(relicSave, 'banner_relics', 1).nextSave;
+    const remainingT3 = pulled.inventory.filter((g) => g.uid.startsWith('t3_')).length;
+    expect(remainingT3).toBe(80);
+  });
+
+  it('A15: the mixed banner gives no relics/pets before their chapter', () => {
+    let save: PersistentSave = { ...saveAtChapter(4), gems: 1_000_000 };
+    for (let i = 0; i < 40; i += 1) {
+      save = { ...save, pityByBanner: { ...(save.pityByBanner ?? {}), banner_mixed: HARD_PITY_CAP - 1 } };
+      const { result, nextSave } = performSummonPull(save, 'banner_mixed', 10);
+      expect(result.ok).toBe(true);
+      for (const r of result.rolls) {
+        expect(r.kind).not.toBe('relic_gear');
+        expect(r.kind).not.toBe('pet');
+      }
+      save = nextSave;
+    }
+  });
+
+  it('A16: pure heal cards are not offered at full HP', () => {
+    const run = createCombatRun(5, saveAtChapter(5), 'campaign', 99);
+    run.heroHp = run.heroMaxHp;
+    for (let i = 0; i < 80; i += 1) {
+      const offers = rollSkillChoices(run);
+      expect(offers).toHaveLength(3);
+      expect(offers.some((s) => s.id === 'emergency_heal')).toBe(false);
+    }
+  });
+});

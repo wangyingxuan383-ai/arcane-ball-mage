@@ -148,6 +148,9 @@ export function triggerTempestCrownShieldBreak(
   }
 }
 
+/** Upper bound of the combined stat × relic × mage × keystone × bounty break multiplier. */
+export const MAX_BREAK_BONUS_MULT = 3.0;
+
 export function shredBossBreakGauge(
   state: CombatRunState,
   monster: MonsterEntity,
@@ -159,7 +162,8 @@ export function shredBossBreakGauge(
     monster.hp <= 0 ||
     (!monster.isBoss && !monster.isMiniBoss) ||
     typeof monster.breakGauge !== 'number' ||
-    (monster.bossStunnedTurns ?? 0) > 0
+    (monster.bossStunnedTurns ?? 0) > 0 ||
+    monster.bossBreakImmune
   ) {
     return;
   }
@@ -183,14 +187,12 @@ export function shredBossBreakGauge(
   }
   const effectiveExtraMult = isSpecialShred && extraMult === 1.0 ? 2.0 : extraMult;
 
-  const totalShred =
-    baseShred *
-    effectiveExtraMult *
-    statMult *
-    hammerMult *
-    warderMult *
-    overdriveMult *
-    bountyBreakMult;
+  // v7.1: relic/mage/keystone/stat break bonuses multiply but are capped as a group
+  const bonusBreakMult = Math.min(
+    MAX_BREAK_BONUS_MULT,
+    statMult * hammerMult * warderMult * overdriveMult * bountyBreakMult,
+  );
+  const totalShred = baseShred * effectiveExtraMult * bonusBreakMult;
   monster.breakGauge = Math.max(0, Number((monster.breakGauge - totalShred).toFixed(2)));
 
   if (monster.breakGauge <= 0) {
@@ -222,6 +224,15 @@ export function shredBossBreakGauge(
   }
 }
 
+let resolvingEnemyAttackPhase = false;
+/** Set by the enemy-attack resolver (burn ticks + monster actions run before `state.phase` flips). */
+export function setResolvingEnemyAttackPhase(v: boolean): void {
+  resolvingEnemyAttackPhase = v;
+}
+export function isResolvingEnemyAttackPhase(): boolean {
+  return resolvingEnemyAttackPhase;
+}
+
 export function triggerBossPhase2Enrage(state: CombatRunState, boss: MonsterEntity): void {
   boss.phase2Triggered = true;
   // v7.0 Phase-2 Enrage: purge existing player-helping freebie props from the arena
@@ -243,10 +254,13 @@ export function triggerBossPhase2Enrage(state: CombatRunState, boss: MonsterEnti
     y: center.y,
   });
 
-  // Immediately ready next turn's 3-col slam threat if not stunned
+  // Immediately ready next turn's 3-col slam threat if not stunned.
+  // v7.1: if phase 2 starts during the enemy's own attack phase (e.g. a burn tick), don't lock a
+  // slam that would land in that same phase without any warning — the boss telegraphs next turn.
   if ((boss.bossStunnedTurns ?? 0) <= 0) {
     boss.actionCd = 1;
-    if (!boss.bossSlamCols || boss.bossSlamCols.length === 0) {
+    const inEnemyAttackPhase = state.phase === 'enemy_attack' || isResolvingEnemyAttackPhase();
+    if (!inEnemyAttackPhase && (!boss.bossSlamCols || boss.bossSlamCols.length === 0)) {
       boss.bossSlamCols = computeBossSlamColumns(state.heroX);
     }
   }

@@ -26,8 +26,10 @@ import {
 } from '../core/mageArsenalCatalog';
 import {
   getUnlockedGearSlots,
+  isGearForgeUnlocked,
   isGearSlotUnlocked,
   isGearUpgradeUnlocked,
+  isTreasureChestUnlocked,
 } from './progressionGates';
 import {
   drawGachaRandom,
@@ -201,6 +203,9 @@ export function rollSeededGearDrop(
   return { item, nextRngState: rng };
 }
 
+/** Highest bag-gear tier that full-bag logic may auto-smelt to make room (T3+ is never destroyed). */
+export const FULL_BAG_MAX_SACRIFICE_TIER = 2;
+
 export function insertGearDropIntoInventory(
   inventory: readonly GearItemData[],
   item: GearItemData,
@@ -238,6 +243,34 @@ export function insertGearDropIntoInventory(
     const sacIdx = working.findIndex((it) => !it.locked && !it.relicId && it.tier === 1);
     if (sacIdx >= 0) {
       const sacrificed = working.splice(sacIdx, 1)[0]!;
+      const rw = getGearSmeltReward(sacrificed);
+      working.unshift(item);
+      return {
+        nextInventory: working,
+        addedToBag: true,
+        autoSmelted: true,
+        smeltGold: rw.gold,
+        smeltCrystals: rw.crystals,
+      };
+    }
+  }
+
+  // v7.1: a higher-tier drop may replace the weakest unlocked T1/T2 bag piece instead of being
+  // smelted itself; T3+ bag gear is never auto-destroyed.
+  if (!item.relicId) {
+    let swapIdx = -1;
+    for (let i = 0; i < working.length; i += 1) {
+      const it = working[i]!;
+      if (it.locked || it.relicId || it.tier > FULL_BAG_MAX_SACRIFICE_TIER || it.tier >= item.tier) continue;
+      if (swapIdx < 0) {
+        swapIdx = i;
+        continue;
+      }
+      const best = working[swapIdx]!;
+      if (it.tier < best.tier || (it.tier === best.tier && it.level < best.level)) swapIdx = i;
+    }
+    if (swapIdx >= 0) {
+      const sacrificed = working.splice(swapIdx, 1)[0]!;
       const rw = getGearSmeltReward(sacrificed);
       working.unshift(item);
       return {
@@ -926,6 +959,9 @@ export function startReforgePreviewState(
   preview: PendingReforgePreview | null;
   nextSave: PersistentSave;
 } {
+  if (!isGearForgeUnlocked(save)) {
+    return { ok: false, preview: null, nextSave: save };
+  }
   let workingSave = save;
   if (workingSave.pendingReforgePreview) {
     const activeTarget = resolveGearTarget(
@@ -1086,7 +1122,11 @@ export function reforgeGearAffixesState(
   save: PersistentSave,
   target: FlexibleGearTarget,
 ): { ok: boolean; updated: GearItemData | null; nextSave: PersistentSave } {
-  if (save.gold < REFORGE_GOLD_COST || save.crystals < REFORGE_CRYSTAL_COST) {
+  if (
+    !isGearForgeUnlocked(save) ||
+    save.gold < REFORGE_GOLD_COST ||
+    save.crystals < REFORGE_CRYSTAL_COST
+  ) {
     return { ok: false, updated: null, nextSave: save };
   }
 
@@ -1155,7 +1195,11 @@ export function convertGearSetState(
   target: FlexibleGearTarget,
   desiredSetId?: GearSetId,
 ): { ok: boolean; updated: GearItemData | null; nextSave: PersistentSave } {
-  if (save.gold < SET_CONVERT_GOLD_COST || save.crystals < SET_CONVERT_CRYSTAL_COST) {
+  if (
+    !isGearForgeUnlocked(save) ||
+    save.gold < SET_CONVERT_GOLD_COST ||
+    save.crystals < SET_CONVERT_CRYSTAL_COST
+  ) {
     return { ok: false, updated: null, nextSave: save };
   }
 
@@ -1297,7 +1341,20 @@ export function getRelicAscendPreview(
   if (isBlockedByReforge) {
     relicMergeReason = '请先确认或保留当前洗练预览';
   } else if (!hasEnoughRelicOrCores) {
-    relicMergeReason = `需 ${relicMergeFodderNeeded} 件同部位未锁定T${fromTier}神装（每枚星核可抵1件，当前神装 ${availableRelicFodders.length} + 星核 ${availableCores}）`;
+    // v7.1: summoned relics arrive locked; tell the player when locked duplicates could be used
+    const lockedRelicCandidates = save.inventory.filter(
+      (it) =>
+        it.uid !== piece.uid &&
+        it.locked &&
+        Boolean(it.relicId) &&
+        it.slot === slot &&
+        it.tier === fromTier,
+    ).length;
+    const lockedHint =
+      lockedRelicCandidates > 0
+        ? `；背包中另有 ${lockedRelicCandidates} 件已锁定的同阶神装，解锁后即可作为材料`
+        : '';
+    relicMergeReason = `需 ${relicMergeFodderNeeded} 件同部位未锁定T${fromTier}神装（每枚星核可抵1件，当前神装 ${availableRelicFodders.length} + 星核 ${availableCores}）${lockedHint}`;
   } else if (save.gold < relicMergeGoldCost || save.crystals < relicMergeCrystalCost) {
     relicMergeReason = `材料不足（需 ${relicMergeGoldCost} 金币 + ${relicMergeCrystalCost} 晶石）`;
   }
@@ -1493,7 +1550,7 @@ export function openTreasureChestState(
   freeChestAvailable: boolean = isDailyFreeChestAvailable(save),
 ): ChestOpenTransition {
   const costGems = freeChestAvailable ? 0 : CHEST_GEM_COST;
-  if (save.gems < costGems) {
+  if (!isTreasureChestUnlocked(save) || save.gems < costGems) {
     return {
       ok: false,
       item: null,

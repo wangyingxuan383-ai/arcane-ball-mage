@@ -219,6 +219,8 @@ export interface MonsterEntity {
   breakMax?: number;
   bossStunnedTurns?: number;
   bossStunAppliedTurn?: number;
+  /** v7.1: break gauge can't be shred again until the boss has taken one real action after a stun. */
+  bossBreakImmune?: boolean;
   phase2Triggered?: boolean;
   hitThisTurn?: boolean;
   actionCd: number;
@@ -783,7 +785,10 @@ export interface PersistentSave {
   mages?: Partial<Record<MageHeroId, OwnedMageState>>;
   wishScrolls?: number;
   astralEmbers?: number;
+  /** Legacy shared pity (pre-v7.1). Read only as a fallback for banners missing from `pityByBanner`. */
   pityCounter?: number;
+  /** v7.1+: independent ★5 pity per summon banner. */
+  pityByBanner?: Partial<Record<SummonBannerId, number>>;
   totalSummons?: number;
 
   patrolState?: PatrolPersistenceState;

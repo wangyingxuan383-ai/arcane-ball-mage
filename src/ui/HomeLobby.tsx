@@ -33,6 +33,7 @@ import {
   ALL_GEAR_SLOTS,
   DAILY_BOUNTY_EXTRA_GEM_COST,
   DAILY_BOUNTY_FREE_TICKETS,
+  DAILY_BOUNTY_MAX_EXTRA_TICKETS,
   PATROL_MAX_MINUTES,
   PATROL_MIN_CLAIM_MINUTES,
   QUICK_PATROL_DAILY_LIMIT,
@@ -437,6 +438,10 @@ export const HomeLobby: React.FC = () => {
   const freeBountyTicketsLeft = Math.max(
     0,
     DAILY_BOUNTY_FREE_TICKETS - bountyTicketsUsed,
+  );
+  const extraBountyTicketsLeft = Math.max(
+    0,
+    DAILY_BOUNTY_FREE_TICKETS + DAILY_BOUNTY_MAX_EXTRA_TICKETS - Math.max(bountyTicketsUsed, DAILY_BOUNTY_FREE_TICKETS),
   );
   const featuredBountyMageMeta = MAGE_HERO_META[todayBounty.featuredMageId];
   const ownsFeaturedBountyMage = Boolean(
@@ -1731,7 +1736,9 @@ export const HomeLobby: React.FC = () => {
                         {todayBounty.title}
                       </span>
                       <span className="sc-pill-stroke whitespace-nowrap rounded-full border border-sky-400/50 bg-sky-950/85 px-2 py-0.5 text-[10px] text-sky-200">
-                        免费讨伐 {freeBountyTicketsLeft}/{DAILY_BOUNTY_FREE_TICKETS}
+                        {freeBountyTicketsLeft > 0
+                          ? `免费讨伐 ${freeBountyTicketsLeft}/${DAILY_BOUNTY_FREE_TICKETS}`
+                          : `额外讨伐 ${extraBountyTicketsLeft}/${DAILY_BOUNTY_MAX_EXTRA_TICKETS}`}
                       </span>
                     </div>
                     <h3 className="sc-title-stroke truncate text-base text-white">

@@ -239,6 +239,7 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
         ...useGameStore.getState().save,
         wishScrolls: 1,
         pityCounter: HARD_PITY_CAP - 1,
+        pityByBanner: { banner_relics: HARD_PITY_CAP - 1 },
       },
       'banner_relics',
       1,
