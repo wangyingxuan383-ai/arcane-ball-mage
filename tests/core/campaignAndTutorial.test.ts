@@ -413,7 +413,7 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     useGameStore.setState((st) => ({ save: { ...st.save, unlockedChapter: Math.max(st.save.unlockedChapter, 10) } }));
     useGameStore.getState().startEndlessTower();
     const activeEndless = useGameStore.getState().activeRun!;
-    activeEndless.wave = 10; // 9 cleared floors -> 315 bonus gold, 30 gems, 2 crystals
+    activeEndless.wave = 10; // 9 cleared floors (new record) -> 720 bonus gold (Σ60+4f), 30 gems, 2 crystals
     activeEndless.goldCollected = 200;
     activeEndless.gemsCollected = 15;
     activeEndless.crystalsCollected = 3;
@@ -423,7 +423,7 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
 
     useGameStore.getState().retryCurrentBattle();
     const salvaged = useGameStore.getState().save;
-    expect(salvaged.gold).toBe(goldBeforeRetry + 200 + 9 * 35);
+    expect(salvaged.gold).toBe(goldBeforeRetry + 200 + 720);
     expect(salvaged.gems).toBe(gemsBeforeRetry + 15 + 30);
     expect(salvaged.crystals).toBe(cryBeforeRetry + 3 + 2);
     expect(salvaged.endlessBestWave).toBe(9);

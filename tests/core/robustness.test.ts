@@ -20,6 +20,7 @@ import {
   parseAutoSavedRunJson,
 } from '../../src/store/checkpointPersistence';
 import { smeltInventoryItemState } from '../../src/store/gearVaultLogic';
+import { computeEndlessTowerRewards } from '../../src/store/mageSummonLogic';
 import {
   LAST_GOOD_BACKUP_KEY,
   SAVE_STORAGE_KEY,
@@ -171,5 +172,22 @@ describe('v7.1 robustness: saves, checkpoints, clocks', () => {
     for (let i = 0; i < MAX_CHECKPOINT_CRASHES; i += 1) noteCheckpointCrash(run.turnsPlayed);
     expect(loadAutoSavedRun()).toBeNull();
     expect(storage.getItem(AUTOSAVE_RUN_KEY)).toBeNull();
+  });
+
+  it('G1: re-climbing endless floors pays gold only; premium rewards need a new record', () => {
+    const run = { goldCollected: 100, gemsCollected: 20, crystalsCollected: 4 };
+    const first = computeEndlessTowerRewards(0, 12, run);
+    expect(first.totalGems).toBe(20 + 40);
+    expect(first.totalCrystals).toBe(4 + 4);
+    const repeat = computeEndlessTowerRewards(12, 12, run);
+    expect(repeat.totalGems).toBe(0);
+    expect(repeat.totalCrystals).toBe(0);
+    expect(repeat.bonusScrolls).toBe(0);
+    expect(repeat.totalGold).toBe(first.totalGold);
+    // pushing 3 floors past the record pays only for the new ones
+    const push = computeEndlessTowerRewards(12, 15, run);
+    expect(push.bonusGems).toBe(10);
+    expect(push.bonusScrolls).toBe(1);
+    expect(push.totalGems).toBe(10 + 4);
   });
 });

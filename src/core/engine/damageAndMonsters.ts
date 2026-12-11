@@ -1066,6 +1066,15 @@ export function damageMonster(
   const fireTier = state.ballTiers?.fire ?? 1;
   const fireBurnAuraMult =
     monster.burnTurns > 0 && fireTier >= 2 ? (fireTier >= 3 ? 1.25 : 1.15) : 1;
+  // v7.1: conditional pet passives so the dragon / owl / slime match the fox's flat +14% ATK
+  const petTargetMult =
+    state.activePetId === 'ice_dragon' && monster.frozenTurns > 0
+      ? 1.14
+      : state.activePetId === 'thunder_owl' && monster.row <= 2
+        ? 1.14
+        : state.activePetId === 'gold_slime' && (state.heroShield ?? 0) > 0
+          ? 1.12
+          : 1;
   const iceTier = state.ballTiers?.ice ?? 1;
   const iceControlAuraMult =
     (monster.frozenTurns > 0 || isBreakBonus) && iceTier >= 2 ? (iceTier >= 3 ? 1.3 : 1.18) : 1;
@@ -1075,6 +1084,7 @@ export function damageMonster(
     Math.round(
       rawDamage *
         bossMult *
+        petTargetMult *
         // v7.1: target-side vulnerability/aura multipliers still multiply, but as a group they are
         // capped so rare full stacks can't explode (school × vuln × arcane × treant × auras ≤ 3.0)
         Math.min(

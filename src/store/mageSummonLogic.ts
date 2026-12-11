@@ -81,6 +81,8 @@ import {
   QUICK_PATROL_MINUTES,
   SINGLE_SUMMON_GEM_COST,
   SWEEP_DAILY_LIMIT,
+  SWEEP_MIN_STARS,
+  TWO_STAR_SWEEP_SCALE,
   SWEEP_FREE_DAILY,
   SWEEP_GEM_COST,
   computePatrolRewardPreview,
@@ -1569,7 +1571,7 @@ export function sweepChapterState(
     chapterId < 1 ||
     chapterId > TOTAL_CAMPAIGN_CHAPTERS ||
     chapterId > save.unlockedChapter ||
-    (save.chapterStars[chapterId] ?? 0) < 3
+    (save.chapterStars[chapterId] ?? 0) < SWEEP_MIN_STARS
   ) {
     return {
       ok: false,
@@ -1624,8 +1626,20 @@ export function sweepChapterState(
   rng = recipientRes.nextRngState;
   const targetMageId = recipientRes.targetMageId;
 
-  const rawShards = 4 + Math.min(6, Math.floor(chapterId / 4));
+  // v7.1: ★★ chapters can be swept too, at 60% of the ★★★ rewards (gear drops 60% of the time)
+  const sweepScale = (save.chapterStars[chapterId] ?? 0) >= 3 ? 1 : TWO_STAR_SWEEP_SCALE;
+  const rawShards = Math.max(
+    1,
+    Math.round((4 + Math.min(6, Math.floor(chapterId / 4))) * sweepScale),
+  );
   const shardRes = grantMageShardsWithOverflow(baseMages, targetMageId, rawShards);
+
+  let gearRolls = true;
+  if (sweepScale < 1) {
+    const gearChance = drawMetaRandom(rng);
+    rng = gearChance.nextState;
+    gearRolls = gearChance.u < TWO_STAR_SWEEP_SCALE;
+  }
 
   const tierDraw = drawMetaRandom(rng);
   rng = tierDraw.nextState;
@@ -1645,23 +1659,22 @@ export function sweepChapterState(
     nextDiscovered.add(`gear_set:${gearDropped.setId}`);
   }
 
-  const ins = insertGearDropIntoInventory(
-    save.inventory,
-    gearDropped,
-    Boolean(save.autoSmeltTier1WhenFull),
-  );
+  const ins = gearRolls
+    ? insertGearDropIntoInventory(save.inventory, gearDropped, Boolean(save.autoSmeltTier1WhenFull))
+    : { nextInventory: save.inventory, smeltGold: 0, smeltCrystals: 0 };
 
   const fortuneMult = 1 + (save.talents?.fortune ?? 0) * 0.06;
   const repeatClearGold = Math.round((180 + chapterId * 90) * 0.45);
   const waveLootGold = Math.round((130 + chapterId * 36) * fortuneMult);
-  const goldGained = repeatClearGold + waveLootGold + ins.smeltGold;
+  const goldGained =
+    Math.round((repeatClearGold + waveLootGold) * sweepScale) + ins.smeltGold;
 
   return {
     ok: true,
     goldGained,
     shardsGained: shardRes.shardsAdded,
     targetMageId,
-    gearDropped,
+    gearDropped: gearRolls ? gearDropped : null,
     costGems,
     overflowEmbersGained: shardRes.overflowEmbers,
     nextSave: {
@@ -1748,6 +1761,58 @@ function settleBountyRunGems(run: CombatRunState, isVictory: boolean): { gems: n
   return isVictory ? { gems: g, gold: 0 } : { gems: 0, gold: g * REPLAY_CHEST_GEM_GOLD_RATE };
 }
 
+/** v7.1: endless gold per cleared floor — repeatable, grows with height. */
+export function endlessFloorGold(floor: number): number {
+  return 60 + 4 * floor;
+}
+
+/**
+ * v7.1: endless tower settlement. Gold is paid for every floor cleared (60 + 4×floor), but
+ * gems / crystals / wish scrolls — milestone and in-run drops — are only paid for floors above the
+ * previous record, so re-climbing floors 1–N every day no longer farms premium currency.
+ */
+export function computeEndlessTowerRewards(
+  prevBest: number,
+  clearedFloors: number,
+  run: Pick<CombatRunState, 'goldCollected' | 'gemsCollected' | 'crystalsCollected'>,
+): {
+  bonusGold: number;
+  bonusGems: number;
+  bonusCrystals: number;
+  bonusScrolls: number;
+  totalGold: number;
+  totalGems: number;
+  totalCrystals: number;
+  newRecordFloors: number;
+} {
+  const best = Math.max(0, Math.floor(Number.isFinite(prevBest) ? prevBest : 0));
+  const cleared = Math.max(0, Math.floor(clearedFloors));
+  let bonusGold = 0;
+  for (let f = 1; f <= cleared; f++) bonusGold += endlessFloorGold(f);
+  const newRecordFloors = Math.max(0, cleared - best);
+  const bonusGems = Math.max(0, Math.floor(cleared / 3) * 10 - Math.floor(best / 3) * 10);
+  const bonusCrystals = Math.max(0, Math.floor(cleared / 5) * 2 - Math.floor(best / 5) * 2);
+  const bonusScrolls = cleared >= 15 && best < 15 ? 1 : 0;
+  // in-run gem/crystal drops scale with the share of floors that were new records
+  const newShare = cleared > 0 ? newRecordFloors / cleared : 0;
+  const runGems = Math.max(0, finiteOrZero(run.gemsCollected)) * newShare;
+  const runCrystals = Math.max(0, finiteOrZero(run.crystalsCollected)) * newShare;
+  return {
+    bonusGold,
+    bonusGems,
+    bonusCrystals,
+    bonusScrolls,
+    totalGold: Math.max(0, Math.round(finiteOrZero(run.goldCollected) + bonusGold)),
+    totalGems: Math.max(0, Math.round(runGems + bonusGems)),
+    totalCrystals: Math.max(0, Math.round(runCrystals + bonusCrystals)),
+    newRecordFloors,
+  };
+}
+
+function finiteOrZero(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
 export function salvageUnsettledRunIntoSave(
   save: PersistentSave,
   run: CombatRunState | null,
@@ -1775,12 +1840,10 @@ export function salvageUnsettledRunIntoSave(
 
   if (run.mode === 'endless_tower') {
     const clearedFloors = Math.max(0, run.wave - 1);
-    const bonusGold = clearedFloors * 35;
-    const bonusGems = Math.floor(clearedFloors / 3) * 10;
-    const bonusCrystals = Math.floor(clearedFloors / 5) * 2;
-    const goldGain = Math.max(0, Math.round((run.goldCollected ?? 0) + bonusGold));
-    const gemGain = Math.max(0, Math.round((run.gemsCollected ?? 0) + bonusGems));
-    const crystalGain = Math.max(0, Math.round((run.crystalsCollected ?? 0) + bonusCrystals));
+    const er = computeEndlessTowerRewards(save.endlessBestWave, clearedFloors, run);
+    const goldGain = er.totalGold;
+    const gemGain = er.totalGems;
+    const crystalGain = er.totalCrystals;
     const nextEndlessBest = Math.max(save.endlessBestWave, clearedFloors);
 
     if (
@@ -1990,16 +2053,11 @@ export function computeBattleSettlement(
   if (run.mode === 'endless_tower') {
     const clearedFloors = Math.max(0, run.wave - (outcome === 'defeat' ? 1 : 0));
     const nextEndlessBest = Math.max(save.endlessBestWave, clearedFloors);
-    const bonusGold = clearedFloors * 35;
-    const bonusGems = Math.floor(clearedFloors / 3) * 10;
-    const bonusCrystals = Math.floor(clearedFloors / 5) * 2;
-    const bonusScrolls = clearedFloors >= 15 ? 1 : 0;
-    const totalGoldGain = Math.max(0, Math.round(run.goldCollected + bonusGold));
-    const totalGemGain = Math.max(0, Math.round((run.gemsCollected ?? 0) + bonusGems));
-    const totalCrystalGain = Math.max(
-      0,
-      Math.round((run.crystalsCollected ?? 0) + bonusCrystals),
-    );
+    const er = computeEndlessTowerRewards(save.endlessBestWave, clearedFloors, run);
+    const { bonusGold, bonusGems, bonusCrystals, bonusScrolls } = er;
+    const totalGoldGain = er.totalGold;
+    const totalGemGain = er.totalGems;
+    const totalCrystalGain = er.totalCrystals;
     const earnedStars: 1 | 2 | 3 =
       clearedFloors >= 20 ? 3 : clearedFloors >= 10 ? 2 : 1;
 

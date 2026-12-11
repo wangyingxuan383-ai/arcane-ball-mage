@@ -4,6 +4,7 @@ import {
   type AimSecondaryRay,
   BOARD,
   type BallKind,
+  type MageHeroId,
   type BoardPropEntity,
   type CombatRunState,
   type MonsterEntity,
@@ -12,6 +13,17 @@ import {
   gridCellCenter,
 } from '../contracts';
 import { MAGE_HERO_META } from '../mageArsenalCatalog';
+import { SKILL_UPGRADES } from '../catalog';
+
+/** Fused (awakening-combo) balls plus the ★5 mage awakened balls — never overwritten by ★5. */
+const AWAKENED_BALL_KINDS: ReadonlySet<BallKind> = new Set<BallKind>([
+  ...SKILL_UPGRADES.filter((s) => s.isAwakeningCombo && s.ballGrant).map((s) => s.ballGrant!),
+  'god_lance',
+  'blizzard',
+  'meteor',
+  'cross_laser',
+  'supernova',
+]);
 import {
   applyFreezeToMonster,
   applyFrostCrownIfFrozen,
@@ -3517,29 +3529,31 @@ export function fireVolley(state: CombatRunState, rawAimVec: Vec2): boolean {
     state.chilledBallPenalty = 0;
   }
 
-  // Upgrade designated deck slot for ★5 mages
+  // Upgrade designated deck slot for ★5 mages.
+  // v7.1: the awakened ball replaces the first plain 'normal' ball from slot 6 onward (then any
+  // slot ≥6 that is not already a fused/awakened ball) instead of blindly overwriting slot 6 —
+  // which could delete a hard-won fusion for that volley.
   if (state.mageStars >= 5 && volleyDeck.length > 0) {
-    switch (state.activeMageId) {
-      case 'arcane_apprentice':
-        if (state.turnsPlayed % 2 === 0) {
-          if (volleyDeck.length >= 6) volleyDeck[5] = 'god_lance';
-          else volleyDeck[volleyDeck.length - 1] = 'god_lance';
-        }
-        break;
-      case 'frost_archmage':
-        if (volleyDeck.length >= 6) volleyDeck[5] = 'blizzard';
-        break;
-      case 'ember_pyromancer':
-        if (volleyDeck.length >= 6) volleyDeck[5] = 'meteor';
-        break;
-      case 'storm_warder':
-        if (volleyDeck.length >= 6) volleyDeck[5] = 'cross_laser';
-        break;
-      case 'void_chronomancer':
-        if (volleyDeck.length >= 6) volleyDeck[5] = 'supernova';
-        break;
-      case 'shadow_trickster':
-        break;
+    const pickStarSlot = (allowShortDeck: boolean): number => {
+      if (volleyDeck.length < 6) return allowShortDeck ? volleyDeck.length - 1 : -1;
+      for (let i = 5; i < volleyDeck.length; i++) if (volleyDeck[i] === 'normal') return i;
+      for (let i = 5; i < volleyDeck.length; i++) {
+        if (!AWAKENED_BALL_KINDS.has(volleyDeck[i]!)) return i;
+      }
+      return -1;
+    };
+    const awakenedByMage: Partial<Record<MageHeroId, BallKind>> = {
+      arcane_apprentice: 'god_lance',
+      frost_archmage: 'blizzard',
+      ember_pyromancer: 'meteor',
+      storm_warder: 'cross_laser',
+      void_chronomancer: 'supernova',
+    };
+    const awakened = state.activeMageId ? awakenedByMage[state.activeMageId] : undefined;
+    const isApprentice = state.activeMageId === 'arcane_apprentice';
+    if (awakened && (!isApprentice || state.turnsPlayed % 2 === 0)) {
+      const slot = pickStarSlot(isApprentice);
+      if (slot >= 0) volleyDeck[slot] = awakened;
     }
   }
 

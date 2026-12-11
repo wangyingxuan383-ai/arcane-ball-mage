@@ -67,6 +67,9 @@ export const QUICK_PATROL_GEM_COST = 50;
 
 export const SWEEP_FREE_DAILY = 3;
 export const SWEEP_DAILY_LIMIT = 10;
+/** v7.1: minimum stars to sweep a chapter (★★ allowed at reduced rewards). */
+export const SWEEP_MIN_STARS = 2;
+export const TWO_STAR_SWEEP_SCALE = 0.6;
 export const SWEEP_GEM_COST = 20;
 
 export const ALL_SUMMON_BANNER_IDS: readonly SummonBannerId[] = [

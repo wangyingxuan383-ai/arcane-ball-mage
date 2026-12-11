@@ -1561,6 +1561,28 @@ function buildAllCodexEntries(): CodexEntryDef[] {
     defaultUnlocked: true,
   });
 
+  entries.push({
+    id: 'rule:endless_rewards',
+    category: 'rules',
+    title: '无尽魔塔·纪录奖励',
+    subtitle: '金币每层都给；宝石、晶石与祈愿卷轴只奖励刷新纪录的层数',
+    rarityTier: 'rare',
+    icon: '🏆',
+    tags: ['无尽魔塔', '奖励规则'],
+    statChips: [
+      { label: '每层金币', value: '60 + 4×层数', tone: 'gold' },
+      { label: '纪录奖励', value: '每 3 层 10 宝石 · 每 5 层 2 晶石', tone: 'cyan' },
+    ],
+    detailBody:
+      '· 每通过一层都能拿到金币，层数越高金币越多（60 + 4×层数）。\n' +
+      '· 宝石、晶石的里程碑奖励，以及塔内掉落的宝石与晶石，只会按「超过历史最高层」的部分发放。\n' +
+      '· 首次突破第 15 层额外赠送 1 张祈愿卷轴。\n' +
+      '· 重复爬已经到达过的楼层只拿金币，想要宝石就去挑战更高的纪录吧。',
+    threatBanner: '主城「无尽塔 · N层」显示的就是你的历史最高纪录。',
+    counterBanner: '每次冲击纪录前，先把装备、圣兽和流派构筑养到位。',
+    defaultUnlocked: true,
+  });
+
   // v7.1: chapter wave themes (formation roster features)
   for (const themeId of CHAPTER_WAVE_THEME_ROTATION) {
     const th = CHAPTER_WAVE_THEME_META[themeId];

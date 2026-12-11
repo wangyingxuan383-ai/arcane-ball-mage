@@ -44,6 +44,7 @@ import {
   SWEEP_DAILY_LIMIT,
   SWEEP_FREE_DAILY,
   SWEEP_GEM_COST,
+  SWEEP_MIN_STARS,
   buildDefaultMagesRecord,
   computePatrolRewardsForMinutes,
   countMergeableTriplets,
@@ -386,7 +387,7 @@ export const HomeLobby: React.FC = () => {
   const bestWave = save.bestWaves[chapter.id] ?? 0;
   const earnedStars = save.chapterStars[chapter.id] ?? 0;
   const isChapterLocked = chapter.id > save.unlockedChapter;
-  const isThreeStarSweepVisible = !isChapterLocked && earnedStars >= 3;
+  const isThreeStarSweepVisible = !isChapterLocked && earnedStars >= SWEEP_MIN_STARS;
   const isCompactLobbyStage =
     isThreeStarSweepVisible ||
     (save.unlockedChapter === 1 && chapter.id === 1 && !autoSavedRun) ||
@@ -1026,7 +1027,15 @@ export const HomeLobby: React.FC = () => {
                             })}
                           </div>
 
-                          {earnedStars >= 3 && (
+                          {earnedStars > 0 && earnedStars < 3 && (
+                            <div
+                              data-testid="three-star-rule-hint"
+                              className="text-center text-[10px] text-amber-200/90"
+                            >
+                              ★★★ 条件：胜利时剩余生命 ≥65%（★★ 扫荡收益 60%）
+                            </div>
+                          )}
+                          {earnedStars >= SWEEP_MIN_STARS && (
                             <button
                               type="button"
                               data-testid="btn-quick-sweep"

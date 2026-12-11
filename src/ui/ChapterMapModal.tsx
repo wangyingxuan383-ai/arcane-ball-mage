@@ -27,6 +27,7 @@ import {
   SWEEP_DAILY_LIMIT,
   SWEEP_FREE_DAILY,
   SWEEP_GEM_COST,
+  SWEEP_MIN_STARS,
   getClaimableStarMilestones,
   getTotalEarnedStars,
   isWaveMilestoneChestClaimable,
@@ -815,9 +816,10 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
                       })}
                     </div>
 
-                    {stars >= 3 && (
+                    {stars >= SWEEP_MIN_STARS && (
                       <button
                         type="button"
+                        title={stars < 3 ? '★★ 扫荡收益为 60%；胜利时剩余生命 ≥65% 可得 ★★★' : undefined}
                         data-testid={`btn-map-quick-sweep-${chap.id}`}
                         disabled={sweepsLeftToday <= 0}
                         onClick={(e) => handleQuickSweepTap(e, chap.id)}

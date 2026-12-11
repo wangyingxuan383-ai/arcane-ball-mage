@@ -142,24 +142,22 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
     if (s.isAwakeningCombo) {
       if ((state.ownedSkills[s.id] ?? 0) >= 2) continue;
       if (!s.comboRequires) continue;
-      const [reqA, reqB] = s.comboRequires;
-      const hasBothReq =
-        reqA === reqB
-          ? state.ballDeck.filter((b) => b === reqA).length >= 2
-          : state.ballDeck.includes(reqA) && state.ballDeck.includes(reqB);
-      if (!hasBothReq) continue;
+      if (!hasComboRequirements(state.ballDeck, s)) continue;
       eligibleCombos.push(s);
       continue;
     }
 
     if (s.ballGrant && !s.isAwakeningCombo && BASE_CONVERTIBLE_SPECIAL_BALLS.has(s.ballGrant)) {
       const currentTier = state.ballTiers?.[s.ballGrant] ?? (state.ballDeck.includes(s.ballGrant) ? 1 : 0);
-      if (currentTier >= 3) continue;
+      // v7.1: a maxed ball that was consumed by a fusion can be offered again (it re-enters the
+      // deck at its kept tier) — fusions needing it were otherwise unreachable for the rest of the run
+      if (currentTier >= 3 && state.ballDeck.includes(s.ballGrant)) continue;
     }
     if (s.enableDeathBlast && state.hasDeathBlast) continue;
     if (s.enableTurnShield && ((state.ownedSkills[s.id] ?? 0) >= 1 || (state.turnShieldRatio ?? 0) >= 0.24)) continue;
     if (s.vampireComboHeal && (state.vampireHealStacks ?? 0) >= MAX_VAMPIRE_HEAL_STACKS) continue;
-    if (s.critAdd && state.critRate >= 0.85) continue;
+    // v7.1: only pure crit cards hit the crit cap — a ball-granting card with a crit rider stays
+    if (s.critAdd && !s.ballGrant && state.critRate >= 0.85) continue;
     if (s.bossDmgAdd && state.bossDamageBonus >= BOSS_DAMAGE_OFFER_THRESHOLD) continue;
     if (s.extraBalls && s.extraBalls > 0 && ballDeckGrowth >= MAX_EXTRA_BALL_DECK_GROWTH) continue;
     if (ONCE_PER_RUN_SKILL_IDS.has(s.id) && (state.ownedSkills[s.id] ?? 0) >= 1) continue;
@@ -197,6 +195,38 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
   return [...picked, ...pickWeightedSkills(repeatableFillers, 3 - picked.length, topSchool, state)];
 }
 
+/** v7.1: alternate ingredients — the railgun accepts either laser orientation. */
+const COMBO_REQUIREMENT_ALTERNATES: Partial<Record<string, Partial<Record<BallKind, BallKind[]>>>> = {
+  combo_railgun_pulse: { laser_h: ['laser_v'] },
+};
+
+/** The two balls a fusion would consume from this deck, or null when it can't be fused. */
+function pickComboIngredients(
+  deck: readonly BallKind[],
+  def: SkillUpgradeDef,
+): [BallKind, BallKind] | null {
+  if (!def.comboRequires) return null;
+  const alts = COMBO_REQUIREMENT_ALTERNATES[def.id] ?? {};
+  const pool = [...deck];
+  const picked: BallKind[] = [];
+  for (const req of def.comboRequires) {
+    const options = [req, ...(alts[req] ?? [])];
+    const found = options.find((k) => pool.includes(k));
+    if (!found) return null;
+    pool.splice(pool.indexOf(found), 1);
+    picked.push(found);
+  }
+  return [picked[0]!, picked[1]!];
+}
+
+export function hasComboRequirements(deck: readonly BallKind[], def: SkillUpgradeDef): boolean {
+  return pickComboIngredients(deck, def) !== null;
+}
+
+function resolveComboConsumption(deck: readonly BallKind[], def: SkillUpgradeDef): BallKind[] {
+  return pickComboIngredients(deck, def) ?? [...(def.comboRequires ?? [])];
+}
+
 function isPureHealCard(s: SkillUpgradeDef): boolean {
   return (
     typeof s.healRatio === 'number' &&
@@ -219,7 +249,7 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
   if (def.isAwakeningCombo && def.comboRequires) {
     const grantCount = def.ballGrant ? 1 : 0;
     let removalsAllowed = Math.max(0, state.ballDeck.length + grantCount - 3);
-    for (const reqKind of def.comboRequires) {
+    for (const reqKind of resolveComboConsumption(state.ballDeck, def)) {
       if (removalsAllowed <= 0) break;
       const idx = state.ballDeck.indexOf(reqKind);
       if (idx !== -1) {

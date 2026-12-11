@@ -1703,7 +1703,9 @@ export function advanceWaveWithHeal(state: CombatRunState): void {
 
   // shadow_trickster ★3 grants 1 evade charge (up to 3) every 3 waves
   if (state.activeMageId === 'shadow_trickster' && state.mageStars >= 3 && state.wave % 3 === 1) {
-    state.evadeCharges = Math.min(3, (state.evadeCharges ?? 0) + 1);
+    // v7.1: never lowers charges already raised above 3 by the ultimate (cap 5)
+    const prevEvade = state.evadeCharges ?? 0;
+    state.evadeCharges = Math.max(prevEvade, Math.min(3, prevEvade + 1));
   }
 
   spawnWave(state, state.wave, true);
