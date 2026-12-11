@@ -211,7 +211,7 @@ describe('Save Architecture v6 — Versioned Migration Chain, ABM6-/ABM5- Backup
 
     // Tier 4 staff & locked bag boots enriched deterministically
     expect(save.equipped.staff?.setId).toBeDefined();
-    expect(save.equipped.staff?.affixes?.length).toBe(3);
+    expect(save.equipped.staff?.affixes?.length).toBe(4); // 3 base + v7.2 T4 bonus slot
     expect(save.inventory[0]?.locked).toBe(true);
     expect(save.inventory[0]?.setId).toBeDefined();
     expect(save.seenTabUnlocks).toEqual([

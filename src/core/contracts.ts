@@ -392,7 +392,12 @@ export type GearSetId =
   | 'radiant_aegis'
   | 'titan_breaker'
   | 'chrono_weaver'
-  | 'verdant_pact';
+  | 'verdant_pact'
+  // v7.2
+  | 'storm_herald'
+  | 'bone_reaper'
+  | 'beast_bond'
+  | 'fortune_seeker';
 
 export type GearAffixKind =
   | 'crit_rate'
@@ -402,7 +407,24 @@ export type GearAffixKind =
   | 'flank_dmg'
   | 'ult_charge'
   | 'wave_shield'
-  | 'atk_pct';
+  | 'atk_pct'
+  // v7.2
+  | 'fire_dmg'
+  | 'frost_dmg'
+  | 'thunder_dmg'
+  | 'pierce_dmg'
+  | 'pet_dmg'
+  | 'kill_heal';
+
+/** v7.2: additive bonuses (0.15 = +15%); killHeal is a share of max HP per kill */
+export interface GearExtras {
+  fire: number;
+  frost: number;
+  thunder: number;
+  pierce: number;
+  pet: number;
+  killHeal: number;
+}
 
 export interface GearAffix {
   kind: GearAffixKind;
@@ -421,7 +443,14 @@ export type RelicGearId =
   | 'relic_bracer_thunder'
   | 'relic_bracer_gravity'
   | 'relic_boots_phantom'
-  | 'relic_boots_windwalker';
+  | 'relic_boots_windwalker'
+  // v7.2
+  | 'relic_staff_tidecaller'
+  | 'relic_robe_bonelord'
+  | 'relic_ring_beastlord'
+  | 'relic_crown_fortune'
+  | 'relic_bracer_executioner'
+  | 'relic_boots_tide';
 
 export interface GearItemData {
   uid: string;
@@ -678,6 +707,8 @@ export interface CombatRunState {
   gearArmorReduction?: number;
   gearElemDmgBonus?: number;
   gearCritDmgBonus?: number;
+  /** v7.2: element/mechanic damage and on-kill heal from the new affixes, sets and S-relics */
+  gearExtras?: GearExtras;
   extraWaveTacticalSteps?: number;
   ballTiers?: Partial<Record<BallKind, number>>;
 

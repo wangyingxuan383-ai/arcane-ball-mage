@@ -606,6 +606,47 @@ export const GEAR_SET_META: Record<GearSetId, GearSetMetaDef> = {
     twoPieceDesc: '2件：生命上限 +12%，护甲减伤 +6%，过波额外回复 +4% 生命',
     fourPieceDesc: '4件：触发回血或护盾后本回合全弹附加 +16% 灵脉穿透伤，受击反震全场 35% 攻',
   },
+  // v7.2: 4 new sets
+  storm_herald: {
+    id: 'storm_herald',
+    name: '雷霆先驱套',
+    shortName: '雷霆套',
+    icon: '🌩️',
+    colorHex: '#facc15',
+    badgeClass: 'border-yellow-400/70 bg-yellow-950/90 text-yellow-100',
+    twoPieceDesc: '2件：雷系弹珠（闪电/雷暴/磁轨）伤害 +15%',
+    fourPieceDesc: '4件：对麻痹或超导中的敌人伤害 +25%',
+  },
+  bone_reaper: {
+    id: 'bone_reaper',
+    name: '骸骨收割套',
+    shortName: '骸骨套',
+    icon: '💀',
+    colorHex: '#a3e635',
+    badgeClass: 'border-lime-400/70 bg-lime-950/90 text-lime-100',
+    twoPieceDesc: '2件：穿透系弹珠（钻头/狙击/穿云/熔芯）伤害 +15%',
+    fourPieceDesc: '4件：对生命低于 30% 的敌人伤害 +30%',
+  },
+  beast_bond: {
+    id: 'beast_bond',
+    name: '兽灵契约套',
+    shortName: '兽灵套',
+    icon: '🐾',
+    colorHex: '#2dd4bf',
+    badgeClass: 'border-teal-400/70 bg-teal-950/90 text-teal-100',
+    twoPieceDesc: '2件：圣兽技能伤害 +25%',
+    fourPieceDesc: '4件：圣兽技能伤害再 +50%',
+  },
+  fortune_seeker: {
+    id: 'fortune_seeker',
+    name: '寻宝者套',
+    shortName: '寻宝套',
+    icon: '🪙',
+    colorHex: '#fbbf24',
+    badgeClass: 'border-amber-400/70 bg-amber-950/90 text-amber-100',
+    twoPieceDesc: '2件：本局金币 +20%',
+    fourPieceDesc: '4件：击败精英必定获得秘宝三选一',
+  },
 };
 
 export const ALL_GEAR_SET_IDS: readonly GearSetId[] = [
@@ -617,6 +658,10 @@ export const ALL_GEAR_SET_IDS: readonly GearSetId[] = [
   'titan_breaker',
   'chrono_weaver',
   'verdant_pact',
+  'storm_herald',
+  'bone_reaper',
+  'beast_bond',
+  'fortune_seeker',
 ];
 
 export function computeEquippedSetCounts(
@@ -631,6 +676,10 @@ export function computeEquippedSetCounts(
     titan_breaker: 0,
     chrono_weaver: 0,
     verdant_pact: 0,
+    storm_herald: 0,
+    bone_reaper: 0,
+    beast_bond: 0,
+    fortune_seeker: 0,
   };
   for (const piece of Object.values(equipped)) {
     if (piece?.setId && counts[piece.setId] !== undefined) {
@@ -652,6 +701,13 @@ export const GEAR_AFFIX_META: Record<
   ult_charge: { label: '奥义充能', icon: '🔋', minVal: 0.06, maxVal: 0.15 },
   wave_shield: { label: '过波护盾', icon: '🛡️', minVal: 0.03, maxVal: 0.07 },
   atk_pct: { label: '攻击加成', icon: '⚔️', minVal: 0.04, maxVal: 0.1 },
+  // v7.2
+  fire_dmg: { label: '火系增伤', icon: '🔥', minVal: 0.06, maxVal: 0.15 },
+  frost_dmg: { label: '冰系增伤', icon: '❄️', minVal: 0.06, maxVal: 0.15 },
+  thunder_dmg: { label: '雷系增伤', icon: '⚡', minVal: 0.06, maxVal: 0.15 },
+  pierce_dmg: { label: '穿透增伤', icon: '🏹', minVal: 0.06, maxVal: 0.15 },
+  pet_dmg: { label: '圣兽增伤', icon: '🐾', minVal: 0.1, maxVal: 0.25 },
+  kill_heal: { label: '击杀回血', icon: '💚', minVal: 0.004, maxVal: 0.01 },
 };
 
 export const ALL_AFFIX_KINDS: readonly GearAffixKind[] = [
@@ -663,15 +719,39 @@ export const ALL_AFFIX_KINDS: readonly GearAffixKind[] = [
   'ult_charge',
   'wave_shield',
   'atk_pct',
+  'fire_dmg',
+  'frost_dmg',
+  'thunder_dmg',
+  'pierce_dmg',
+  'pet_dmg',
+  'kill_heal',
 ];
+
+/** v7.2: the original 8 affixes fill a piece's base slots (so older rolls are unchanged)… */
+export const BASE_AFFIX_KINDS: readonly GearAffixKind[] = ALL_AFFIX_KINDS.slice(0, 8);
+/** …and T4+ pieces get one extra bonus slot drawn from the 6 element/mechanic affixes. */
+export const BONUS_AFFIX_KINDS: readonly GearAffixKind[] = ALL_AFFIX_KINDS.slice(8);
+
+export function getBonusAffixCount(tier: GearTier): number {
+  return tier >= 4 ? 1 : 0;
+}
+
+export function roundAffixValue(kind: GearAffixKind, raw: number): number {
+  return kind === 'kill_heal'
+    ? Math.max(0.003, Math.round(raw * 1000) / 1000)
+    : Math.max(0.02, Math.round(raw * 100) / 100);
+}
 
 export function formatGearAffixChip(affix: GearAffix): string {
   const meta = GEAR_AFFIX_META[affix.kind];
-  const pct = Math.round(affix.value * 100);
+  if (!meta) return '';
+  // kill heal is a fraction of a percent per kill
+  const pct = affix.kind === 'kill_heal' ? Math.round(affix.value * 1000) / 10 : Math.round(affix.value * 100);
   return `${meta.icon}${meta.label} +${pct}%`;
 }
 
-export function getAffixCountForTier(tier: GearTier, isRelic = false): number {
+/** Base affix slots (original 8-kind pool). */
+export function getBaseAffixCountForTier(tier: GearTier, isRelic = false): number {
   if (isRelic) {
     // v7.2: S-Relics always carry more affixes than a normal piece of the same tier (T3 2 → T4+ 4)
     return tier <= 3 ? 2 : 4;
@@ -683,36 +763,50 @@ export function getAffixCountForTier(tier: GearTier, isRelic = false): number {
   return tier >= 5 ? 4 : 3;
 }
 
+/** Total affix slots = base slots + the v7.2 bonus slot on T4+ pieces. */
+export function getAffixCountForTier(tier: GearTier, isRelic = false): number {
+  return getBaseAffixCountForTier(tier, isRelic) + getBonusAffixCount(tier);
+}
+
 export function rollDeterministicAffixes(
   tier: GearTier,
   seedInput: number,
   isRelic = false,
 ): GearAffix[] {
   const count = getAffixCountForTier(tier, isRelic);
+  const baseCount = getBaseAffixCountForTier(tier, isRelic);
   if (count <= 0) return [];
   let s = (Math.abs(Math.floor(seedInput)) * 1664525 + 1013904223) >>> 0;
   const nextRand = () => {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 0x100000000;
   };
-  const pool = [...ALL_AFFIX_KINDS];
+  const pool = [...BASE_AFFIX_KINDS];
+  const bonusPool = [...BONUS_AFFIX_KINDS];
   const result: GearAffix[] = [];
   const tierScale = Math.min(1, (tier - 1) / 4 + (isRelic ? 0.22 : 0));
 
-  for (let i = 0; i < count && pool.length > 0; i += 1) {
-    const pickIdx = Math.floor(nextRand() * pool.length);
-    const kind = pool.splice(pickIdx, 1)[0]!;
+  for (let i = 0; i < count; i += 1) {
+    const src = i < baseCount ? pool : bonusPool;
+    if (src.length === 0) break;
+    const pickIdx = Math.floor(nextRand() * src.length);
+    const kind = src.splice(pickIdx, 1)[0]!;
     const meta = GEAR_AFFIX_META[kind];
     const raw = meta.minVal + (meta.maxVal - meta.minVal) * (0.35 + 0.65 * nextRand() * tierScale);
-    const rounded = Math.max(0.02, Math.round(raw * 100) / 100);
+    const rounded = roundAffixValue(kind, raw);
     result.push({ kind, value: rounded });
   }
   return result;
 }
 
+/**
+ * Random drops keep rolling the original 8 sets (so set completion odds don't get diluted); the
+ * v7.2 sets come from set conversion and the new S-relics' default sets.
+ */
 export function rollDeterministicSetId(seedInput: number): GearSetId {
-  const idx = Math.abs(Math.floor(seedInput)) % ALL_GEAR_SET_IDS.length;
-  return ALL_GEAR_SET_IDS[idx]!;
+  const rollable = ALL_GEAR_SET_IDS.slice(0, 8);
+  const idx = Math.abs(Math.floor(seedInput)) % rollable.length;
+  return rollable[idx]!;
 }
 
 // ============================================================================
@@ -727,6 +821,8 @@ export interface RelicGearMetaDef {
   defaultSetId: GearSetId;
   morphTitle: string;
   morphDesc: string;
+  /** v7.2: CSS filter for relics that borrow another relic's art */
+  tintFilter?: string;
 }
 
 export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
@@ -838,6 +934,67 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     morphTitle: '疾风战术追猎',
     morphDesc: '每波额外 +1 次战术滑步；使用滑步后张开 14% 疾风护盾，本回合首击必暴且伤害 +25%',
   },
+  // v7.2: 6 new S-relics (icons borrow the same-slot art with a tint until dedicated art lands)
+  relic_staff_tidecaller: {
+    id: 'relic_staff_tidecaller',
+    slot: 'staff',
+    name: 'S·潮汐咏唱权杖',
+    spritePath: '/assets/sprites/relic_staff_eternal.png',
+    tintFilter: 'hue-rotate(150deg) saturate(1.3)',
+    defaultSetId: 'storm_herald',
+    morphTitle: '潮汐回响',
+    morphDesc: '每次释放奥义后获得 20% 最大生命护盾，并使奥义伤害 +15%',
+  },
+  relic_robe_bonelord: {
+    id: 'relic_robe_bonelord',
+    slot: 'robe',
+    name: 'S·骸王亡语披风',
+    spritePath: '/assets/sprites/relic_robe_astral.png',
+    tintFilter: 'hue-rotate(70deg) saturate(1.2)',
+    defaultSetId: 'bone_reaper',
+    morphTitle: '亡语续命',
+    morphDesc: '击杀精英、小首领或首领时回复 8% 最大生命',
+  },
+  relic_ring_beastlord: {
+    id: 'relic_ring_beastlord',
+    slot: 'ring',
+    name: 'S·兽王契约指环',
+    spritePath: '/assets/sprites/relic_ring_ouroboros.png',
+    tintFilter: 'hue-rotate(110deg) saturate(1.4)',
+    defaultSetId: 'beast_bond',
+    morphTitle: '兽王共鸣',
+    morphDesc: '圣兽技能伤害 +60%',
+  },
+  relic_crown_fortune: {
+    id: 'relic_crown_fortune',
+    slot: 'crown',
+    name: 'S·富饶黄金王冠',
+    spritePath: '/assets/sprites/relic_crown_solstice.png',
+    tintFilter: 'hue-rotate(-25deg) saturate(1.5)',
+    defaultSetId: 'fortune_seeker',
+    morphTitle: '黄金丰饶',
+    morphDesc: '本局金币 +35%，全部伤害 +8%',
+  },
+  relic_bracer_executioner: {
+    id: 'relic_bracer_executioner',
+    slot: 'bracer',
+    name: 'S·处刑者护腕',
+    spritePath: '/assets/sprites/relic_bracer_thunder.png',
+    tintFilter: 'hue-rotate(-60deg) saturate(1.4)',
+    defaultSetId: 'bone_reaper',
+    morphTitle: '断罪处刑',
+    morphDesc: '对生命低于 35% 的敌人伤害 +35%',
+  },
+  relic_boots_tide: {
+    id: 'relic_boots_tide',
+    slot: 'boots',
+    name: 'S·潮行战靴',
+    spritePath: '/assets/sprites/relic_boots_phantom.png',
+    tintFilter: 'hue-rotate(160deg) saturate(1.3)',
+    defaultSetId: 'storm_herald',
+    morphTitle: '潮行步法',
+    morphDesc: '每波额外 +1 次战术滑步，开局护盾 +8%',
+  },
 };
 
 export const ALL_RELIC_GEAR_IDS: readonly RelicGearId[] = [
@@ -853,6 +1010,12 @@ export const ALL_RELIC_GEAR_IDS: readonly RelicGearId[] = [
   'relic_bracer_gravity',
   'relic_boots_phantom',
   'relic_boots_windwalker',
+  'relic_staff_tidecaller',
+  'relic_robe_bonelord',
+  'relic_ring_beastlord',
+  'relic_crown_fortune',
+  'relic_bracer_executioner',
+  'relic_boots_tide',
 ];
 
 // ============================================================================
@@ -1100,6 +1263,22 @@ const RELIC_DAILY_UP_ROTATION: readonly {
     relics: ['relic_bracer_gravity', 'relic_boots_windwalker'],
     sets: ['chrono_weaver', 'verdant_pact'],
     label: '今日 UP：虚空臂环 · 疾风战靴 · 时砂/翡翠套',
+  },
+  // v7.2
+  {
+    relics: ['relic_staff_tidecaller', 'relic_boots_tide'],
+    sets: ['storm_herald', 'beast_bond'],
+    label: '今日 UP：潮汐权杖 · 潮行战靴 · 雷霆/兽灵套',
+  },
+  {
+    relics: ['relic_robe_bonelord', 'relic_bracer_executioner'],
+    sets: ['bone_reaper', 'fortune_seeker'],
+    label: '今日 UP：骸王披风 · 处刑护腕 · 骸骨/寻宝套',
+  },
+  {
+    relics: ['relic_ring_beastlord', 'relic_crown_fortune'],
+    sets: ['beast_bond', 'fortune_seeker'],
+    label: '今日 UP：兽王指环 · 富饶王冠 · 兽灵/寻宝套',
   },
 ];
 

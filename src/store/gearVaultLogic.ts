@@ -14,7 +14,10 @@ import {
   type TutorialStepId,
 } from '../core/contracts';
 import {
-  ALL_AFFIX_KINDS,
+  BASE_AFFIX_KINDS,
+  BONUS_AFFIX_KINDS,
+  getBaseAffixCountForTier,
+  roundAffixValue,
   ALL_GEAR_SET_IDS,
   GEAR_AFFIX_META,
   RELIC_GEAR_META,
@@ -566,20 +569,25 @@ function forgeUpgradedPieceWithRng(
   }
 
   if (existing.length < targetCount) {
-    const pool = ALL_AFFIX_KINDS.filter((k) => !usedKinds.has(k));
+    // v7.2: base slots draw from the original 8 affixes, the T4+ bonus slot from the 6 new ones
+    const baseTarget = getBaseAffixCountForTier(nextTier, isRelic);
+    const pool = BASE_AFFIX_KINDS.filter((k) => !usedKinds.has(k));
+    const bonusPool = BONUS_AFFIX_KINDS.filter((k) => !usedKinds.has(k));
     const tierScale = Math.min(1, (nextTier - 1) / 4 + (isRelic ? 0.22 : 0));
-    while (existing.length < targetCount && pool.length > 0) {
+    while (existing.length < targetCount) {
+      const baseFilled = existing.filter((a) => BASE_AFFIX_KINDS.includes(a.kind)).length;
+      const src = baseFilled < baseTarget && pool.length > 0 ? pool : bonusPool.length > 0 ? bonusPool : pool;
+      if (src.length === 0) break;
       const d1 = drawMetaRandom(rng);
       rng = d1.nextState;
-      const pickIdx = Math.floor(d1.u * pool.length);
-      const kind = pool.splice(pickIdx, 1)[0]!;
+      const pickIdx = Math.floor(d1.u * src.length);
+      const kind = src.splice(pickIdx, 1)[0]!;
       usedKinds.add(kind);
       const meta = GEAR_AFFIX_META[kind];
       const d2 = drawMetaRandom(rng);
       rng = d2.nextState;
       const raw = meta.minVal + (meta.maxVal - meta.minVal) * (0.35 + 0.65 * d2.u * tierScale);
-      const rounded = Math.max(0.02, Math.round(raw * 100) / 100);
-      existing.push({ kind, value: rounded });
+      existing.push({ kind, value: roundAffixValue(kind, raw) });
     }
   }
 

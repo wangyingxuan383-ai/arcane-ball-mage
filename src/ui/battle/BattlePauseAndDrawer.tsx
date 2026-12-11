@@ -338,6 +338,10 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
         titan_breaker: activeRun.activeSetCounts.titan_breaker ?? 0,
         chrono_weaver: activeRun.activeSetCounts.chrono_weaver ?? 0,
         verdant_pact: activeRun.activeSetCounts.verdant_pact ?? 0,
+        storm_herald: activeRun.activeSetCounts.storm_herald ?? 0,
+        bone_reaper: activeRun.activeSetCounts.bone_reaper ?? 0,
+        beast_bond: activeRun.activeSetCounts.beast_bond ?? 0,
+        fortune_seeker: activeRun.activeSetCounts.fortune_seeker ?? 0,
       };
     }
     return computeEquippedSetCounts(save.equipped);

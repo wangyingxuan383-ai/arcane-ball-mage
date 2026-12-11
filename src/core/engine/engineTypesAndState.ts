@@ -14,6 +14,7 @@ import {
   type CombatRunState,
   type DamageSourceKey,
   type EliteAffixId,
+  type GearExtras,
   type GearSetId,
   type GearSlotId,
   MAX_PET_LEVEL,
@@ -166,6 +167,7 @@ export interface InitialRunLoadout {
   gearElemDmgBonus: number;
   gearCritDmgBonus: number;
   extraWaveTacticalSteps: number;
+  gearExtras: GearExtras;
   starterEvade: number;
   launchIntervalMs: number;
 }
@@ -498,6 +500,14 @@ export function computeRunRelicTargetMult(state: CombatRunState, monster: Monste
     mult *= 1 + Math.min(0.3, state.heroShield / state.heroMaxHp);
   }
   if (owned.mech_last_stand && state.heroHp < state.heroMaxHp * 0.4) mult *= 1.35;
+  // v7.2 sets / S-relics (target side)
+  const hpRatio = monster.maxHp > 0 ? monster.hp / monster.maxHp : 1;
+  if ((state.activeSetCounts?.storm_herald ?? 0) >= 4 && ((monster.paralyzedTurns ?? 0) > 0 || (monster.superconductTurns ?? 0) > 0)) {
+    mult *= 1.25;
+  }
+  if ((state.activeSetCounts?.bone_reaper ?? 0) >= 4 && hpRatio < 0.3) mult *= 1.3;
+  if (state.activeRelicGearIds?.includes('relic_bracer_executioner') && hpRatio < 0.35) mult *= 1.35;
+  if (state.activeRelicGearIds?.includes('relic_crown_fortune')) mult *= 1.08;
   // v7.2 mage passives
   const stars = state.mageStars ?? 1;
   switch (state.activeMageId) {
@@ -1094,6 +1104,7 @@ export function deriveInitialRunLoadout(
   let slotBossBreakAdd = 0;
   let slotWaveShieldAdd = 0;
   let extraWaveTacticalSteps = 0;
+  const gearExtras: GearExtras = { fire: 0, frost: 0, thunder: 0, pierce: 0, pet: 0, killHeal: 0 };
 
   for (const slot of ALL_EQUIP_SLOTS) {
     const piece = save.equipped?.[slot];
@@ -1139,6 +1150,25 @@ export function deriveInitialRunLoadout(
             break;
           case 'atk_pct':
             break;
+          // v7.2 affixes
+          case 'fire_dmg':
+            gearExtras.fire += af.value;
+            break;
+          case 'frost_dmg':
+            gearExtras.frost += af.value;
+            break;
+          case 'thunder_dmg':
+            gearExtras.thunder += af.value;
+            break;
+          case 'pierce_dmg':
+            gearExtras.pierce += af.value;
+            break;
+          case 'pet_dmg':
+            gearExtras.pet += af.value;
+            break;
+          case 'kill_heal':
+            gearExtras.killHeal += af.value;
+            break;
         }
       }
     }
@@ -1163,6 +1193,15 @@ export function deriveInitialRunLoadout(
   if (activeRelicGearIds.includes('relic_boots_windwalker')) {
     extraWaveTacticalSteps += 1;
   }
+  // v7.2 sets & S-relics
+  if (activeRelicGearIds.includes('relic_boots_tide')) extraWaveTacticalSteps += 1;
+  if ((activeSetCounts.storm_herald ?? 0) >= 2) gearExtras.thunder += 0.15;
+  if ((activeSetCounts.bone_reaper ?? 0) >= 2) gearExtras.pierce += 0.15;
+  if ((activeSetCounts.beast_bond ?? 0) >= 2) gearExtras.pet += 0.25;
+  if ((activeSetCounts.beast_bond ?? 0) >= 4) gearExtras.pet += 0.5;
+  if (activeRelicGearIds.includes('relic_ring_beastlord')) gearExtras.pet += 0.6;
+  // keep kill heal from stacking into a second health bar
+  gearExtras.killHeal = Math.min(0.012, gearExtras.killHeal);
 
   const mageCritAdd = activeMageId === 'shadow_trickster' ? 0.12 : 0;
   const setCritAdd = (activeSetCounts.shadow_stalker ?? 0) >= 2 ? 0.1 : 0;
@@ -1260,7 +1299,8 @@ export function deriveInitialRunLoadout(
   const starterShield = Math.min(
     Math.floor(heroMaxHp * MAX_SHIELD_RATIO),
     (aegisLv > 0 ? Math.round(heroMaxHp * aegisLv * 0.04) : 0) +
-      (waveStartShieldRatio > 0 ? Math.round(heroMaxHp * waveStartShieldRatio) : 0),
+      (waveStartShieldRatio > 0 ? Math.round(heroMaxHp * waveStartShieldRatio) : 0) +
+      (activeRelicGearIds.includes('relic_boots_tide') ? Math.round(heroMaxHp * 0.08) : 0),
   );
 
   const modifierId = chapter.modifierId;
@@ -1269,7 +1309,9 @@ export function deriveInitialRunLoadout(
       1 +
       fortuneLv * 0.06 +
       (activePetId === 'gold_slime' ? 0.25 : 0) +
-      (modifierId === 'treasure_trove' ? 0.4 : 0)
+      (modifierId === 'treasure_trove' ? 0.4 : 0) +
+      ((activeSetCounts.fortune_seeker ?? 0) >= 2 ? 0.2 : 0) +
+      (activeRelicGearIds.includes('relic_crown_fortune') ? 0.35 : 0)
     ).toFixed(4),
   );
 
@@ -1350,6 +1392,7 @@ export function deriveInitialRunLoadout(
     gearElemDmgBonus,
     gearCritDmgBonus,
     extraWaveTacticalSteps,
+    gearExtras,
     starterEvade,
     launchIntervalMs: mageMeta.launchIntervalMs,
   };

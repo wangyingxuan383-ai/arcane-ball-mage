@@ -244,6 +244,10 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
       titan_breaker: readSetCount('titan_breaker'),
       chrono_weaver: readSetCount('chrono_weaver'),
       verdant_pact: readSetCount('verdant_pact'),
+      storm_herald: readSetCount('storm_herald'),
+      bone_reaper: readSetCount('bone_reaper'),
+      beast_bond: readSetCount('beast_bond'),
+      fortune_seeker: readSetCount('fortune_seeker'),
     };
 
     const activeRelicGearIds: RelicGearId[] = Array.isArray(parsed.activeRelicGearIds)

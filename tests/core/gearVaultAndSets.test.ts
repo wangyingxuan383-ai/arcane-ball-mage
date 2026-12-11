@@ -317,8 +317,8 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
     expect(mergedStaff.level).toBe(18);
     expect(mergedStaff.locked).toBe(true);
     expect(mergedStaff.setId).toBe('frost_soul');
-    // Both reforged affixes preserved + 1 new affix rolled for Tier 4 (total 3 affixes)!
-    expect(mergedStaff.affixes).toHaveLength(3);
+    // Both reforged affixes preserved + 1 new base affix + the v7.2 T4 bonus affix (total 4)
+    expect(mergedStaff.affixes).toHaveLength(4);
     expect(mergedStaff.affixes).toEqual(expect.arrayContaining(customAffixes));
 
     const invAfterMerge = useGameStore.getState().save.inventory.map((it) => it.uid);
@@ -354,8 +354,8 @@ describe('Gear Vault, Tier Level Caps, 3-in-1 Merge, 4 Gear Sets & 6 S-Grade Rel
   });
 
   it('activates all 8 Gear Sets (2pc & 4pc resonance) and all 12 S-Grade Signature Relics in combat', () => {
-    expect(ALL_GEAR_SET_IDS).toHaveLength(8);
-    expect(ALL_RELIC_GEAR_IDS).toHaveLength(12);
+    expect(ALL_GEAR_SET_IDS).toHaveLength(12);
+    expect(ALL_RELIC_GEAR_IDS).toHaveLength(18);
 
     // Verify Epic+ slot awakenings & 2pc/4pc Set Counts
     for (const setId of ALL_GEAR_SET_IDS) {

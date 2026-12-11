@@ -338,8 +338,8 @@ describe('v7.0 Master Overhaul & User Additions Regression Suite', () => {
   });
 
   it('5. Module 5 + Addition #1 — 6-Slot Secondary Traits, 8 Sets, 12 S-Relics, and Dual-Route T3->T4 & T4->T5 Ascension', () => {
-    expect(ALL_GEAR_SET_IDS).toHaveLength(8);
-    expect(ALL_RELIC_GEAR_IDS).toHaveLength(12);
+    expect(ALL_GEAR_SET_IDS).toHaveLength(12);
+    expect(ALL_RELIC_GEAR_IDS).toHaveLength(18);
     for (const setId of ALL_GEAR_SET_IDS) {
       expect(GEAR_SET_META[setId].name).toBeTruthy();
     }

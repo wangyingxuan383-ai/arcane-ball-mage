@@ -453,6 +453,13 @@ export function castActiveMageNova(state: CombatRunState): boolean {
   state.manaCharge = isOvercharged && hasRelicGear(state, 'relic_crown_solstice') ? 20 : 0;
   state.chilledBallPenalty = 0;
 
+  // v7.2: S·潮汐咏唱权杖 — every ultimate grants a 20% max HP shield
+  if (hasRelicGear(state, 'relic_staff_tidecaller')) {
+    const tideShield = Math.max(1, Math.round(state.heroMaxHp * 0.2));
+    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + tideShield);
+    state.events.push({ type: 'hero_healed', amount: 0, shieldGained: tideShield });
+  }
+
   if (hasRunRelic(state, 'relic_mana_chalice')) {
     const chaliceShield = Math.max(1, Math.round(state.heroMaxHp * 0.12));
     state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + chaliceShield);

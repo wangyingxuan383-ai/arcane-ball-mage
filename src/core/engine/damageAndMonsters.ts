@@ -1176,11 +1176,15 @@ export function damageMonster(
     state.manaCharge = Math.max(0, state.manaCharge - 2);
   }
 
+  // v7.2: gear element/mechanic bonuses by damage source, and the tide-caller staff on ultimates
+  const gearSourceMult = computeGearSourceMult(state, opts);
+
   const damage = Math.max(
     1,
     Math.round(
       rawDamage *
         bossMult *
+        gearSourceMult *
         ironHideMult *
         phalanxMult *
         petTargetMult *
@@ -1388,6 +1392,30 @@ export function damageMonster(
   }
 }
 
+const FIRE_SOURCES = new Set(['fire', 'meteor', 'supernova', 'magma_drill', 'frostfire_orb', 'reaction_melt']);
+const FROST_SOURCES = new Set(['ice', 'blizzard', 'frostfire_orb']);
+const THUNDER_SOURCES = new Set(['lightning', 'blizzard', 'railgun_pulse', 'reaction_superconduct']);
+const PIERCE_SOURCES = new Set(['drill', 'sniper', 'god_lance', 'magma_drill']);
+
+/** v7.2: source-side gear multiplier (new element/pierce/pet affixes, sets, S-relics). */
+function computeGearSourceMult(state: CombatRunState, opts: DamageOptions): number {
+  const ex = state.gearExtras;
+  let add = 0;
+  const src = opts.attributionSource;
+  if (ex && src) {
+    if (FIRE_SOURCES.has(src) || opts.isFireDamage) add += ex.fire;
+    if (FROST_SOURCES.has(src)) add += ex.frost;
+    if (THUNDER_SOURCES.has(src)) add += ex.thunder;
+    if (PIERCE_SOURCES.has(src)) add += ex.pierce;
+    if (src === 'companion_pet') add += ex.pet;
+  } else if (ex && opts.isFireDamage) {
+    add += ex.fire;
+  }
+  let mult = 1 + add;
+  if (opts.fromUltimate && hasRelicGear(state, 'relic_staff_tidecaller')) mult *= 1.15;
+  return mult;
+}
+
 function nearestLiveMonster(state: CombatRunState, x: number, y: number): MonsterEntity | null {
   let best: MonsterEntity | null = null;
   let bestDist = Infinity;
@@ -1512,7 +1540,11 @@ function handleMonsterDeath(
     state.mode === 'endless_tower' || state.mode === 'daily_bounty' || state.chapterId >= 2;
   if (allowRelicDrops && (dead.isBoss || dead.isMiniBoss || dead.isElite)) {
     const eliteRelicChance =
-      state.activePetId === 'gold_slime' && state.petLevel >= 10 ? 0.75 : 0.45;
+      getSetCount(state, 'fortune_seeker') >= 4
+        ? 1
+        : state.activePetId === 'gold_slime' && state.petLevel >= 10
+          ? 0.75
+          : 0.45;
     const rollDeterministic =
       (pureHash(state.seed, state.monstersKilled, state.wave) % 1000) / 1000;
     if (dead.isBoss || dead.isMiniBoss || rollDeterministic < eliteRelicChance) {
@@ -1548,6 +1580,19 @@ function handleMonsterDeath(
 
   // v7.2: mechanic skill cards with on-kill effects
   applyMechanicKillHooks(state, dead, center);
+
+  // v7.2: kill-heal affix and the bonelord robe
+  if (state.heroHp > 0 && state.heroHp < state.heroMaxHp) {
+    let healRatio = state.gearExtras?.killHeal ?? 0;
+    if ((dead.isElite || dead.isMiniBoss || dead.isBoss) && hasRelicGear(state, 'relic_robe_bonelord')) {
+      healRatio += 0.08;
+    }
+    const heal = Math.min(state.heroMaxHp - state.heroHp, Math.round(state.heroMaxHp * healRatio));
+    if (heal > 0) {
+      state.heroHp += heal;
+      state.events.push({ type: 'hero_healed', amount: heal, shieldGained: 0 });
+    }
+  }
 
   // v7.2: relic_frost_heart — killing a frozen enemy refunds 6 ult charge
   if (hasRunRelic(state, 'relic_frost_heart') && dead.frozenTurns > 0) {

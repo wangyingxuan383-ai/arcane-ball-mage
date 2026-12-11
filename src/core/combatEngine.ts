@@ -251,6 +251,7 @@ export function createCombatRun(
     gearArmorReduction: loadout.gearArmorReduction,
     gearElemDmgBonus: loadout.gearElemDmgBonus,
     gearCritDmgBonus: loadout.gearCritDmgBonus,
+    gearExtras: loadout.gearExtras,
     extraWaveTacticalSteps: loadout.extraWaveTacticalSteps,
     ballTiers: loadout.starterDeck.reduce<Partial<Record<BallKind, number>>>((acc, kind) => {
       if (kind !== 'normal' && acc[kind] === undefined) {
@@ -415,6 +416,7 @@ export function createDailyBountyCombatRun(
     gearArmorReduction: loadout.gearArmorReduction,
     gearElemDmgBonus: loadout.gearElemDmgBonus,
     gearCritDmgBonus: loadout.gearCritDmgBonus,
+    gearExtras: loadout.gearExtras,
     extraWaveTacticalSteps: loadout.extraWaveTacticalSteps,
     ballTiers: loadout.starterDeck.reduce<Partial<Record<BallKind, number>>>((acc, kind) => {
       if (kind !== 'normal' && acc[kind] === undefined) {

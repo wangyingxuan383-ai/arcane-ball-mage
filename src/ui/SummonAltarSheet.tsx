@@ -946,6 +946,7 @@ export const SummonAltarSheet: React.FC = () => {
                       <img
                         src={rMeta.spritePath}
                         alt={rMeta.name}
+                        style={rMeta.tintFilter ? { filter: rMeta.tintFilter } : undefined}
                         className="h-7.5 w-7.5 object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
                       />
                       <span className="sc-pill-stroke absolute -top-1.5 -left-1 rounded bg-amber-500 px-1 text-[7px] leading-tight text-white">
