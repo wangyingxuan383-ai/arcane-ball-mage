@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { countClaimableProgress } from '../store/questLogic';
 import { getEndlessSkipStartFloor } from '../core/combatEngine';
 import { soundDirector } from '../audio/SoundDirector';
 import {
@@ -85,6 +86,7 @@ import {
 import { JuicyButton } from './JuicyButton';
 import { renderEmojiSafeText } from './emojiText';
 
+const QuestHubModal = lazy(() => import('./QuestHubModal'));
 const ChapterMapModal = lazy(() =>
   import('./ChapterMapModal').then((m) => ({ default: m.ChapterMapModal })),
 );
@@ -237,6 +239,8 @@ export const HomeLobby: React.FC = () => {
   const summonBadgeCount = useMemo(() => getSummonNotificationCount(save), [save]);
   const talentBadgeCount = useMemo(() => getTalentAndPetNotificationCount(save), [save]);
   const codexBadgeCount = useMemo(() => getCodexNotificationCount(save), [save]);
+  const questBadgeCount = useMemo(() => countClaimableProgress(save, getLocalDayKey()), [save]);
+  const [questHubOpen, setQuestHubOpen] = useState(false);
   const claimableMilestonesCount = useMemo(
     () => getClaimableStarMilestones(save).length,
     [save],
@@ -675,6 +679,18 @@ export const HomeLobby: React.FC = () => {
           {/* Top-Right Controls: Codex & Guidebook + Mute Toggle + Settings Gear (All >= 48x48px!) */}
           <div className="flex shrink-0 items-center gap-1">
             <JuicyButton
+              data-testid="btn-open-quest-hub"
+              variant="purple"
+              size="icon"
+              badgeDot={questBadgeCount > 0}
+              aria-label="任务与成就"
+              onClick={() => setQuestHubOpen(true)}
+              className="min-h-[48px] min-w-[48px] shrink-0"
+            >
+              <span className="sc-emoji text-base">📋</span>
+            </JuicyButton>
+
+            <JuicyButton
               data-testid="btn-open-codex"
               variant="purple"
               size="icon"
@@ -710,6 +726,11 @@ export const HomeLobby: React.FC = () => {
             </JuicyButton>
           </div>
         </header>
+        {questHubOpen && (
+          <Suspense fallback={null}>
+            <QuestHubModal onClose={() => setQuestHubOpen(false)} />
+          </Suspense>
+        )}
 
         {/* CENTER STAGE: Gear / Mages / Summon Sanctuary / Talents / Adventure Diorama */}
         {effectiveTab === 'gear' ? (

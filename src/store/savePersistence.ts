@@ -1,3 +1,12 @@
+import {
+  createDefaultLifetimeStats,
+  createDefaultLoginState,
+  createDefaultQuestState,
+  sanitizeAchievementIds,
+  sanitizeLifetimeStats,
+  sanitizeLoginState,
+  sanitizeQuestState,
+} from './questLogic';
 import { Preferences } from '@capacitor/preferences';
 import { strFromU8, strToU8, unzlibSync, zlibSync } from 'fflate';
 import { ALL_PET_IDS, TALENT_META } from '../core/catalog';
@@ -697,6 +706,10 @@ export function createDefaultStarterSave(): PersistentSave {
     astralEmbers: 0,
     pityCounter: 0,
     totalSummons: 0,
+    questState: createDefaultQuestState(),
+    lifetimeStats: createDefaultLifetimeStats(),
+    claimedAchievementIds: [],
+    loginState: createDefaultLoginState(),
     patrolState: {
       lastClaimAtMs: now - INITIAL_PATROL_BACKDATE_MS,
       quickPatrolDayKey: '',
@@ -1376,6 +1389,11 @@ export function migrateV5ToV6(
   const dailyChestDayKey =
     typeof source.dailyChestDayKey === 'string' ? source.dailyChestDayKey : '';
   const dailyBountyState = sanitizeDailyBountyState(source.dailyBountyState);
+  // v7.2 out-of-run progression (optional fields; older saves start empty)
+  const questState = sanitizeQuestState(source.questState);
+  const lifetimeStats = sanitizeLifetimeStats(source.lifetimeStats);
+  const claimedAchievementIds = sanitizeAchievementIds(source.claimedAchievementIds);
+  const loginState = sanitizeLoginState(source.loginState);
   const seenBattleProps: BoardPropKind[] = Array.isArray(source.seenBattleProps)
     ? Array.from(
         new Set(
@@ -1416,6 +1434,10 @@ export function migrateV5ToV6(
     sweepState,
     dailyChestDayKey,
     dailyBountyState,
+    questState,
+    lifetimeStats,
+    claimedAchievementIds,
+    loginState,
     seenBattleProps,
     soundMuted,
     bgmMuted,
@@ -1842,6 +1864,10 @@ function stripTransientSaveFields(save: PersistentSave): PersistentSave {
     sweepState: sanitizeSweepState(save.sweepState),
     dailyChestDayKey: save.dailyChestDayKey ?? '',
     dailyBountyState: sanitizeDailyBountyState(save.dailyBountyState),
+    questState: sanitizeQuestState(save.questState),
+    lifetimeStats: sanitizeLifetimeStats(save.lifetimeStats),
+    claimedAchievementIds: sanitizeAchievementIds(save.claimedAchievementIds),
+    loginState: sanitizeLoginState(save.loginState),
     discoveredCodexIds: save.discoveredCodexIds ?? [],
     claimedCodexIds: save.claimedCodexIds ?? [],
     seenTabUnlocks: save.seenTabUnlocks ?? [],

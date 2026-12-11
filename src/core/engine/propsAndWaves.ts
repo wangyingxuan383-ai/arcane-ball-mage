@@ -1115,6 +1115,8 @@ const LATE_ENEMY_HP_BOOST = 1.32;
 const LATE_ENEMY_ATK_BOOST = 1.12;
 /** v7.2: endgame boost (ramped over Ch.45–75) answering the T4+/S-relic bonus affix slot. */
 const ENDGAME_ENEMY_HP_BOOST = 1.2;
+/** v7.2: endgame enemy ATK (same ramp) answering the collection bonus. */
+const ENDGAME_ENEMY_ATK_BOOST = 1.18;
 
 function samplePiecewise(anchors: ReadonlyArray<readonly [number, number]>, x: number): number {
   if (x <= anchors[0]![0]) return anchors[0]![1];
@@ -1144,7 +1146,8 @@ export function getEnemyDifficultyScales(
       (1 + (ENDGAME_ENEMY_HP_BOOST - 1) * endRamp),
     atk:
       samplePiecewise(ENEMY_ATK_SCALE_ANCHORS, isEndless ? Math.max(2, ch) : ch) *
-      (1 + (LATE_ENEMY_ATK_BOOST - 1) * lateRamp),
+      (1 + (LATE_ENEMY_ATK_BOOST - 1) * lateRamp) *
+      (1 + (ENDGAME_ENEMY_ATK_BOOST - 1) * Math.min(1, endRamp * 1.5)),
   };
 }
 

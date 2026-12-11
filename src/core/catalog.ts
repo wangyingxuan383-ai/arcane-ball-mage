@@ -13,6 +13,7 @@ import {
   MAX_PARAGON_LEVEL,
   MAX_PET_LEVEL,
   type MonsterKind,
+  type MageHeroId,
   type PersistentSave,
   type PetId,
   type SkillSchoolTag,
@@ -2328,6 +2329,11 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
     atk = Math.round(atk * (1 + LEGEND_MAGE_ATK_BONUS));
   }
 
+  // v7.2 收藏加成：每多招募 1 位法师 +1% 攻击（★5 再 +1%），每只圣兽 +1% 生命，每种 S 神装 +0.5% 攻击
+  const collection = computeCollectionBonus(save);
+  if (collection.atkPct > 0) atk = Math.round(atk * (1 + collection.atkPct));
+  if (collection.hpPct > 0) maxHp = Math.round(maxHp * (1 + collection.hpPct));
+
   // 巅峰星环等级加成（每级 +1% 攻血，上限 MAX_PARAGON_LEVEL=100）
   const paragonLv = Math.max(0, Math.min(MAX_PARAGON_LEVEL, Math.floor(save.paragonLevel ?? 0)));
   if (paragonLv > 0) {
@@ -2340,6 +2346,37 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
 }
 
 /** v7.2: legend passive for ★5 mages. */
+/** v7.2: collection bonus (the starter mage doesn't count). */
+export function computeCollectionBonus(save: PersistentSave): {
+  atkPct: number;
+  hpPct: number;
+  mages: number;
+  legendMages: number;
+  pets: number;
+  sRelics: number;
+} {
+  let mages = 0;
+  let legendMages = 0;
+  for (const [id, st] of Object.entries(save.mages ?? {})) {
+    if (!st?.unlocked || id === 'arcane_apprentice') continue;
+    mages += 1;
+    if (MAGE_HERO_META[id as MageHeroId]?.rarity === 5) legendMages += 1;
+  }
+  const pets = Object.values(save.unlockedPets ?? {}).filter((lv) => (lv ?? 0) >= 1).length;
+  const relicIds = new Set<string>();
+  for (const piece of Object.values(save.equipped ?? {})) if (piece?.relicId) relicIds.add(piece.relicId);
+  for (const piece of save.inventory ?? []) if (piece?.relicId) relicIds.add(piece.relicId);
+  const sRelics = relicIds.size;
+  return {
+    atkPct: Number((mages * 0.01 + legendMages * 0.01 + sRelics * 0.005).toFixed(4)),
+    hpPct: Number((pets * 0.01).toFixed(4)),
+    mages,
+    legendMages,
+    pets,
+    sRelics,
+  };
+}
+
 export const LEGEND_MAGE_ATK_BONUS = 0.08;
 
 export function computeHeroCombatPower(save: PersistentSave): number {

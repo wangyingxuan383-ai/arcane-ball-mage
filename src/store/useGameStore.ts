@@ -1,6 +1,15 @@
 import { create } from 'zustand';
 import { soundDirector } from '../audio/SoundDirector';
 import {
+  bumpLifetimeStat,
+  claimAchievement,
+  claimActivityChest,
+  claimLoginReward,
+  claimQuest,
+  recordQuestProgress,
+} from './questLogic';
+import type { QuestMetric } from '../core/contracts';
+import {
   CHAPTER_CONFIGS,
   type StarMilestoneDef,
   getChapterById,
@@ -333,6 +342,29 @@ export type {
   SummonBatchResult,
 };
 
+/** v7.2: quest + lifetime progress from a settled battle. */
+function recordRunQuestProgress(
+  save: PersistentSave,
+  outcome: 'victory' | 'defeat',
+  run: CombatRunState,
+): PersistentSave {
+  const day = getLocalDayKey();
+  let next = recordQuestProgress(save, 'monsters_killed', run.monstersKilled ?? 0, day);
+  if (outcome === 'victory') {
+    next = recordQuestProgress(next, 'battles_won', 1, day);
+    if (run.mode === 'campaign' || run.mode === 'daily_bounty') {
+      next = recordQuestProgress(next, 'bosses_defeated', 1, day);
+    }
+    if (run.mode === 'daily_bounty') next = recordQuestProgress(next, 'bounties', 1, day);
+  }
+  if (run.mode === 'endless_tower') {
+    const start = Math.max(1, run.endlessStartFloor ?? 1);
+    const cleared = Math.max(0, run.wave - (outcome === 'defeat' ? 1 : 0) - (start - 1));
+    next = recordQuestProgress(next, 'endless_floors', cleared, day);
+  }
+  return bumpLifetimeStat(next, 'relicsObtained', run.runRelics?.length ?? 0);
+}
+
 export function createStarterSave(): PersistentSave {
   return createDefaultStarterSave();
 }
@@ -380,6 +412,10 @@ export interface GameStoreState {
   persistVolleyLaunchCheckpoint: (run: CombatRunState) => void;
   triggerTacticalStep: (dir: -1 | 1) => boolean;
   settleBattleRun: (outcome: 'victory' | 'defeat', run: CombatRunState) => SettlementSummary;
+  claimQuestReward: (questId: string) => boolean;
+  claimQuestActivityChest: (at: number) => boolean;
+  claimAchievementReward: (id: string) => boolean;
+  claimDailyLogin: () => boolean;
 
   // Wave Milestone Chests, 3-Star Quick Sweep, and 12h Offline / Quick Patrol
   claimWaveMilestoneChest: (
@@ -580,6 +616,10 @@ const CHECKPOINT_SAFE_PHASES = new Set<CombatRunState['phase']>([
 ]);
 
 export const useGameStore = create<GameStoreState>((set, get) => {
+  /** v7.2: add quest/lifetime progress to a save that is about to be committed */
+  const withQuest = (s: PersistentSave, metric: QuestMetric, amount: number): PersistentSave =>
+    recordQuestProgress(s, metric, amount, getLocalDayKey());
+
   const commitSave = (nextSave: PersistentSave, immediate = false) => {
     persistSaveDualLayer(nextSave, immediate ? { immediate: true } : undefined);
     set({
@@ -1022,7 +1062,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
 
       persistAutoSavedRun(null);
-      const { summary, nextSave } = computeBattleSettlement(save, outcome, run);
+      const settled = computeBattleSettlement(save, outcome, run);
+      const summary = settled.summary;
+      const nextSave = recordRunQuestProgress(settled.nextSave, outcome, run);
       persistSaveDualLayer(nextSave);
       flushPendingSave();
 
@@ -1060,7 +1102,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           gearsDropped: [],
         };
       }
-      commitSave(res.nextSave);
+      commitSave(withQuest(res.nextSave, 'sweeps', 1));
       return {
         ok: true,
         elapsedMinutes: res.elapsedMinutes,
@@ -1081,7 +1123,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           gearsDropped: [],
         };
       }
-      commitSave(res.nextSave);
+      commitSave(withQuest(res.nextSave, 'sweeps', 1));
       return {
         ok: true,
         costGems: res.costGems,
@@ -1103,7 +1145,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           costGems: res.costGems,
         };
       }
-      commitSave(res.nextSave);
+      commitSave(withQuest(res.nextSave, 'sweeps', 1));
       return {
         ok: true,
         goldGained: res.goldGained,
@@ -1157,14 +1199,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     unlockOrUpgradePet: (petId) => {
       const res = unlockOrUpgradePetState(get().save, petId);
       if (!res.ok) return { ok: false, action: 'none', newLevel: res.newLevel };
-      commitSave(res.nextSave);
+      commitSave(withQuest(res.nextSave, 'upgrades', 1));
       return { ok: true, action: res.action, newLevel: res.newLevel };
     },
 
     upgradeTalent: (nodeId) => {
       const res = upgradeTalentState(get().save, nodeId);
       if (!res.ok) return { ok: false, newLevel: res.newLevel };
-      commitSave(res.nextSave);
+      commitSave(withQuest(res.nextSave, 'upgrades', 1));
       return { ok: true, newLevel: res.newLevel };
     },
 
@@ -1185,7 +1227,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           costCrystals: res.costCrystals,
         };
       }
-      commitSave(res.nextSave);
+      commitSave(withQuest(res.nextSave, 'upgrades', res.steps));
       return {
         ok: true,
         newLevel: res.newLevel,
@@ -1200,7 +1242,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (!res.ok) {
         return { ok: false, cost: res.cost, newLevel: res.newLevel, stepsUpgraded: 0 };
       }
-      commitSave(res.nextSave);
+      commitSave(withQuest(res.nextSave, 'upgrades', res.stepsUpgraded));
       return {
         ok: true,
         cost: res.cost,
@@ -1355,7 +1397,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (!res.ok) {
         return { ok: false, newLevel: res.newLevel, steps: 0, goldSpent: 0, crystalSpent: 0 };
       }
-      commitSave(res.nextSave);
+      commitSave(withQuest(res.nextSave, 'upgrades', res.steps));
       return {
         ok: true,
         newLevel: res.newLevel,
@@ -1375,7 +1417,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     performSummon: (bannerId, count) => {
       const { result, nextSave } = performSummonPull(get().save, bannerId, count);
       if (!result.ok) return result;
-      commitSave(nextSave);
+      commitSave(withQuest(nextSave, 'summons', result.rolls.length));
       return result;
     },
 
@@ -1548,6 +1590,28 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (screen === 'battle') {
         get().startBattle(1);
       }
+    },
+
+    // v7.2 quests / achievements / login calendar
+    claimQuestReward: (questId) => {
+      const res = claimQuest(get().save, questId, getLocalDayKey());
+      if (res.ok) commitSave(res.nextSave);
+      return res.ok;
+    },
+    claimQuestActivityChest: (at) => {
+      const res = claimActivityChest(get().save, at, getLocalDayKey());
+      if (res.ok) commitSave(res.nextSave);
+      return res.ok;
+    },
+    claimAchievementReward: (id) => {
+      const res = claimAchievement(get().save, id);
+      if (res.ok) commitSave(res.nextSave);
+      return res.ok;
+    },
+    claimDailyLogin: () => {
+      const res = claimLoginReward(get().save, getLocalDayKey());
+      if (res.ok) commitSave(res.nextSave);
+      return res.ok;
     },
 
     toggleMute: () => {

@@ -426,6 +426,43 @@ export interface GearExtras {
   killHeal: number;
 }
 
+/** v7.2 out-of-run progression -------------------------------------------- */
+export type QuestMetric =
+  | 'battles_won'
+  | 'monsters_killed'
+  | 'bosses_defeated'
+  | 'summons'
+  | 'upgrades'
+  | 'sweeps'
+  | 'endless_floors'
+  | 'bounties';
+
+export interface QuestState {
+  dayKey: string;
+  weekKey: string;
+  daily: Partial<Record<QuestMetric, number>>;
+  weekly: Partial<Record<QuestMetric, number>>;
+  claimedDaily: string[];
+  claimedWeekly: string[];
+  claimedChests: number[];
+}
+
+export interface LifetimeStats {
+  battlesWon: number;
+  monstersKilled: number;
+  bossesDefeated: number;
+  summons: number;
+  upgrades: number;
+  relicsObtained: number;
+  endlessFloors: number;
+}
+
+export interface LoginCalendarState {
+  lastClaimDayKey: string;
+  /** days claimed in the current 7-day cycle (0..6) */
+  cycleDay: number;
+}
+
 export interface GearAffix {
   kind: GearAffixKind;
   value: number;
@@ -878,6 +915,13 @@ export interface PersistentSave {
   /** v7.1+: independent ★5 pity per summon banner. */
   pityByBanner?: Partial<Record<SummonBannerId, number>>;
   totalSummons?: number;
+  /** v7.2: daily / weekly quests and activity chests */
+  questState?: QuestState;
+  /** v7.2: lifetime counters (drive achievements) */
+  lifetimeStats?: LifetimeStats;
+  claimedAchievementIds?: string[];
+  /** v7.2: 7-day login calendar */
+  loginState?: LoginCalendarState;
 
   patrolState?: PatrolPersistenceState;
   sweepState?: SweepPersistenceState;
