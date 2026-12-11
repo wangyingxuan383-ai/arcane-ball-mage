@@ -395,7 +395,7 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
     const save = createStarterSave();
 
     // 1. All 45 SKILL_UPGRADES (37 regular + 8 Awakening Combos) respect strict badge copy caps and school tags
-    expect(SKILL_UPGRADES).toHaveLength(45);
+    expect(SKILL_UPGRADES).toHaveLength(57);
     const comboSkills = SKILL_UPGRADES.filter((s) => s.isAwakeningCombo);
     expect(comboSkills).toHaveLength(8);
     expect(comboSkills.map((s) => s.ballGrant)).toEqual(
@@ -471,7 +471,7 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
     expect(titanRun.ballDeck).toContain('drill');
 
     // All 12 Arcane Workshop events (36 choices) resolve cleanly
-    expect(ARCANE_WORKSHOP_EVENTS).toHaveLength(12);
+    expect(ARCANE_WORKSHOP_EVENTS).toHaveLength(20);
     let choiceCount = 0;
     for (const ev of ARCANE_WORKSHOP_EVENTS) {
       for (const ch of ev.choices) {
@@ -483,6 +483,6 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
         expect(r.pendingArcaneEvent).toBeNull();
       }
     }
-    expect(choiceCount).toBe(36);
+    expect(choiceCount).toBe(60);
   });
 });

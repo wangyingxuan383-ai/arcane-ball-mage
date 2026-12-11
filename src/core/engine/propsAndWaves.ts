@@ -1693,6 +1693,11 @@ export function advanceWaveWithHeal(state: CombatRunState): void {
     state.heroHp += healedAmt;
   }
 
+  // v7.2: relic_hunger_blade (cursed) — every new wave costs 8% max HP, never lethal
+  if (hasRunRelic(state, 'relic_hunger_blade') && state.heroHp > 1) {
+    state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.08));
+  }
+
   let waveShieldRatio = state.waveStartShieldRatio ?? 0;
   if (hasRunRelic(state, 'relic_aegis_crest')) {
     waveShieldRatio += 0.12;

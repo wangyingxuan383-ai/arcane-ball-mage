@@ -163,6 +163,8 @@ export interface SimBall {
   homingRedirects?: number;
   prismHits?: number;
   topReboundPrimed?: boolean;
+  /** v7.2: relic_backstab_dagger — pass-through charges primed by a top-wall rebound. */
+  daggerPierceLeft?: number;
   isRelicDragonShot?: boolean;
   thunderBracerUsed?: boolean;
   hasPropCrit?: boolean;
@@ -299,6 +301,10 @@ export interface SkillUpgradeDef {
   maxHpAddRatio?: number;
   enableDeathBlast?: boolean;
   enableTurnShield?: boolean;
+  /** v7.2: card rarity — rarer cards show up less often and hit harder (default common) */
+  rarity?: 'common' | 'rare' | 'legend';
+  /** v7.2: rule-changing card read by the engine via ownedSkills[id]; picked once per run */
+  isMechanic?: boolean;
 }
 
 export type CombatPhase =
@@ -472,7 +478,19 @@ export type RunRelicId =
   | 'relic_breaker_hammer'
   | 'relic_vampire_fang'
   | 'relic_mana_chalice'
-  | 'relic_portal_compass';
+  | 'relic_portal_compass'
+  | 'relic_pierce_quiver'
+  | 'relic_inferno_heart'
+  | 'relic_frost_heart'
+  | 'relic_thunder_heart'
+  | 'relic_guardian_heart'
+  | 'relic_fission_core'
+  | 'relic_boss_hunter'
+  | 'relic_lucky_coin'
+  | 'relic_second_wind'
+  | 'relic_glass_cannon'
+  | 'relic_blood_contract'
+  | 'relic_hunger_blade';
 
 export interface ArcaneEventChoice {
   id: string;
@@ -662,6 +680,13 @@ export interface CombatRunState {
   volleyTotalCount?: number;
   volleyHourglassStartIdx?: number | null;
   pendingArcaneEvent?: PendingArcaneEvent | null;
+  /**
+   * v7.2: queued run-relic offers (each entry = up to 3 candidate ids). The player picks one from
+   * the head of the queue during the aiming phase; firing a volley auto-picks the first candidate.
+   */
+  pendingRelicChoices?: RunRelicId[][];
+  /** v7.2: relic_second_wind already fired this run */
+  secondWindUsed?: boolean;
   lastDamageCause?: 'ranged' | 'breach' | 'boss_slam' | 'frost';
   tacticalStepsLeft?: number;
   damageBreakdown?: Partial<Record<DamageSourceKey, number>>;

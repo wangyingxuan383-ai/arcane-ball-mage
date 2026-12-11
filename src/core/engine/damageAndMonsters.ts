@@ -27,7 +27,8 @@ import {
   getCounters,
   getEffectiveChapterConfig,
   getSetCount,
-  grantRunRelicDeterministic,
+  offerRunRelicChoice,
+  computeRunRelicTargetMult,
   hasKeystone,
   hasOverlappingSolidProp,
   hasRelicGear,
@@ -1017,6 +1018,11 @@ export function damageMonster(
     return;
   }
 
+  // v7.2: mech_wildfire — every non-ultimate hit on a burning enemy extends the burn by a turn (max 4)
+  if (state.ownedSkills?.mech_wildfire && monster.burnTurns > 0 && monster.burnTurns < 4 && !opts.fromUltimate) {
+    monster.burnTurns += 1;
+  }
+
   // Apply mage elemental school multiplier vs bosses (1.45x featured counter in daily_bounty, 1.25x standard counter)
   let schoolMult = 1.0;
   if (!opts.skipSchoolCounter && (monster.isBoss || monster.isMiniBoss)) {
@@ -1087,6 +1093,7 @@ export function damageMonster(
       rawDamage *
         bossMult *
         petTargetMult *
+        computeRunRelicTargetMult(state, monster) *
         // v7.1: target-side vulnerability/aura multipliers still multiply, but as a group they are
         // capped so rare full stacks can't explode (school × vuln × arcane × treant × auras ≤ 3.0)
         Math.min(
@@ -1290,6 +1297,59 @@ export function damageMonster(
   }
 }
 
+function nearestLiveMonster(state: CombatRunState, x: number, y: number): MonsterEntity | null {
+  let best: MonsterEntity | null = null;
+  let bestDist = Infinity;
+  for (const m of state.monsters) {
+    if (m.hp <= 0) continue;
+    const mc = gridCellCenter(m.col, m.row, m.gridW, m.gridH);
+    const d = Math.hypot(mc.x - x, mc.y - y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = m;
+    }
+  }
+  return best;
+}
+
+/** v7.2: on-kill effects of the mechanic skill cards (proc damage never chains into more procs). */
+let mechanicProcDepth = 0;
+function applyMechanicKillHooks(
+  state: CombatRunState,
+  dead: MonsterEntity,
+  center: { x: number; y: number },
+): void {
+  const owned = state.ownedSkills ?? {};
+  if (mechanicProcDepth > 0) return;
+  const unitAtk = state.baseBallAtk * state.atkMultiplier;
+  mechanicProcDepth += 1;
+  try {
+    if (owned.mech_pyre_feast && dead.burnTurns > 0) {
+      addManaCharge(state, 4, false);
+    }
+    if (owned.mech_shatter && dead.frozenTurns > 0) {
+      const dmg = Math.max(1, Math.round(unitAtk * 0.6));
+      state.events.push({ type: 'vfx_explosion', x: center.x, y: center.y, radius: 100, color: 0x7dd3fc });
+      for (const m of state.monsters.filter((t) => t.hp > 0 && isWithinTileRadius(dead, t, 1))) {
+        damageMonster(state, m, dmg, { isAoE: true, attributionSource: 'relic_proc' });
+      }
+    }
+    if (owned.mech_overload_chain && ((dead.paralyzedTurns ?? 0) > 0 || (dead.superconductTurns ?? 0) > 0)) {
+      const target = nearestLiveMonster(state, center.x, center.y);
+      if (target) damageMonster(state, target, Math.max(1, Math.round(unitAtk * 0.8)), { attributionSource: 'relic_proc' });
+    }
+    if (owned.mech_shrapnel) {
+      const live = state.monsters.filter((m) => m.hp > 0);
+      if (live.length > 0) {
+        const target = live[pureHash(state.seed, state.monstersKilled, 733) % live.length]!;
+        damageMonster(state, target, Math.max(1, Math.round(unitAtk * 0.45)), { attributionSource: 'relic_proc' });
+      }
+    }
+  } finally {
+    mechanicProcDepth -= 1;
+  }
+}
+
 function handleMonsterDeath(
   state: CombatRunState,
   dead: MonsterEntity,
@@ -1347,7 +1407,7 @@ function handleMonsterDeath(
     const rollDeterministic =
       (pureHash(state.seed, state.monstersKilled, state.wave) % 1000) / 1000;
     if (dead.isBoss || dead.isMiniBoss || rollDeterministic < eliteRelicChance) {
-      grantRunRelicDeterministic(state, state.monstersKilled, dead.isBoss);
+      offerRunRelicChoice(state, state.monstersKilled, dead.isBoss);
     }
   }
 
@@ -1375,6 +1435,14 @@ function handleMonsterDeath(
         });
       }
     }
+  }
+
+  // v7.2: mechanic skill cards with on-kill effects
+  applyMechanicKillHooks(state, dead, center);
+
+  // v7.2: relic_frost_heart — killing a frozen enemy refunds 6 ult charge
+  if (hasRunRelic(state, 'relic_frost_heart') && dead.frozenTurns > 0) {
+    addManaCharge(state, 6, false);
   }
 
   // relic_vampire_fang heals 6% max HP on elite/boss kill or every 6 normal monster kills

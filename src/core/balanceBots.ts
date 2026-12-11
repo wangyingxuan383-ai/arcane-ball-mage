@@ -1,3 +1,5 @@
+import { resolveRunRelicChoice } from './engine/engineTypesAndState';
+import type { RunRelicId } from './contracts';
 import {
   ALL_PET_IDS,
   PET_META,
@@ -125,6 +127,7 @@ function cloneCombatStateForLookahead(state: CombatRunState): CombatRunState {
     activeRelicGearIds: state.activeRelicGearIds ? [...state.activeRelicGearIds] : undefined,
     activeKeystoneIds: state.activeKeystoneIds ? [...state.activeKeystoneIds] : undefined,
     runRelics: [...state.runRelics],
+    pendingRelicChoices: state.pendingRelicChoices?.map((o) => [...o]),
     pendingArcaneEvent: state.pendingArcaneEvent
       ? {
           ...state.pendingArcaneEvent,
@@ -296,6 +299,50 @@ function pickSmartWorkshopChoice(state: CombatRunState): string {
       case 'hoard_laser_cross':
         score = 830;
         break;
+      // v7.2 events
+      case 'shop_buy_relic':
+        score = state.goldCollected >= 200 ? 860 : 300;
+        break;
+      case 'shop_buy_heal':
+      case 'hermit_heal':
+        score = hpRatio < 0.5 ? 940 : 200;
+        break;
+      case 'shop_upgrade_ball':
+      case 'font_fire':
+      case 'font_frost':
+      case 'font_thunder':
+      case 'sac_mana_ball':
+        score = 760;
+        break;
+      case 'gamble_power':
+        score = hpRatio > 0.6 ? 700 : 150;
+        break;
+      case 'gamble_relic':
+        score = hpRatio > 0.6 ? 650 : 120;
+        break;
+      case 'sac_hp_power':
+        score = hpRatio > 0.7 ? 720 : 180;
+        break;
+      case 'sac_ball_mythic':
+        score = 600;
+        break;
+      case 'vault_blood':
+      case 'vault_hunger':
+        score = 250;
+        break;
+      case 'vault_leave':
+        score = 500;
+        break;
+      case 'train_boss':
+      case 'train_crit':
+        score = 780;
+        break;
+      case 'hermit_vigor':
+        score = 740;
+        break;
+      case 'well_fill':
+        score = 700;
+        break;
     }
     if (score > bestScore) {
       bestScore = score;
@@ -303,6 +350,33 @@ function pickSmartWorkshopChoice(state: CombatRunState): string {
     }
   }
   return bestId;
+}
+
+const RUN_RELIC_BOT_SCORE: Partial<Record<RunRelicId, number>> = {
+  relic_chrono_hourglass: 900,
+  relic_boss_hunter: 860,
+  relic_breaker_hammer: 820,
+  relic_second_wind: 780,
+  relic_mana_chalice: 720,
+  relic_fission_core: 700,
+  relic_vampire_fang: 680,
+  relic_guardian_heart: 640,
+  relic_aegis_crest: 620,
+  relic_portal_compass: 600,
+  relic_lucky_coin: 300,
+  relic_glass_cannon: 420,
+  relic_blood_contract: 340,
+  relic_hunger_blade: 360,
+};
+
+function scoreRunRelic(state: CombatRunState, id: RunRelicId): number {
+  const base = RUN_RELIC_BOT_SCORE[id] ?? 580;
+  const hpRatio = state.heroMaxHp > 0 ? state.heroHp / state.heroMaxHp : 1;
+  // cursed HP costs are bad picks when already hurt
+  if ((id === 'relic_glass_cannon' || id === 'relic_hunger_blade' || id === 'relic_blood_contract') && hpRatio < 0.6) {
+    return base - 300;
+  }
+  return base;
 }
 
 function scoreSkillUpgrade(state: CombatRunState, skill: SkillUpgradeDef): number {
@@ -369,6 +443,21 @@ function scoreSkillUpgrade(state: CombatRunState, skill: SkillUpgradeDef): numbe
       }
     }
     return score;
+  }
+
+  // v7.2: mechanic cards — strong when they match the build's elements
+  if (skill.isMechanic) {
+    const deck = state.ballDeck;
+    const has = (...k: string[]) => deck.some((b) => k.includes(b));
+    const fits =
+      skill.schoolTag === 'frost'
+        ? has('ice', 'blizzard', 'frostfire_orb')
+        : skill.schoolTag === 'fire'
+          ? has('fire', 'meteor', 'supernova', 'magma_drill', 'frostfire_orb')
+          : skill.schoolTag === 'thunder'
+            ? has('lightning', 'blizzard', 'railgun_pulse')
+            : null;
+    return (fits === true ? 600 : fits === null ? 470 : 240) + (skill.rarity === 'legend' ? 60 : skill.rarity === 'rare' ? 30 : 0);
   }
 
   // 3. Third priority: Passive synergy with owned skills & hero state
@@ -1037,6 +1126,16 @@ export function simulateBotRun(
     if (state.phase !== 'aiming') {
       stepUntilDecisionOrTerminal(state);
       continue;
+    }
+
+    // v7.2: relic 1-of-3 offers — random policy picks blindly, smart policies take the build match
+    while ((state.pendingRelicChoices?.length ?? 0) > 0) {
+      const offer = state.pendingRelicChoices![0]!;
+      const pick =
+        policy === 'random'
+          ? (offer[Math.floor(rng() * offer.length)] ?? offer[0])
+          : [...offer].sort((a, b) => scoreRunRelic(state, b) - scoreRunRelic(state, a))[0];
+      if (!pick || !resolveRunRelicChoice(state, pick)) state.pendingRelicChoices!.shift();
     }
 
     if (state.pendingArcaneEvent) {

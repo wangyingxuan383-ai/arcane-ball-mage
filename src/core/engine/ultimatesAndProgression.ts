@@ -5,6 +5,7 @@ import {
   type CombatRunState,
   type MageHeroId,
   type SkillSchoolTag,
+  type RunRelicId,
   type SkillUpgradeDef,
 } from '../contracts';
 import { MAGE_HERO_META } from '../mageArsenalCatalog';
@@ -25,7 +26,8 @@ import {
   enterBossDeathClimax,
   getCounters,
   getSetCount,
-  grantRunRelicDeterministic,
+  offerRunRelicChoice,
+  applyRunRelicGrant,
   hasOverlappingSolidProp,
   hasRelicGear,
   hasRunRelic,
@@ -81,13 +83,50 @@ function shuffleInPlace<T>(items: T[], state: CombatRunState): void {
   }
 }
 
+/** v7.2: build-school weighting for skill drafts (was 1.45, picked skills only). */
+const TOP_SCHOOL_WEIGHT = 1.8;
+
+/** v7.2: which skill school each special ball feeds, so starter balls steer the draft too. */
+const BALL_SCHOOL: Partial<Record<BallKind, SkillSchoolTag>> = {
+  ice: 'frost',
+  blizzard: 'frost',
+  fire: 'fire',
+  meteor: 'fire',
+  supernova: 'fire',
+  magma_drill: 'fire',
+  lightning: 'thunder',
+  railgun_pulse: 'thunder',
+  split: 'split',
+  drill: 'pierce',
+  sniper: 'pierce',
+  god_lance: 'pierce',
+  laser_h: 'aegis',
+  laser_v: 'aegis',
+  cross_laser: 'aegis',
+};
+
+/** v7.2: the skill school that matches each mage's element (one extra vote for that school). */
+const MAGE_SCHOOL_TO_SKILL_SCHOOL: Partial<Record<string, SkillSchoolTag>> = {
+  frost_storm: 'frost',
+  ember_blast: 'fire',
+  shadow_pierce: 'pierce',
+  holy_laser: 'aegis',
+  astral_gravity: 'split',
+};
+
+const SKILL_RARITY_WEIGHT = { common: 1, rare: 0.7, legend: 0.4 } as const;
+
+function skillDraftWeight(s: SkillUpgradeDef, topSchool: SkillSchoolTag | null): number {
+  return (s.schoolTag && s.schoolTag === topSchool ? TOP_SCHOOL_WEIGHT : 1.0) * SKILL_RARITY_WEIGHT[s.rarity ?? 'common'];
+}
+
 function pickWeightedSkills(
   pool: SkillUpgradeDef[],
   count: number,
   topSchool: SkillSchoolTag | null,
   state: CombatRunState,
 ): SkillUpgradeDef[] {
-  if (!topSchool || pool.length <= count) {
+  if (pool.length <= count) {
     const copy = [...pool];
     shuffleInPlace(copy, state);
     return copy.slice(0, count);
@@ -99,12 +138,12 @@ function pickWeightedSkills(
   for (let k = 0; k < limit; k += 1) {
     let totalWeight = 0;
     for (const item of available) {
-      totalWeight += item.schoolTag === topSchool ? 1.45 : 1.0;
+      totalWeight += skillDraftWeight(item, topSchool);
     }
     let roll = nextRandom(state) * totalWeight;
     let chosenIdx = available.length - 1;
     for (let i = 0; i < available.length; i += 1) {
-      const w = available[i]!.schoolTag === topSchool ? 1.45 : 1.0;
+      const w = skillDraftWeight(available[i]!, topSchool);
       roll -= w;
       if (roll <= 0) {
         chosenIdx = i;
@@ -116,6 +155,27 @@ function pickWeightedSkills(
   return picked;
 }
 
+/** Skill school a deck needs before that school's mechanic cards can show up. */
+const MECHANIC_SCHOOL_BALLS: Partial<Record<SkillSchoolTag, readonly BallKind[]>> = {
+  frost: ['ice', 'blizzard', 'frostfire_orb'],
+  fire: ['fire', 'meteor', 'supernova', 'magma_drill', 'frostfire_orb'],
+  thunder: ['lightning', 'blizzard', 'railgun_pulse'],
+};
+
+/**
+ * v7.2: mechanic cards join the draft after the first 3 picks (early drafts stay about balls), once
+ * each per run, and element cards need a matching ball in the deck so they are never dead picks.
+ */
+function isMechanicCardOfferable(state: CombatRunState, s: SkillUpgradeDef): boolean {
+  if ((state.ownedSkills[s.id] ?? 0) >= 1) return false;
+  const picks = Object.values(state.ownedSkills).reduce((a, n) => a + (n ?? 0), 0);
+  if (picks < 3) return false;
+  const need = s.schoolTag ? MECHANIC_SCHOOL_BALLS[s.schoolTag] : undefined;
+  if (need && !need.some((k) => state.ballDeck.includes(k))) return false;
+  if (s.id === 'mech_swarm_tactics' && state.ballDeck.filter((k) => k !== 'normal').length < 2) return false;
+  return true;
+}
+
 export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
   const schoolCounts: Partial<Record<SkillSchoolTag, number>> = {};
   for (const s of SKILL_UPGRADES) {
@@ -124,6 +184,14 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
       schoolCounts[s.schoolTag] = (schoolCounts[s.schoolTag] ?? 0) + owned;
     }
   }
+  // v7.2: special balls in the deck and the mage's element count as half a pick each
+  for (const kind of state.ballDeck) {
+    const tag = BALL_SCHOOL[kind];
+    if (tag) schoolCounts[tag] = (schoolCounts[tag] ?? 0) + 0.5;
+  }
+  const mageSchool = MAGE_HERO_META[state.activeMageId]?.school;
+  const mageTag = mageSchool ? MAGE_SCHOOL_TO_SKILL_SCHOOL[mageSchool] : undefined;
+  if (mageTag) schoolCounts[mageTag] = (schoolCounts[mageTag] ?? 0) + 0.75;
   let topSchool: SkillSchoolTag | null = null;
   let topCount = 0;
   for (const [tag, cnt] of Object.entries(schoolCounts) as Array<[SkillSchoolTag, number]>) {
@@ -161,6 +229,7 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
     if (s.bossDmgAdd && state.bossDamageBonus >= BOSS_DAMAGE_OFFER_THRESHOLD) continue;
     if (s.extraBalls && s.extraBalls > 0 && ballDeckGrowth >= MAX_EXTRA_BALL_DECK_GROWTH) continue;
     if (ONCE_PER_RUN_SKILL_IDS.has(s.id) && (state.ownedSkills[s.id] ?? 0) >= 1) continue;
+    if (s.isMechanic && !isMechanicCardOfferable(state, s)) continue;
     if (MAX_HP_SKILL_IDS.has(s.id) && (state.ownedSkills[s.id] ?? 0) >= MAX_HP_SKILL_PICK_LIMIT) continue;
     // v7.1: a pure instant-heal card is a dead pick when the hero is (nearly) full
     if (isPureHealCard(s) && state.heroMaxHp > 0 && state.heroHp >= state.heroMaxHp * 0.9) continue;
@@ -169,10 +238,18 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
 
   shuffleInPlace(eligibleCombos, state);
 
+  // v7.2: a fusion matching the build's top school is always offered; other fusions show up
+  // about 65% of the time, and the fusion card lands in a random slot instead of always first
   if (eligibleCombos.length > 0) {
-    const prioritized = eligibleCombos[0]!;
-    const rest = [...eligibleCombos.slice(1), ...regularPool];
-    return [prioritized, ...pickWeightedSkills(rest, 2, topSchool, state)];
+    const matching = eligibleCombos.find((c) => c.schoolTag && c.schoolTag === topSchool);
+    const prioritized = matching ?? eligibleCombos[0]!;
+    if (matching || nextRandom(state) < 0.65) {
+      const rest = [...eligibleCombos.filter((c) => c !== prioritized), ...regularPool];
+      const others = pickWeightedSkills(rest, 2, topSchool, state);
+      const slot = Math.floor(nextRandom(state) * (others.length + 1));
+      others.splice(slot, 0, prioritized);
+      return others;
+    }
   }
 
   if (regularPool.length >= 3) {
@@ -860,7 +937,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     }
 
     case 'forge_random_relic': {
-      const granted = grantRunRelicDeterministic(state, 311, false);
+      const granted = offerRunRelicChoice(state, 311, false);
       if (!granted) {
         state.atkMultiplier = Number((state.atkMultiplier + 0.18).toFixed(4));
       }
@@ -870,7 +947,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     case 'pact_mythic_relic': {
       const hpCost = Math.floor(state.heroHp * 0.18);
       state.heroHp = Math.max(1, state.heroHp - hpCost);
-      const granted = grantRunRelicDeterministic(state, 411, true);
+      const granted = offerRunRelicChoice(state, 411, true);
       const atkAdd = granted ? 0.18 : 0.36;
       state.atkMultiplier = Number((state.atkMultiplier + atkAdd).toFixed(4));
       break;
@@ -1119,7 +1196,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
           },
         ],
       });
-      const granted = grantRunRelicDeterministic(state, 621, false);
+      const granted = offerRunRelicChoice(state, 621, false);
       if (!granted) {
         state.atkMultiplier = Number((state.atkMultiplier + 0.16).toFixed(4));
       }
@@ -1138,9 +1215,167 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     }
 
     default:
-      return false;
+      if (!resolveV72EventChoice(state, choiceId)) return false;
+      break;
   }
 
   state.pendingArcaneEvent = null;
   return true;
+}
+
+/** v7.2: price of the wandering merchant's wares in this run's collected gold. */
+export function getMerchantPrice(state: CombatRunState): number {
+  const ch = state.mode === 'endless_tower' ? Math.max(1, Math.ceil(state.wave / 2)) : Math.max(1, state.chapterId);
+  return Math.round(120 + ch * 18);
+}
+
+/** Pay with run gold; returns the share of the price actually paid (0..1). */
+function payRunGold(state: CombatRunState, price: number): number {
+  const paid = Math.min(state.goldCollected, price);
+  state.goldCollected -= paid;
+  return price > 0 ? paid / price : 1;
+}
+
+const V72_SPECIAL_BALLS: readonly BallKind[] = ['lightning', 'fire', 'ice', 'laser_h', 'laser_v', 'split', 'drill', 'blackhole', 'sniper'];
+
+function grantOrUpgradeBall(state: CombatRunState, kind: BallKind): void {
+  if (!state.ballTiers) state.ballTiers = {};
+  if (state.ballDeck.includes(kind)) {
+    state.ballTiers[kind] = Math.min(3, (state.ballTiers[kind] ?? 1) + 1);
+  } else {
+    state.ballTiers[kind] = Math.max(1, state.ballTiers[kind] ?? 1);
+  }
+  const normalIdx = state.ballDeck.indexOf('normal');
+  if (normalIdx !== -1) state.ballDeck[normalIdx] = kind;
+  else state.ballDeck.push(kind);
+}
+
+function eventChapterScale(state: CombatRunState): number {
+  return state.mode === 'endless_tower' ? Math.max(1, Math.ceil(state.wave / 2)) : Math.max(1, state.chapterId);
+}
+
+function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean {
+  const coin = pureHash(state.seed, state.wave, state.turnsPlayed + 977) % 2 === 0;
+  const ch = eventChapterScale(state);
+  switch (choiceId) {
+    case 'shop_buy_relic': {
+      const share = payRunGold(state, getMerchantPrice(state));
+      // short on gold: the merchant takes the rest as a blood price
+      if (share < 1) state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.12 * (1 - share)));
+      if (!offerRunRelicChoice(state, 707, false)) {
+        state.atkMultiplier = Number((state.atkMultiplier + 0.16).toFixed(4));
+      }
+      return true;
+    }
+    case 'shop_buy_heal': {
+      const share = payRunGold(state, Math.round(getMerchantPrice(state) * 0.6));
+      healHeroAndShieldFromEvent(state, 0.4 * Math.max(0.5, share), 0);
+      return true;
+    }
+    case 'shop_upgrade_ball': {
+      payRunGold(state, Math.round(getMerchantPrice(state) * 0.8));
+      const owned = V72_SPECIAL_BALLS.filter((k) => state.ballDeck.includes(k) && (state.ballTiers?.[k] ?? 1) < 3);
+      const pool = owned.length > 0 ? owned : V72_SPECIAL_BALLS;
+      grantOrUpgradeBall(state, pool[pureHash(state.seed, state.wave, 811) % pool.length]!);
+      return true;
+    }
+    case 'gamble_power': {
+      if (coin) state.atkMultiplier = Number((state.atkMultiplier + 0.3).toFixed(4));
+      else state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.12));
+      return true;
+    }
+    case 'gamble_relic': {
+      if (coin && offerRunRelicChoice(state, 719, true)) return true;
+      if (!coin) {
+        state.heroShield = 0;
+        state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.1));
+      } else {
+        state.atkMultiplier = Number((state.atkMultiplier + 0.2).toFixed(4));
+      }
+      return true;
+    }
+    case 'gamble_walk':
+      healHeroAndShieldFromEvent(state, 0.1, 0);
+      return true;
+    case 'sac_ball_mythic': {
+      const specials = state.ballDeck
+        .map((k, i) => ({ k, i }))
+        .filter((e) => e.k !== 'normal');
+      if (specials.length > 0 && state.ballDeck.length > 1) {
+        state.ballDeck.splice(specials[0]!.i, 1);
+      } else if (state.ballDeck.length > 1) {
+        state.ballDeck.splice(state.ballDeck.indexOf('normal'), 1);
+      }
+      if (!offerRunRelicChoice(state, 733, true)) {
+        state.atkMultiplier = Number((state.atkMultiplier + 0.3).toFixed(4));
+      }
+      return true;
+    }
+    case 'sac_hp_power': {
+      state.heroMaxHp = Math.max(1, Math.round(state.heroMaxHp * 0.85));
+      state.heroHp = Math.min(state.heroHp, state.heroMaxHp);
+      state.atkMultiplier = Number((state.atkMultiplier + 0.28).toFixed(4));
+      return true;
+    }
+    case 'sac_mana_ball': {
+      state.manaCharge = 0;
+      grantOrUpgradeBall(state, V72_SPECIAL_BALLS[pureHash(state.seed, state.wave, 829) % V72_SPECIAL_BALLS.length]!);
+      return true;
+    }
+    case 'vault_blood':
+    case 'vault_hunger': {
+      const relic: RunRelicId = choiceId === 'vault_blood' ? 'relic_blood_contract' : 'relic_hunger_blade';
+      const already = state.runRelics.includes(relic);
+      applyRunRelicGrant(state, relic);
+      state.gemsCollected += Math.round((25 + Math.min(50, ch / 2)) * (already ? 0.5 : 1));
+      return true;
+    }
+    case 'vault_leave': {
+      state.goldCollected += Math.round((120 + Math.min(250, ch * 2.5)) * (state.goldDropMultiplier || 1));
+      return true;
+    }
+    case 'font_fire':
+      grantOrUpgradeBall(state, 'fire');
+      return true;
+    case 'font_frost':
+      grantOrUpgradeBall(state, 'ice');
+      return true;
+    case 'font_thunder':
+      grantOrUpgradeBall(state, 'lightning');
+      return true;
+    case 'train_crit':
+      state.critRate = Math.min(0.95, Number((state.critRate + 0.1).toFixed(4)));
+      return true;
+    case 'train_wall':
+      state.wallBounceBonus = Number((state.wallBounceBonus + 0.1).toFixed(4));
+      return true;
+    case 'train_boss':
+      state.bossDamageBonus = Number((state.bossDamageBonus + 0.15).toFixed(4));
+      return true;
+    case 'hermit_heal':
+      healHeroAndShieldFromEvent(state, 0.5, 0);
+      return true;
+    case 'hermit_vigor': {
+      const boost = Math.round((state.baseHeroMaxHp ?? state.heroMaxHp) * 0.1);
+      state.heroMaxHp += boost;
+      state.heroHp = Math.min(state.heroMaxHp, state.heroHp + boost);
+      return true;
+    }
+    case 'hermit_ward': {
+      state.hasTurnShield = true;
+      state.turnShieldRatio = Number(((state.turnShieldRatio ?? 0) + 0.06).toFixed(4));
+      return true;
+    }
+    case 'well_fill':
+      state.manaCharge = Math.min(200, state.manaCharge + 100);
+      return true;
+    case 'well_attune':
+      state.ultChargeMultiplier = Number(((state.ultChargeMultiplier ?? 1) + 0.15).toFixed(4));
+      return true;
+    case 'well_hunt':
+      state.manaOnKillBonus = (state.manaOnKillBonus || 0) + 2;
+      return true;
+    default:
+      return false;
+  }
 }

@@ -70,6 +70,7 @@ import {
   normalizeAimVector,
   redirectSniperBall,
   MAX_SHIELD_RATIO,
+  autoResolvePendingRelicChoices,
 } from './engineTypesAndState';
 
 export { applyShallowBounceGuard, applyVerticalColumnGuard, redirectSniperBall };
@@ -2081,13 +2082,18 @@ export function stepSingleBallCCD(
       applyShallowBounceGuard(ball);
       maybeTriggerGravityBracerPulse(state, ball);
 
-      // Prime guaranteed backstab crit on downward rebound from top wall (shadow_trickster ★5 or relic_backstab_dagger)
+      // Prime guaranteed backstab crit on downward rebound from top wall (shadow_trickster ★5 only)
       if (
         hit.kind === 'wall_top' &&
-        ((state.activeMageId === 'shadow_trickster' && state.mageStars >= 5) ||
-          hasRunRelic(state, 'relic_backstab_dagger'))
+        state.activeMageId === 'shadow_trickster' &&
+        state.mageStars >= 5
       ) {
         ball.topReboundPrimed = true;
+      }
+      // v7.2: relic_backstab_dagger no longer duplicates Yeren ★5 — a top-wall rebound primes one
+      // pass-through hit at +35% damage instead
+      if (hit.kind === 'wall_top' && hasRunRelic(state, 'relic_backstab_dagger')) {
+        ball.daggerPierceLeft = 1;
       }
 
       // v7.0: Linear additive wall bounce stacking capped at 2.2x initial volley damage
@@ -2429,6 +2435,17 @@ export function stepSingleBallCCD(
         }
       }
 
+      // v7.2: relic_pierce_quiver — pierce-school balls hit 30% harder
+      if (
+        hasRunRelic(state, 'relic_pierce_quiver') &&
+        (ball.kind === 'drill' ||
+          ball.kind === 'sniper' ||
+          ball.kind === 'god_lance' ||
+          ball.kind === 'magma_drill')
+      ) {
+        dmg *= 1.3;
+      }
+
       if (ball.kind === 'drill') {
         const drillTier = Math.max(1, Math.min(3, state.ballTiers?.drill ?? 1));
         dmg *= [1.15, 1.38, 1.62][drillTier - 1]!;
@@ -2442,6 +2459,12 @@ export function stepSingleBallCCD(
         ball.y += (preVy / (Math.hypot(preVx, preVy) || 1)) * 0.5;
       } else if (ball.kind === 'magma_drill') {
         dmg *= 1.52;
+        ball.piercedIds.add(m.id);
+        ball.x += (preVx / (Math.hypot(preVx, preVy) || 1)) * 0.5;
+        ball.y += (preVy / (Math.hypot(preVx, preVy) || 1)) * 0.5;
+      } else if ((ball.daggerPierceLeft ?? 0) > 0 && preVy > 0) {
+        dmg *= 1.35;
+        ball.daggerPierceLeft = (ball.daggerPierceLeft ?? 1) - 1;
         ball.piercedIds.add(m.id);
         ball.x += (preVx / (Math.hypot(preVx, preVy) || 1)) * 0.5;
         ball.y += (preVy / (Math.hypot(preVx, preVy) || 1)) * 0.5;
@@ -3491,6 +3514,12 @@ export function fireVolley(state: CombatRunState, rawAimVec: Vec2): boolean {
   // Dismiss any unresolved workshop event if a volley is fired directly (e.g. headless bot runs)
   if (state.pendingArcaneEvent) {
     state.pendingArcaneEvent = null;
+  }
+  // v7.2: queued relic offers resolve to their best build match if the player fires through them
+  autoResolvePendingRelicChoices(state);
+  // v7.2: relic_blood_contract (cursed) — each volley costs 4% current HP, never lethal
+  if (hasRunRelic(state, 'relic_blood_contract') && state.heroHp > 1) {
+    state.heroHp = Math.max(1, state.heroHp - Math.floor(state.heroHp * 0.04));
   }
 
   const counters = getCounters(state);

@@ -263,6 +263,21 @@ export function applyHeroHit(
     clutchGateSaved: result.clutchGateSaved,
   });
 
+  // v7.2: relic_second_wind — first drop under 30% HP heals 30% and grants a 20% shield (once)
+  if (
+    hasRunRelic(state, 'relic_second_wind') &&
+    !state.secondWindUsed &&
+    state.heroHp > 0 &&
+    state.heroHp < state.heroMaxHp * 0.3
+  ) {
+    state.secondWindUsed = true;
+    const heal = Math.round(state.heroMaxHp * 0.3);
+    const shield = Math.round(state.heroMaxHp * 0.2);
+    state.heroHp = Math.min(state.heroMaxHp, state.heroHp + heal);
+    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shield);
+    state.events.push({ type: 'hero_healed', amount: heal, shieldGained: shield });
+  }
+
   // relic_robe_astral grants 35% max HP shield and freezes enemies for 1 full player turn on clutch save
   if (result.clutchGateSaved && hasRelicGear(state, 'relic_robe_astral')) {
     const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));

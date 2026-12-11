@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { noteCheckpointCrash } from '../store/checkpointPersistence';
+import { resolveRunRelicChoice } from '../core/engine/engineTypesAndState';
+import type { CombatRunState, RunRelicId } from '../core/contracts';
+import { BattleRelicPickerModal } from './battle/BattleRelicPickerModal';
 import { soundDirector } from '../audio/SoundDirector';
 import { BALL_META, MODIFIER_META, getChapterById, getEndlessCurses } from '../core/catalog';
 import { CODEX_ENTRY_MAP } from '../core/codexCatalog';
@@ -105,6 +108,11 @@ function maybeAutoEnableLowVfx(reason: 'hardware' | 'slow', toast: (msg: string)
   } catch {
     // ignore
   }
+}
+
+/** v7.2: a workshop event or a relic offer is waiting for the player's pick. */
+function hasBlockingChoice(run: CombatRunState): boolean {
+  return Boolean(run.pendingArcaneEvent) || (run.pendingRelicChoices?.length ?? 0) > 0;
 }
 
 export const BattleScreen: React.FC = () => {
@@ -303,7 +311,7 @@ export const BattleScreen: React.FC = () => {
           return;
         }
         const run = st.activeRun;
-        if (run?.pendingArcaneEvent) return;
+        if (run && hasBlockingChoice(run)) return;
         soundDirector.playButtonUp();
         st.openQuickInspect(entryId);
       },
@@ -317,7 +325,7 @@ export const BattleScreen: React.FC = () => {
           st.codexOpen ||
           st.settingsOpen ||
           Boolean(st.quickInspectEntryId) ||
-          run.pendingArcaneEvent
+          hasBlockingChoice(run)
         ) {
           return;
         }
@@ -411,7 +419,7 @@ export const BattleScreen: React.FC = () => {
         // Mid-run checkpoint auto-save upon discrete turn/resource/phase changes in aiming/skill_picker
         if (run.heroHp > 0 && (run.phase === 'aiming' || run.phase === 'skill_picker')) {
           const bossBreakKey = Math.floor(run.monsters.find((m) => m.isBoss)?.breakGauge ?? -1);
-          const key = `${run.mode}_${run.chapterId}_${run.wave}_${run.turnsPlayed}_${run.phase}_${run.pendingLevelUps}_${Math.floor(run.manaCharge)}_${run.evadeCharges ?? 0}_${bossBreakKey}_${run.runRelics.length}_${run.pendingArcaneEvent?.eventId ?? 'none'}`;
+          const key = `${run.mode}_${run.chapterId}_${run.wave}_${run.turnsPlayed}_${run.phase}_${run.pendingLevelUps}_${Math.floor(run.manaCharge)}_${run.evadeCharges ?? 0}_${bossBreakKey}_${run.runRelics.length}_${run.pendingArcaneEvent?.eventId ?? 'none'}_${run.pendingRelicChoices?.length ?? 0}`;
           if (lastCheckpointKeyRef.current !== key) {
             lastCheckpointKeyRef.current = key;
             saveMidRunCheckpoint(run);
@@ -496,7 +504,7 @@ export const BattleScreen: React.FC = () => {
     !!activeRun &&
     (isPaused ||
       activeRun.phase === 'skill_picker' ||
-      (activeRun.phase === 'aiming' && !!activeRun.pendingArcaneEvent));
+      (activeRun.phase === 'aiming' && hasBlockingChoice(activeRun)));
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer) return;
@@ -579,7 +587,7 @@ export const BattleScreen: React.FC = () => {
   const tacticalWaveHint =
     activeRun.mode === 'campaign' &&
     activeRun.phase === 'aiming' &&
-    !activeRun.pendingArcaneEvent &&
+    !hasBlockingChoice(activeRun) &&
     isBlueprintHintStillRelevant
       ? (handcraftedBlueprint?.hintText ?? null)
       : null;
@@ -610,7 +618,7 @@ export const BattleScreen: React.FC = () => {
   const manaReady =
     manaCharge >= 100 &&
     (activeRun.phase === 'aiming' || activeRun.phase === 'shooting') &&
-    !activeRun.pendingArcaneEvent;
+    !hasBlockingChoice(activeRun);
   const isOvercharged = manaCharge >= 200;
 
   const evadeCharges = activeRun.evadeCharges ?? 0;
@@ -646,7 +654,7 @@ export const BattleScreen: React.FC = () => {
     runRelics.length > 0 || showSchoolAffinity || modifierId !== 'none' || evadeCharges > 0;
 
   const handleTacticalStep = (dir: -1 | 1) => {
-    if (activeRun.pendingArcaneEvent || isPausedRef.current) return;
+    if (hasBlockingChoice(activeRun) || isPausedRef.current) return;
     const moved = triggerTacticalStep(dir);
     if (!moved) return;
     soundDirector.unlock();
@@ -714,6 +722,14 @@ export const BattleScreen: React.FC = () => {
     if (!ok) return;
     soundDirector.playStarStamp(2);
     showBattleToast(`⚒️ 奇遇生效：${rewardText}`);
+    saveMidRunCheckpoint(activeRun);
+    setHudTick((n) => n + 1);
+  };
+
+  const handlePickRelic = (relicId: RunRelicId) => {
+    const ok = resolveRunRelicChoice(activeRun, relicId);
+    if (!ok) return;
+    soundDirector.playStarStamp(3);
     saveMidRunCheckpoint(activeRun);
     setHudTick((n) => n + 1);
   };
@@ -1467,8 +1483,18 @@ export const BattleScreen: React.FC = () => {
       <BattleWorkshopModal
         run={activeRun}
         phase={phase}
-        pendingEvent={activeRun.pendingArcaneEvent}
+        pendingEvent={
+          (activeRun.pendingRelicChoices?.length ?? 0) > 0 ? null : activeRun.pendingArcaneEvent
+        }
         onResolveChoice={handleResolveEventChoice}
+        onInspectEntry={openQuickInspect}
+      />
+
+      <BattleRelicPickerModal
+        phase={phase}
+        offer={activeRun.pendingRelicChoices?.[0]}
+        queuedCount={activeRun.pendingRelicChoices?.length ?? 0}
+        onPick={handlePickRelic}
         onInspectEntry={openQuickInspect}
       />
 

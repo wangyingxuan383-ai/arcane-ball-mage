@@ -324,6 +324,15 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
               <span className="sc-text-stroke whitespace-nowrap px-1 text-center text-base">
                 {skill.title}
               </span>
+              {skill.rarity && skill.rarity !== 'common' && (
+                <span
+                  className={`sc-pill-stroke rounded-full px-1.5 text-[9.5px] ${
+                    skill.rarity === 'legend' ? 'bg-amber-500/80 text-white' : 'bg-violet-600/80 text-white'
+                  }`}
+                >
+                  {skill.rarity === 'legend' ? '传说机制' : '稀有机制'}
+                </span>
+              )}
 
               <span className="sc-pill-stroke mt-1.5 max-w-[94%] truncate whitespace-nowrap rounded-full border border-emerald-950 bg-gradient-to-b from-[#34d399] to-[#059669] px-1.5 py-0.5 text-[10.5px] text-white shadow">
                 {renderEmojiSafeText(

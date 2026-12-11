@@ -12,12 +12,14 @@ import type {
   MonsterEntity,
   PetId,
   RelicGearId,
+  RunRelicId,
   SimBall,
   TalentKeystoneId,
 } from '../core/contracts';
 import {
   ALL_MAGE_IDS,
   ALL_RELIC_GEAR_IDS,
+  ALL_RUN_RELIC_IDS,
   MAGE_HERO_META,
   TALENT_BRANCH_META,
 } from '../core/mageArsenalCatalog';
@@ -493,6 +495,12 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
           : null,
       userSpeedScale: parsed.userSpeedScale === 2 ? 2 : 1,
       pendingArcaneEvent: parsed.pendingArcaneEvent ?? null,
+      pendingRelicChoices: Array.isArray(parsed.pendingRelicChoices)
+        ? parsed.pendingRelicChoices
+            .filter((o): o is RunRelicId[] => Array.isArray(o))
+            .map((o) => o.filter((id) => ALL_RUN_RELIC_IDS.includes(id)))
+            .filter((o) => o.length > 0)
+        : [],
       lastDamageCause: parsed.lastDamageCause,
       tacticalStepsLeft,
       damageBreakdown,

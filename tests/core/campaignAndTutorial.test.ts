@@ -133,7 +133,7 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     expect(Object.keys(TIER_META)).toHaveLength(5);
     expect(Object.keys(PET_META)).toHaveLength(4);
     expect(TALENT_META).toHaveLength(9);
-    expect(SKILL_UPGRADES).toHaveLength(45);
+    expect(SKILL_UPGRADES).toHaveLength(57);
 
     // v6.0 Chapter Wave Pacing: Ch.1 tutorial (10w), Blitz (6w), Standard (10w), Mid-Boss/Fierce (12w), Finale Boss (15w)
     expect(getChapterById(1).maxWaves).toBe(10);

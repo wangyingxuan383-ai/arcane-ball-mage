@@ -356,24 +356,75 @@ export function isPassThroughProp(kind: BoardPropKind): boolean {
   );
 }
 
-export function grantRunRelicDeterministic(
+/**
+ * v7.2: ball kinds a run relic needs to do anything. Relics whose balls are not in the deck are
+ * left out of offers; relics matching owned balls are weighted up.
+ */
+export const RUN_RELIC_BALL_AFFINITY: Partial<Record<RunRelicId, readonly BallKind[]>> = {
+  relic_storm_coil: ['lightning', 'blizzard', 'railgun_pulse'],
+  relic_frost_crown: ['ice', 'blizzard', 'frostfire_orb'],
+  relic_split_prism: ['split', 'meteor'],
+  relic_ember_tinder: ['fire', 'meteor', 'supernova', 'frostfire_orb', 'magma_drill'],
+};
+
+function relicOfferWeight(state: CombatRunState, id: RunRelicId): number {
+  const need = RUN_RELIC_BALL_AFFINITY[id];
+  if (need && need.length > 0) {
+    return need.some((k) => state.ballDeck.includes(k)) ? 2.2 : 0;
+  }
+  return 1;
+}
+
+/** Up to `count` distinct unowned relics, build-weighted and deterministic for the run seed. */
+export function rollRunRelicCandidates(
   state: CombatRunState,
   salt: number,
   preferMythic = false,
-): RunRelicId | null {
-  if (!Array.isArray(state.runRelics)) {
-    state.runRelics = [];
+  count = 3,
+): RunRelicId[] {
+  const owned = new Set(state.runRelics ?? []);
+  for (const offer of state.pendingRelicChoices ?? []) for (const id of offer) owned.add(id);
+  const unowned = ALL_RUN_RELIC_IDS.filter((id) => !owned.has(id));
+  let weighted = unowned
+    .map((id) => ({ id, w: relicOfferWeight(state, id) }))
+    .filter((e) => e.w > 0);
+  // never offer nothing just because the build lacks the right balls
+  if (weighted.length === 0) weighted = unowned.map((id) => ({ id, w: 1 }));
+  const picks: RunRelicId[] = [];
+  let k = 0;
+  // the first slot honours preferMythic (final bosses), the rest are open draws
+  if (preferMythic) {
+    const mythics = weighted.filter((e) => RUN_RELIC_META[e.id].rarity === 'mythic');
+    if (mythics.length > 0) {
+      const pick = mythics[pureHash(state.seed, state.wave + salt, 97) % mythics.length]!;
+      picks.push(pick.id);
+      weighted = weighted.filter((e) => e.id !== pick.id);
+    }
   }
-  const unowned = ALL_RUN_RELIC_IDS.filter((id) => !state.runRelics.includes(id));
-  if (unowned.length === 0) return null;
+  while (picks.length < count && weighted.length > 0) {
+    const total = weighted.reduce((a, e) => a + e.w, 0);
+    const u = (pureHash(state.seed, state.wave + salt + k * 131, (state.runRelics?.length ?? 0) + k) % 100000) / 100000;
+    let acc = 0;
+    let idx = weighted.length - 1;
+    for (let i = 0; i < weighted.length; i++) {
+      acc += weighted[i]!.w / total;
+      if (u < acc) {
+        idx = i;
+        break;
+      }
+    }
+    picks.push(weighted[idx]!.id);
+    weighted.splice(idx, 1);
+    k += 1;
+  }
+  // best build match first (the auto-pick when a volley is fired with a pending offer)
+  return picks.sort((a, b) => relicOfferWeight(state, b) - relicOfferWeight(state, a));
+}
 
-  const pool = preferMythic
-    ? unowned.filter((id) => RUN_RELIC_META[id].rarity === 'mythic')
-    : unowned;
-  const effectivePool = pool.length > 0 ? pool : unowned;
-  const picked =
-    effectivePool[pureHash(state.seed, state.wave + salt, state.runRelics.length) % effectivePool.length]!;
-
+/** Applies an owned run relic (on-gain effects included). */
+export function applyRunRelicGrant(state: CombatRunState, picked: RunRelicId): void {
+  if (!Array.isArray(state.runRelics)) state.runRelics = [];
+  if (state.runRelics.includes(picked)) return;
   state.runRelics.push(picked);
   state.events.push({
     type: 'relic_obtained',
@@ -389,6 +440,119 @@ export function grantRunRelicDeterministic(
       shieldGained: shieldGain,
     });
   }
+  applyRunRelicOnGainHooks(state, picked);
+}
+
+/** v7.2: on-gain hooks for the relics added in v7.2 (filled in where those relics are defined). */
+export function applyRunRelicOnGainHooks(state: CombatRunState, picked: RunRelicId): void {
+  switch (picked) {
+    case 'relic_glass_cannon': {
+      state.heroMaxHp = Math.max(1, Math.round(state.heroMaxHp * 0.8));
+      state.heroHp = Math.min(state.heroHp, state.heroMaxHp);
+      state.atkMultiplier = Number((state.atkMultiplier + 0.35).toFixed(4));
+      break;
+    }
+    case 'relic_hunger_blade':
+      state.atkMultiplier = Number((state.atkMultiplier + 0.4).toFixed(4));
+      break;
+    case 'relic_blood_contract':
+      state.critRate = Math.min(1, state.critRate + 0.2);
+      break;
+    case 'relic_lucky_coin':
+      state.goldDropMultiplier = Number(((state.goldDropMultiplier || 1) + 0.4).toFixed(4));
+      break;
+    default:
+      break;
+  }
+}
+
+/** v7.2: target-side damage multiplier from the v7.2 relics (applied with the pet multiplier). */
+export function computeRunRelicTargetMult(state: CombatRunState, monster: MonsterEntity): number {
+  const relics = Array.isArray(state.runRelics) ? state.runRelics : [];
+  let mult = 1;
+  if (relics.includes('relic_inferno_heart') && monster.burnTurns > 0) mult *= 1.22;
+  if (
+    relics.includes('relic_thunder_heart') &&
+    ((monster.paralyzedTurns ?? 0) > 0 || (monster.superconductTurns ?? 0) > 0)
+  ) {
+    mult *= 1.22;
+  }
+  if (relics.includes('relic_guardian_heart') && state.heroShield > 0) mult *= 1.15;
+  if (relics.includes('relic_boss_hunter') && (monster.isBoss || monster.isMiniBoss || monster.isElite)) {
+    mult *= 1.25;
+  }
+  // v7.2: mechanic skill cards that scale off the target or hero state
+  const owned = state.ownedSkills ?? {};
+  if (owned.mech_deep_chill && monster.frozenTurns > 0) mult *= 1.25;
+  if (owned.mech_wildfire && monster.burnTurns > 0) mult *= 1.18;
+  if (owned.mech_static_field && ((monster.paralyzedTurns ?? 0) > 0 || (monster.superconductTurns ?? 0) > 0)) {
+    mult *= 1.2;
+  }
+  if (owned.mech_swarm_tactics) {
+    const specials = state.ballDeck.filter((k) => k !== 'normal').length;
+    mult *= 1 + Math.min(0.32, specials * 0.04);
+  }
+  if (owned.mech_executioner && monster.maxHp > 0 && monster.hp < monster.maxHp * 0.3) mult *= 1.4;
+  if (owned.mech_first_strike && monster.hp >= monster.maxHp) mult *= 1.3;
+  if (owned.mech_shield_bash && state.heroShield > 0 && state.heroMaxHp > 0) {
+    mult *= 1 + Math.min(0.3, state.heroShield / state.heroMaxHp);
+  }
+  if (owned.mech_last_stand && state.heroHp < state.heroMaxHp * 0.4) mult *= 1.35;
+  if (relics.includes('relic_fission_core')) {
+    const growth = Math.max(0, state.ballDeck.length - (state.startingBallDeckSize ?? state.ballDeck.length));
+    mult *= 1 + Math.min(0.3, growth * 0.03);
+  }
+  return mult;
+}
+
+/**
+ * v7.2: queue a 1-of-3 relic offer instead of granting a random relic. Returns false when every
+ * relic is already owned or offered (callers fall back to their old consolation reward).
+ */
+export function offerRunRelicChoice(
+  state: CombatRunState,
+  salt: number,
+  preferMythic = false,
+): boolean {
+  const candidates = rollRunRelicCandidates(state, salt, preferMythic, 3);
+  if (candidates.length === 0) return false;
+  if (!Array.isArray(state.pendingRelicChoices)) state.pendingRelicChoices = [];
+  state.pendingRelicChoices.push(candidates);
+  return true;
+}
+
+/** Resolve the head offer of the relic queue with one of its candidates. */
+export function resolveRunRelicChoice(state: CombatRunState, relicId: RunRelicId): boolean {
+  const head = state.pendingRelicChoices?.[0];
+  if (!head || !head.includes(relicId)) return false;
+  state.pendingRelicChoices!.shift();
+  applyRunRelicGrant(state, relicId);
+  return true;
+}
+
+/** Headless / fire-through path: take the best-matching candidate of every queued offer. */
+export function autoResolvePendingRelicChoices(state: CombatRunState): void {
+  let guard = 0;
+  while ((state.pendingRelicChoices?.length ?? 0) > 0 && guard < 20) {
+    const head = state.pendingRelicChoices![0]!;
+    if (head.length === 0) {
+      state.pendingRelicChoices!.shift();
+    } else {
+      resolveRunRelicChoice(state, head[0]!);
+    }
+    guard += 1;
+  }
+}
+
+/** @deprecated v7.2 — kept for old call sites/tests: grants the top candidate immediately. */
+export function grantRunRelicDeterministic(
+  state: CombatRunState,
+  salt: number,
+  preferMythic = false,
+): RunRelicId | null {
+  const picked = rollRunRelicCandidates(state, salt, preferMythic, 1)[0];
+  if (!picked) return null;
+  applyRunRelicGrant(state, picked);
   return picked;
 }
 
@@ -823,6 +987,22 @@ export function buildDeterministicArcaneEvent(
     pickedIdx = (primaryIdx + offset) % poolLen;
   }
   const tpl = pool[pickedIdx]!;
+  if (tpl.eventId === 'wandering_merchant') {
+    const ch = state.mode === 'endless_tower' ? Math.max(1, Math.ceil(wave / 2)) : Math.max(1, state.chapterId);
+    const price = Math.round(120 + ch * 18);
+    const priced = [price, Math.round(price * 0.6), Math.round(price * 0.8)];
+    return {
+      eventId: tpl.eventId,
+      wave,
+      title: tpl.title,
+      subtitle: `${tpl.subtitle}（当前持有 ${Math.round(state.goldCollected)} 金币）`,
+      choices: [
+        { ...tpl.choices[0], costChip: `💰${priced[0]}` },
+        { ...tpl.choices[1], costChip: `💰${priced[1]}` },
+        { ...tpl.choices[2], costChip: `💰${priced[2]}` },
+      ],
+    };
+  }
   return {
     eventId: tpl.eventId,
     wave,
