@@ -192,7 +192,7 @@ describe('v7.1 audit fixes', () => {
     run.phase = 'hero_catch_move';
     run.phaseElapsedMs = 0;
     run.phaseDurationMs = 1;
-    for (let i = 0; i < 200 && run.phase !== 'aiming'; i += 1) stepCombatSimulation(run, 1 / 30);
+    for (let i = 0; i < 200 && (run.phase as string) !== 'aiming'; i += 1) stepCombatSimulation(run, 1 / 30);
     expect(boss.hp).toBeLessThanOrEqual(50_000);
     expect(boss.hp).toBeLessThanOrEqual(45_000 + Math.round(100_000 * SHAMAN_BOSS_HEAL_SHARE));
   });

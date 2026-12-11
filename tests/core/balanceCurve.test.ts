@@ -225,7 +225,7 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
     }
   });
 
-  it('executes new Ten-Realm monster mechanics, board props, handcrafted waves, 42 school-weighted skills & 36 workshop choices', () => {
+  it('executes new Ten-Realm monster mechanics, board props, handcrafted waves, 45 school-weighted skills & 36 workshop choices', () => {
     const save = createStarterSave();
 
     // 1. Handcrafted Ch.1 Wave 1 spawns funnel formation (7 monsters)

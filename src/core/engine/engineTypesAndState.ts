@@ -93,6 +93,8 @@ export interface RunInternalCounters {
   infernoMeteorGuard: boolean;
   marchedMonsterIdsThisPhase: Set<string>;
   burnedMonsterIdsThisTurn: Set<string>;
+  /** v7.1: HP lost during the current enemy turn (attack + march), for the per-turn damage cap. */
+  enemyTurnHpLoss: number;
 }
 
 export interface WaveSpawnSpec {
@@ -237,6 +239,7 @@ export function getCounters(state: CombatRunState): RunInternalCounters {
       infernoMeteorGuard: false,
       marchedMonsterIdsThisPhase: new Set<string>(),
       burnedMonsterIdsThisTurn: new Set<string>(),
+      enemyTurnHpLoss: 0,
     };
     runtimeCounters.set(state, counters);
   }
@@ -962,8 +965,12 @@ export function deriveInitialRunLoadout(
     ),
   );
 
+  // v7.1: gear crit-damage bonus capped at +150% (crit hits ≤ 3.25×)
   const gearCritDmgBonus = Number(
-    (slotCritDmgAdd + (activeRelicGearIds.includes('relic_ring_phoenix') ? 0.3 : 0)).toFixed(4),
+    Math.min(
+      1.5,
+      slotCritDmgAdd + (activeRelicGearIds.includes('relic_ring_phoenix') ? 0.3 : 0),
+    ).toFixed(4),
   );
   const gearElemDmgBonus = Number(slotElemDmgAdd.toFixed(4));
   const gearArmorReduction = Math.min(

@@ -148,6 +148,9 @@ export function triggerTempestCrownShieldBreak(
   }
 }
 
+/** Upper bound of the combined target-side vulnerability multipliers applied in damageMonster. */
+export const MAX_TARGET_VULN_MULT = 3.0;
+
 /** Upper bound of the combined stat × relic × mage × keystone × bounty break multiplier. */
 export const MAX_BREAK_BONUS_MULT = 3.0;
 
@@ -1072,13 +1075,18 @@ export function damageMonster(
     Math.round(
       rawDamage *
         bossMult *
-        schoolMult *
-        // superconduct and break-stun are both "vulnerable" windows: take the stronger, don't stack
-        Math.max(superconductMult, breakStunMult) *
-        arcaneVulnMult *
-        treantFireVulnMult *
-        fireBurnAuraMult *
-        iceControlAuraMult,
+        // v7.1: target-side vulnerability/aura multipliers still multiply, but as a group they are
+        // capped so rare full stacks can't explode (school × vuln × arcane × treant × auras ≤ 3.0)
+        Math.min(
+          MAX_TARGET_VULN_MULT,
+          schoolMult *
+            // superconduct and break-stun are both "vulnerable" windows: take the stronger, don't stack
+            Math.max(superconductMult, breakStunMult) *
+            arcaneVulnMult *
+            treantFireVulnMult *
+            fireBurnAuraMult *
+            iceControlAuraMult,
+        ),
     ),
   );
   const prevMonsterHp = monster.hp;

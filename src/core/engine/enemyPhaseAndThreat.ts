@@ -38,6 +38,7 @@ import {
 import {
   advanceWaveWithHeal,
   createMonsterFromSpec,
+  getEnemyDifficultyScales,
   removePropWithLinkedPartner,
   spawnBoardPropDeterministic,
   spawnBoardPropOnFreeCell,
@@ -60,6 +61,30 @@ export function applyMonsterAilmentAtkMultiplier(
   return mult < 1 ? Math.max(1, Math.round(rawDamage * mult)) : rawDamage;
 }
 
+/**
+ * Per-chapter enemy ATK curve applied to boss slams & breaches, normalised to Ch.2 so the tuned
+ * prologue/early chapters keep their values (Ch.1 exempt).
+ */
+function bossAtkCurveFactor(chapterId: number, isEndless: boolean): number {
+  if (!isEndless && chapterId <= 1) return 1;
+  const ref = getEnemyDifficultyScales(2, false).atk;
+  return getEnemyDifficultyScales(chapterId, isEndless).atk / ref;
+}
+
+/**
+ * v7.1: max share of the hero's max HP that ONE enemy turn (all ranged hits, slams and breaches
+ * together) can remove. Deaths now take 2+ bad turns instead of one surprise full-HP spike.
+ */
+export const MAX_ENEMY_TURN_HP_LOSS_SHARE = 0.5;
+/** Once-per-battle clutch save triggers on a lethal hit while at or above this HP share. */
+export const CLUTCH_GATE_MIN_HP_SHARE = 0.25;
+
+/** Clamp one incoming hit so the enemy turn's total HP loss stays within the per-turn budget. */
+function clampToEnemyTurnBudget(damage: number, shield: number, budgetLeft: number): number {
+  if (damage <= 0) return damage;
+  return Math.max(0, Math.min(damage, Math.floor(Math.max(0, budgetLeft) + Math.max(0, shield))));
+}
+
 /** Max share of the hero's max HP a single turn-14+ enrage slam may deal. */
 export const BOSS_ENRAGE_MAX_HERO_HP_SHARE = 0.7;
 /** Share of a boss/mini-boss max HP restored by one shaman heal beam. */
@@ -75,7 +100,10 @@ export function computeBossBoulderDamage(
   const isCh1Prologue = !isEndless && chapter.id === 1;
   // v7.0: Boss acts every turn (alternating 3-col slam w/ 25% splash + signature active skill),
   // so Ch.1 prologue boulder scaling is tuned from 1.86 -> 1.18 to stay deadly without attrition-killing skilled play.
-  const effAtkMult = chapter.atkMult * (isCh1Prologue ? 1.18 : 1);
+  // v7.1: boss slams follow the same per-chapter enemy ATK curve as regular attacks (they used to
+  // skip it and hit ~1.5–2× harder than intended mid-game → one-shot spikes instead of pressure)
+  const effAtkMult =
+    chapter.atkMult * (isCh1Prologue ? 1.18 : 1) * bossAtkCurveFactor(chapter.id, isEndless);
   const berserkMult = m.berserkTriggered ? 1.35 : 1;
   // v7.1: berserk (e.g. Minotaur phase-2 rage) replaces the generic phase-2 bonus instead of stacking
   const phase2Mult = m.phase2Triggered && !m.berserkTriggered ? 1.15 : 1;
@@ -107,7 +135,9 @@ export function computeBreachDamage(
     return 0;
   }
   const isCh1Prologue = !isEndless && chapter.id === 1;
-  const effAtkMult = chapter.atkMult * (isCh1Prologue ? 1.86 : 1);
+  // v7.1: breaches follow the per-chapter enemy ATK curve too (see computeBossBoulderDamage)
+  const effAtkMult =
+    chapter.atkMult * (isCh1Prologue ? 1.86 : 1) * bossAtkCurveFactor(chapter.id, isEndless);
   const berserkMult = m.berserkTriggered ? 1.35 : 1;
   const ch2Scale = isCh1Prologue ? 1 : 1.06;
 
@@ -160,7 +190,9 @@ export function simulateSingleHeroHit(
   const prevHp = sim.hp;
   let clutchGateSaved = false;
   if (afterShield >= prevHp) {
-    if (prevHp >= maxHp * 0.5 && sim.clutchGate) {
+    // v7.1: threshold 50%→25% — with the 50%/turn HP-loss cap a hero above half HP can't die in one
+    // turn anyway, so the once-per-battle save now covers the 25–50% band where lethal turns happen.
+    if (prevHp >= maxHp * CLUTCH_GATE_MIN_HP_SHARE && sim.clutchGate) {
       sim.hp = Math.max(1, Math.round(maxHp * 0.05));
       sim.clutchGate = false;
       clutchGateSaved = true;
@@ -212,7 +244,12 @@ export function applyHeroHit(
     shield: state.heroShield,
     clutchGate: state.clutchGateAvailable,
   };
-  const result = simulateSingleHeroHit(sim, state.heroMaxHp, mitigatedDamage, shieldBreakMult);
+  const turnCounters = getCounters(state);
+  const turnBudgetLeft =
+    Math.floor(state.heroMaxHp * MAX_ENEMY_TURN_HP_LOSS_SHARE) - turnCounters.enemyTurnHpLoss;
+  const cappedDamage = clampToEnemyTurnBudget(mitigatedDamage, state.heroShield, turnBudgetLeft);
+  const result = simulateSingleHeroHit(sim, state.heroMaxHp, cappedDamage, shieldBreakMult);
+  turnCounters.enemyTurnHpLoss += Math.max(0, result.hpLoss);
   state.heroHp = sim.hp;
   state.heroShield = sim.shield;
   state.clutchGateAvailable = sim.clutchGate;
@@ -221,7 +258,7 @@ export function applyHeroHit(
     type: 'hero_hit',
     x: hitX,
     y: hitY,
-    damage: Math.max(0, mitigatedDamage - result.shieldBlocked),
+    damage: Math.max(0, cappedDamage - result.shieldBlocked),
     shieldBlocked: result.shieldBlocked,
     clutchGateSaved: result.clutchGateSaved,
   });
@@ -318,6 +355,7 @@ export function enterEnemyAttackPhase(state: CombatRunState): boolean {
 function enterEnemyAttackPhaseInner(state: CombatRunState): boolean {
   // Volley over: the verdant 4pc thorn empowerment has been spent
   state.verdantThornTurn = false;
+  getCounters(state).enemyTurnHpLoss = 0;
   const chapter = getEffectiveChapterConfig(state);
   const counters = getCounters(state);
   const isEndless = state.mode === 'endless_tower';
@@ -1407,8 +1445,10 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
   const hasAstralRobe = hasRelicGear(state, 'relic_robe_astral');
   let astralRobeFrozeMarchers = false;
   let totalHpLoss = 0;
+  const simTurnBudget = Math.floor(state.heroMaxHp * MAX_ENEMY_TURN_HP_LOSS_SHARE);
   for (const hit of postEvadeRanged) {
-    const res = simulateSingleHeroHit(sim, state.heroMaxHp, hit.damage, hit.shieldBreakMult);
+    const capped = clampToEnemyTurnBudget(hit.damage, sim.shield, simTurnBudget - totalHpLoss);
+    const res = simulateSingleHeroHit(sim, state.heroMaxHp, capped, hit.shieldBreakMult);
     totalHpLoss += res.hpLoss;
     if (res.clutchGateSaved && hasAstralRobe) {
       const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
@@ -1418,7 +1458,8 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
   }
   if (!astralRobeFrozeMarchers) {
     for (const dmg of postEvadeBreach) {
-      const res = simulateSingleHeroHit(sim, state.heroMaxHp, dmg, 1);
+      const capped = clampToEnemyTurnBudget(dmg, sim.shield, simTurnBudget - totalHpLoss);
+      const res = simulateSingleHeroHit(sim, state.heroMaxHp, capped, 1);
       totalHpLoss += res.hpLoss;
       if (res.clutchGateSaved && hasAstralRobe) {
         const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));

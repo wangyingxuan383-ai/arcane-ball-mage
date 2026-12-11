@@ -364,8 +364,9 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     expect(twoBatThreat.imminentBreachIds).toEqual(['b1', 'b2']);
     // v7.0: starter T1 Robe 4% armor mitigation reduces 2 * 707 = 1414 -> 2 * Math.round(707 * 0.96) = 1358; heroHp=600 -> exact simulated HP loss = 600
     expect(twoBatThreat.totalIncomingDamage).toBe(1358);
-    expect(twoBatThreat.afterShieldHpLoss).toBe(600);
-    expect(twoBatThreat.isLethal).toBe(true);
+    // v7.1: one enemy turn can remove at most 50% max HP (MAX_ENEMY_TURN_HP_LOSS_SHARE) -> 500, survives at 100
+    expect(twoBatThreat.afterShieldHpLoss).toBe(500);
+    expect(twoBatThreat.isLethal).toBe(false);
 
     // Non-lethal 2-bat run verifies strict 1:1 parity: actualLoss === threat.afterShieldHpLoss
     const parityBatRun = createCombatRun(1, createStarterSave(), 'campaign', 4102);
@@ -384,12 +385,14 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
     stepToNextInteractivePhase(parityBatRun);
     expect(hpBeforeParityBreach - parityBatRun.heroHp).toBe(parityBatThreat.afterShieldHpLoss);
 
-    // Lethal 2-bat run consumes Clutch Gate on 1st bat (50 HP) and kills on 2nd bat
+    // v7.1: the same 2-bat breach is capped at 50% max HP for the turn -> hero survives at 100 HP,
+    // matching the threat preview 1:1
     fireVolley(gateRun, { x: -0.92, y: -0.39 });
     recallVolleyEarly(gateRun);
     stepToNextInteractivePhase(gateRun);
-    expect(gateRun.heroHp).toBe(0);
-    expect(gateRun.phase).toBe('defeat_climax');
+    expect(600 - gateRun.heroHp).toBe(twoBatThreat.afterShieldHpLoss);
+    expect(gateRun.heroHp).toBe(100);
+    expect(gateRun.phase).not.toBe('defeat_climax');
 
     // With relic_robe_astral equipped, first ranged lethal hit triggers clutch gate + 35% Nirvana Shield + board freeze, saving from second marcher!
     const astralSave = createStarterSave();
@@ -402,7 +405,8 @@ describe('Boss Golden Break Bar, Phase-2 Enrage, Threat Parity, 10 Realm Monster
       setId: 'frost_soul',
     };
     const astralRun = createCombatRun(2, astralSave, 'campaign', 4103);
-    astralRun.heroHp = Math.round(astralRun.heroMaxHp * 0.6);
+    // v7.1: start below the 50% per-turn cap so the capped archer hit is still lethal (clutch path)
+    astralRun.heroHp = Math.round(astralRun.heroMaxHp * 0.4);
     astralRun.heroShield = 0;
     astralRun.clutchGateAvailable = true;
     astralRun.props = [];

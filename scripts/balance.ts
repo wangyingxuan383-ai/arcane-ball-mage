@@ -8,7 +8,8 @@ import { computeHeroTotalStats, getChapterById } from '../src/core/catalog';
 import { type MageHeroId, TOTAL_CAMPAIGN_CHAPTERS } from '../src/core/contracts';
 import { ALL_MAGE_IDS, MAGE_HERO_META } from '../src/core/mageArsenalCatalog';
 
-const DEFAULT_CHAPTERS: readonly number[] = [1, 2, 5, 10, 25, 50, 75, 100];
+// v7.1: wider coverage across every realm band (was 8 chapters)
+const DEFAULT_CHAPTERS: readonly number[] = [1, 2, 3, 5, 8, 10, 15, 20, 25, 35, 50, 65, 75, 90, 100];
 
 interface CliOptions {
   chapters: number[];
@@ -126,7 +127,7 @@ function runSuiteForMage(
     : 'Default Progression Curve (Allen -> Serin)';
 
   console.log(
-    `\n=== Arcane Ball Mage v6.0 — Balance Harness [${headerLabel}] (${opts.seeds} seeds/policy) ===\n`,
+    `\n=== Arcane Ball Mage v7.1 — Balance Harness [${headerLabel}] (${opts.seeds} seeds/policy) ===\n`,
   );
   console.log(
     '|  Ch | Waves | Enemy (HP× / ATK×) | Expected Hero (ATK / HP) | Paragon | Random Win% (Wave) | Medium Win% (Wave) | Lookahead Win% (Wave) | Med HP% | Med Turns |',
@@ -166,6 +167,21 @@ function runSuiteForMage(
       if (lookWinRate <= 0) {
         assertionFailures.push(
           `[${headerLabel}] Ch.${ch}: lookahead.winRate is ${(lookWinRate * 100).toFixed(1)}% (expected > 0%)`,
+        );
+      }
+      // v7.1: upper bounds — a chapter is "too easy" if random spam wins at all past the prologue,
+      // or a mid-skill (medium) bot cruises through it.
+      const medRuns = byPolicy.medium;
+      const medWinRate =
+        medRuns.length > 0 ? medRuns.filter((r) => r.win).length / medRuns.length : 0;
+      if (ch >= 2 && randWinRate > 0.34) {
+        assertionFailures.push(
+          `[${headerLabel}] Ch.${ch}: random.winRate is ${(randWinRate * 100).toFixed(1)}% (expected ≤ 34% past the prologue)`,
+        );
+      }
+      if (ch >= 2 && medRuns.length > 0 && medWinRate > 0.85) {
+        assertionFailures.push(
+          `[${headerLabel}] Ch.${ch}: medium.winRate is ${(medWinRate * 100).toFixed(1)}% (expected ≤ 85%)`,
         );
       }
       if (randWinRate > lookWinRate + 0.01) {

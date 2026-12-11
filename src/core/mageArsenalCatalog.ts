@@ -605,7 +605,7 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     slot: 'ring',
     name: 'S·衔尾蛇噬魔戒',
     spritePath: '/assets/sprites/relic_ring_ouroboros.png',
-    defaultSetId: 'inferno_core',
+    defaultSetId: 'chrono_weaver',
     morphTitle: '噬魔连击雷罚',
     morphDesc: '单回合每达成 15 连击，自动劈下一道 110% 攻击噬魔落雷（前 2 次另汲取 +3% 奥义魔力）',
   },

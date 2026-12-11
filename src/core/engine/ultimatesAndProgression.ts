@@ -361,10 +361,14 @@ export function castActiveMageNova(state: CombatRunState): boolean {
     isOvercharged,
   });
 
-  // Apply baseline ultimate break shred to all bosses/mini-bosses (45 normal / 75 overcharged)
-  const baseBreakShred = isOvercharged ? 75 : 45;
+  // Apply baseline ultimate break shred to all bosses/mini-bosses (45 normal / 75 overcharged).
+  // v7.1: late-game break gauges grow +18/chapter, so the ult shreds at least 9% / 15% of the gauge.
   for (const m of state.monsters) {
     if (m.hp > 0 && (m.isBoss || m.isMiniBoss)) {
+      const gaugeMax = typeof m.breakMax === 'number' ? m.breakMax : 100;
+      const baseBreakShred = isOvercharged
+        ? Math.max(75, gaugeMax * 0.15)
+        : Math.max(45, gaugeMax * 0.09);
       shredBossBreakGauge(state, m, baseBreakShred, 1);
     }
   }
