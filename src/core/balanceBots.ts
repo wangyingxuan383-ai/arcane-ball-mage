@@ -1067,7 +1067,11 @@ export function simulateBotRun(
     } else if (policy === 'medium') {
       aimVec = chooseMediumAimVector(state, rng);
     } else {
-      aimVec = chooseLookaheadAimVector(state);
+      // v7.1: ±1.0° release jitter — the lookahead bot models a skilled human, not a pixel-perfect
+      // solver (medium uses ±1.6°)
+      const perfect = chooseLookaheadAimVector(state);
+      const deg = (Math.atan2(-perfect.y, perfect.x) * 180) / Math.PI + (rng() * 2 - 1) * 1.0;
+      aimVec = angleDegToAimVec(deg);
     }
 
     if (!fireVolley(state, aimVec)) {

@@ -61,7 +61,7 @@ function parseMagesList(raw: string): Array<MageHeroId | undefined> {
 
 function parseCliOptions(argv: string[]): CliOptions {
   let chapters = [...DEFAULT_CHAPTERS];
-  let seeds = 6;
+  let seeds = 12;
   let policies: BotPolicy[] = ['random', 'medium', 'lookahead'];
   let mages: Array<MageHeroId | undefined> = [undefined];
   let assertGate = false;
@@ -130,10 +130,10 @@ function runSuiteForMage(
     `\n=== Arcane Ball Mage v7.1 — Balance Harness [${headerLabel}] (${opts.seeds} seeds/policy) ===\n`,
   );
   console.log(
-    '|  Ch | Waves | Enemy (HP× / ATK×) | Expected Hero (ATK / HP) | Paragon | Random Win% (Wave) | Medium Win% (Wave) | Lookahead Win% (Wave) | Med HP% | Med Turns |',
+    '|  Ch | Waves | Enemy (HP× / ATK×) | Expected Hero (ATK / HP) | Paragon | Random Win% (Wave) | Medium Win% (Wave) | Lookahead Win% (Wave) | Med HP% | Med Turns | Look MinHP% |',
   );
   console.log(
-    '|----:|------:|-------------------:|-------------------------:|--------:|-------------------:|-------------------:|----------------------:|--------:|----------:|',
+    '|----:|------:|-------------------:|-------------------------:|--------:|-------------------:|-------------------:|----------------------:|--------:|----------:|------------:|',
   );
 
   for (const ch of opts.chapters) {
@@ -184,6 +184,17 @@ function runSuiteForMage(
           `[${headerLabel}] Ch.${ch}: medium.winRate is ${(medWinRate * 100).toFixed(1)}% (expected ≤ 85%)`,
         );
       }
+      // v7.1: pressure — a skilled (lookahead) player should still get hurt on the way to a win
+      const lookWinRuns = lookRuns.filter((r) => r.win);
+      if (ch >= 2 && lookWinRuns.length > 0) {
+        const avgMin =
+          lookWinRuns.reduce((acc, r) => acc + (r.minHpRatio ?? 1), 0) / lookWinRuns.length;
+        if (avgMin > 0.9) {
+          assertionFailures.push(
+            `[${headerLabel}] Ch.${ch}: lookahead wins bottomed out at ${(avgMin * 100).toFixed(0)}% HP on average (expected ≤ 90% — no pressure)`,
+          );
+        }
+      }
       if (randWinRate > lookWinRate + 0.01) {
         assertionFailures.push(
           `[${headerLabel}] Ch.${ch}: random.winRate (${(randWinRate * 100).toFixed(1)}%) exceeds lookahead.winRate + 1% (${(lookWinRate * 100).toFixed(1)}%)`,
@@ -201,6 +212,12 @@ function runSuiteForMage(
         ? (medRuns.reduce((acc, r) => acc + r.turns, 0) / medRuns.length).toFixed(1)
         : '-';
 
+    // v7.1: lowest HP the lookahead bot hit during its WINS (pressure indicator; losses excluded)
+    const lookWins = byPolicy.lookahead.filter((r) => r.win);
+    const avgLookMinHp =
+      lookWins.length > 0
+        ? lookWins.reduce((acc, r) => acc + (r.minHpRatio ?? 1), 0) / lookWins.length
+        : null;
     const chCell = String(ch).padStart(3, ' ');
     const wavesCell = String(chCfg.maxWaves).padStart(5, ' ');
     const enemyCell = `${chCfg.hpMult.toFixed(2)}× / ${chCfg.atkMult.toFixed(2)}×`.padStart(18, ' ');
@@ -211,9 +228,13 @@ function runSuiteForMage(
     const lookCell = formatAggregateCell(byPolicy.lookahead).padStart(21, ' ');
     const hpCell = String(avgMedHpPct).padStart(7, ' ');
     const turnsCell = String(avgMedTurns).padStart(9, ' ');
+    const lookMinCell = (avgLookMinHp === null ? '-' : `${Math.round(avgLookMinHp * 100)}%`).padStart(
+      11,
+      ' ',
+    );
 
     console.log(
-      `| ${chCell} | ${wavesCell} | ${enemyCell} | ${heroCell} | ${paragonCell} | ${randCell} | ${medCell} | ${lookCell} | ${hpCell} | ${turnsCell} |`,
+      `| ${chCell} | ${wavesCell} | ${enemyCell} | ${heroCell} | ${paragonCell} | ${randCell} | ${medCell} | ${lookCell} | ${hpCell} | ${turnsCell} | ${lookMinCell} |`,
     );
   }
 }
@@ -241,7 +262,7 @@ function main(): void {
       process.exit(1);
     }
     console.log(
-      '[BALANCE ASSERTION PASSED] All simulated cells satisfy lookahead.winRate > 0 and random.winRate <= lookahead.winRate + 0.01.',
+      '[BALANCE ASSERTION PASSED] All cells: lookahead win > 0, random ≤ 34% / medium ≤ 85% past Ch.1, random ≤ lookahead + 1%, lookahead wins under pressure (avg min HP ≤ 90%).',
     );
   }
 }
