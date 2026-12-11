@@ -1107,6 +1107,10 @@ const ENEMY_ATK_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [100, 0.87],
 ];
 
+/** v7.2: campaign enemy boost from Ch.15 on (ramped in over Ch.12–15). */
+const LATE_ENEMY_HP_BOOST = 1.32;
+const LATE_ENEMY_ATK_BOOST = 1.12;
+
 function samplePiecewise(anchors: ReadonlyArray<readonly [number, number]>, x: number): number {
   if (x <= anchors[0]![0]) return anchors[0]![1];
   for (let i = 0; i < anchors.length - 1; i += 1) {
@@ -1121,11 +1125,19 @@ export function getEnemyDifficultyScales(
   chapterId: number,
   isEndless = false,
 ): { hp: number; atk: number } {
-  // Endless tower floors map to an equivalent campaign chapter (2 floors per chapter)
+  // Endless tower scales by floor in getEffectiveChapterConfig; these anchors are per-chapter
+  // corrections for the campaign curve, so endless uses the neutral Ch.2 correction on purpose.
   const ch = Math.max(1, chapterId);
+  // v7.2: ★5 mages / pets / relics were buffed so rarity matters; mid/late campaign enemies get
+  // matching extra toughness on the enemy side (never by trimming player stats)
+  const lateRamp = isEndless ? 0 : Math.max(0, Math.min(1, (ch - 12) / 3));
   return {
-    hp: samplePiecewise(ENEMY_HP_SCALE_ANCHORS, isEndless ? Math.max(2, ch) : ch),
-    atk: samplePiecewise(ENEMY_ATK_SCALE_ANCHORS, isEndless ? Math.max(2, ch) : ch),
+    hp:
+      samplePiecewise(ENEMY_HP_SCALE_ANCHORS, isEndless ? Math.max(2, ch) : ch) *
+      (1 + (LATE_ENEMY_HP_BOOST - 1) * lateRamp),
+    atk:
+      samplePiecewise(ENEMY_ATK_SCALE_ANCHORS, isEndless ? Math.max(2, ch) : ch) *
+      (1 + (LATE_ENEMY_ATK_BOOST - 1) * lateRamp),
   };
 }
 

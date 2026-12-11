@@ -263,8 +263,21 @@ function selectSmartMageShardRecipient(
   return { targetMageId: preferredMageId, nextRngState: rng };
 }
 
-const MYTHIC_MAGE_POOL = ALL_MAGE_IDS.filter((id) => MAGE_HERO_META[id].rarity === 5);
-const EPIC_MAGE_POOL = ALL_MAGE_IDS.filter((id) => MAGE_HERO_META[id].rarity === 4);
+/**
+ * v7.2: mages a summon may hand out right now — gated by the mage's `unlockChapter` unless the
+ * player already owns them (so shards for an owned mage still flow).
+ */
+export function getSummonableMageIds(
+  unlockedChapter: number,
+  mages: Partial<Record<MageHeroId, OwnedMageState>>,
+  rarity?: 4 | 5,
+): MageHeroId[] {
+  return ALL_MAGE_IDS.filter((id) => {
+    const meta = MAGE_HERO_META[id];
+    if (!meta || (rarity !== undefined && meta.rarity !== rarity)) return false;
+    return unlockedChapter >= (meta.unlockChapter ?? 0) || Boolean(mages[id]?.unlocked);
+  });
+}
 
 function rollMageReward(
   ctx: SummonMutableContext,
@@ -272,8 +285,13 @@ function rollMageReward(
   isSparkFlip: boolean,
 ): SummonRollItem {
   const { banner, nextDiscovered } = ctx;
-  const basePool = rarity === 5 ? MYTHIC_MAGE_POOL : EPIC_MAGE_POOL;
-  const upPool = banner.featuredMages.filter((id) => MAGE_HERO_META[id].rarity === rarity);
+  const chapter = ctx.unlockedChapter ?? TOTAL_CAMPAIGN_CHAPTERS;
+  const gatedPool = getSummonableMageIds(chapter, ctx.nextMages, rarity);
+  const basePool =
+    gatedPool.length > 0
+      ? gatedPool
+      : ALL_MAGE_IDS.filter((id) => MAGE_HERO_META[id].rarity === rarity);
+  const upPool = banner.featuredMages.filter((id) => basePool.includes(id));
   const pickedMageId =
     upPool.length > 0 && drawCtxRandom(ctx) < 0.75
       ? pickSeededFrom(ctx, upPool)
@@ -410,17 +428,52 @@ function rollRelicReward(ctx: SummonMutableContext, isSparkFlip: boolean): Summo
   };
 }
 
-function rollPetReward(
+/**
+ * v7.2: pets a pull of this rarity may hand out — the pet's own chapter must be reached (or it is
+ * already owned), and the pet's rarity must match the pull tier. Previously any of the 4 pets could
+ * drop as soon as the global pet gate (Ch.6) opened, including the Ch.16 gold slime.
+ */
+export function getSummonablePetIds(
+  unlockedChapter: number,
+  ownedPets: Partial<Record<PetId, number>>,
+  rarity: 4 | 5,
+): PetId[] {
+  return ALL_PET_IDS.filter((id) => {
+    const meta = PET_META[id];
+    if (!meta || meta.rarity !== rarity) return false;
+    return unlockedChapter >= meta.unlockChapter || (ownedPets[id] ?? 0) > 0;
+  });
+}
+
+/** Pet roll, or a same-rarity mage when no pet of that rarity is summonable yet. */
+function rollPetOrMageReward(
   ctx: SummonMutableContext,
   rarity: 4 | 5,
   levelsToAdd: 1 | 2,
   isSparkFlip: boolean,
 ): SummonRollItem {
+  const pool = getSummonablePetIds(
+    ctx.unlockedChapter ?? TOTAL_CAMPAIGN_CHAPTERS,
+    ctx.nextPets,
+    rarity,
+  );
+  if (pool.length === 0) return rollMageReward(ctx, rarity, isSparkFlip);
+  return rollPetReward(ctx, rarity, levelsToAdd, isSparkFlip, pool);
+}
+
+function rollPetReward(
+  ctx: SummonMutableContext,
+  rarity: 4 | 5,
+  levelsToAdd: 1 | 2,
+  isSparkFlip: boolean,
+  pool: readonly PetId[],
+): SummonRollItem {
   const { banner, nextPets, nextDiscovered } = ctx;
+  const featured = banner.featuredPets.filter((id) => pool.includes(id));
   const pickedPetId =
-    banner.featuredPets.length > 0 && drawCtxRandom(ctx) < 0.75
-      ? pickSeededFrom(ctx, banner.featuredPets)
-      : pickSeededFrom(ctx, ALL_PET_IDS);
+    featured.length > 0 && drawCtxRandom(ctx) < 0.75
+      ? pickSeededFrom(ctx, featured)
+      : pickSeededFrom(ctx, pool);
   const pMeta = PET_META[pickedPetId];
   const prevLv = nextPets[pickedPetId] ?? 0;
   const isNew = prevLv <= 0;
@@ -520,10 +573,15 @@ function rollMageShardReward(
   bonusCrystal = 0,
 ): SummonRollItem {
   const { banner } = ctx;
+  const shardPool = getSummonableMageIds(
+    ctx.unlockedChapter ?? TOTAL_CAMPAIGN_CHAPTERS,
+    ctx.nextMages,
+  );
+  const featuredShardPool = banner.featuredMages.filter((id) => shardPool.includes(id));
   const targetMageId =
-    banner.featuredMages.length > 0 && drawCtxRandom(ctx) < 0.65
-      ? pickSeededFrom(ctx, banner.featuredMages)
-      : pickSeededFrom(ctx, ALL_MAGE_IDS);
+    featuredShardPool.length > 0 && drawCtxRandom(ctx) < 0.65
+      ? pickSeededFrom(ctx, featuredShardPool)
+      : pickSeededFrom(ctx, shardPool.length > 0 ? shardPool : ALL_MAGE_IDS);
   const meta = MAGE_HERO_META[targetMageId];
   const shardRes = grantMageShardsWithOverflow(ctx.nextMages, targetMageId, shardAmt);
   ctx.nextMages = shardRes.nextMages;
@@ -590,7 +648,7 @@ export function rollSingleSummon(
     }
     if (banner.id === 'banner_sanctuary') {
       return drawCtxRandom(ctx) < 0.75
-        ? rollPetReward(ctx, 5, 2, isSparkFlip)
+        ? rollPetOrMageReward(ctx, 5, 2, isSparkFlip)
         : rollMageReward(ctx, 5, isSparkFlip);
     }
     // banner_mixed: all 3 archetypes with daily UP rotation; categories whose system isn't unlocked
@@ -603,7 +661,7 @@ export function rollSingleSummon(
         : rollMageReward(ctx, 5, isSparkFlip);
     }
     return mixedBannerAllowsPets(ctx)
-      ? rollPetReward(ctx, 5, 2, isSparkFlip)
+      ? rollPetOrMageReward(ctx, 5, 2, isSparkFlip)
       : rollMageReward(ctx, 5, isSparkFlip);
   }
 
@@ -619,7 +677,7 @@ export function rollSingleSummon(
     }
     if (banner.id === 'banner_sanctuary') {
       return drawCtxRandom(ctx) < 0.75
-        ? rollPetReward(ctx, 4, 1, isSparkFlip)
+        ? rollPetOrMageReward(ctx, 4, 1, isSparkFlip)
         : rollMageReward(ctx, 4, isSparkFlip);
     }
     // banner_mixed
@@ -627,7 +685,7 @@ export function rollSingleSummon(
     if (mixRoll < 0.35) return rollMageReward(ctx, 4, isSparkFlip);
     if (mixRoll < 0.7) {
       return mixedBannerAllowsPets(ctx)
-        ? rollPetReward(ctx, 4, 1, isSparkFlip)
+        ? rollPetOrMageReward(ctx, 4, 1, isSparkFlip)
         : rollMageReward(ctx, 4, isSparkFlip);
     }
     return rollSetGearReward(ctx, 3, 4);

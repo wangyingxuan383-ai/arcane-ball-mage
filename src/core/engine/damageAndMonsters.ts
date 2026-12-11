@@ -1,4 +1,4 @@
-import { MONSTER_META } from '../catalog';
+import { MONSTER_META, PET_META } from '../catalog';
 import {
   BOARD,
   type BoardPropEntity,
@@ -460,7 +460,9 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
   const startX = state.heroX + petSide * 56;
   const startY = BOARD.heroY - 18;
   const petLv = Math.max(1, Math.min(MAX_PET_LEVEL, state.petLevel || 1));
-  const petLevelMult = 1 + (petLv - 1) * 0.06;
+  // v7.2: ★5 pets' active skills hit 25% harder than ★4 pets'
+  const petRarityMult = state.activePetId && PET_META[state.activePetId]?.rarity === 5 ? 1.25 : 1;
+  const petLevelMult = (1 + (petLv - 1) * 0.06) * petRarityMult;
   const unitAtk = state.baseBallAtk * state.atkMultiplier * petLevelMult;
 
   switch (state.activePetId) {

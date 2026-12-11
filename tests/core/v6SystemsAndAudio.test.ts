@@ -50,6 +50,7 @@ import {
   exportSaveCode,
   migrateV5ToV6,
   previewSaveCode,
+  enrichGearItemIfNeeded,
 } from '../../src/store/savePersistence';
 import {
   AUTOSAVE_RUN_KEY,
@@ -509,7 +510,10 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     resetStoreWithSave(save);
 
     // Safe Forge: startReforgePreview -> confirmReforgePreview(false) keeps oldAffixes
-    const origAffixes = structuredClone(useGameStore.getState().save.equipped.staff?.affixes);
+    // v7.2: T4 relics carry 4 affixes — older 2-affix pieces are topped up when read
+    const origAffixes = structuredClone(
+      enrichGearItemIfNeeded(useGameStore.getState().save.equipped.staff!).affixes,
+    );
     const preview1 = useGameStore
       .getState()
       .startReforgePreview({ location: 'equipped', slot: 'staff' });
@@ -1055,9 +1059,9 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
     });
     expect(Number.isInteger(celineLv28.atk)).toBe(true);
     expect(Number.isInteger(celineLv28.hp)).toBe(true);
-    expect(celineLv28.atk).toBe(409); // Math.round(22 + 27*11.8 + 2*34 = 408.6)
+    expect(celineLv28.atk).toBe(622); // v7.2: Math.round(22 + 27*18.5 + 2*50 = 621.5)
     expect(Number.isInteger(celineLv29.atk)).toBe(true);
-    expect(celineLv29.atk).toBe(420); // Math.round(22 + 28*11.8 + 2*34 = 420.40000000000003)
+    expect(celineLv29.atk).toBe(640); // v7.2: 22 + 28*18.5 + 2*50
 
     expect(MAGE_HERO_META.arcane_apprentice.starNodes[2]).toContain('每第8球分裂奥术幻影球，过波+5%护盾');
     expect(MAGE_HERO_META.arcane_apprentice.starNodes[4]).toContain(

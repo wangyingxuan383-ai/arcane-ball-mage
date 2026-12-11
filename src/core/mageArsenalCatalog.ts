@@ -45,6 +45,8 @@ export interface MageHeroMetaDef {
   spritePath: string;
   themeColorHex: string;
   unlockShards: number;
+  /** v7.2: earliest chapter at which this mage enters summon pools / shard drops (default 0). */
+  unlockChapter?: number;
   baseBonusAtkAtUnlock: number; // ★1 / Lv.1 附加值（星辉学徒为0以保护100/1000开局基准）
   baseBonusHpAtUnlock: number;
   atkPerLevel: number;
@@ -124,11 +126,11 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     themeColorHex: '#0ea5e9',
     unlockShards: 30,
     baseBonusAtkAtUnlock: 22,
-    baseBonusHpAtUnlock: 220,
-    atkPerLevel: 11.8,
-    hpPerLevel: 105,
-    atkPerStar: 34,
-    hpPerStar: 300,
+    baseBonusHpAtUnlock: 300,
+    atkPerLevel: 18.5,
+    hpPerLevel: 140,
+    atkPerStar: 50,
+    hpPerStar: 380,
     launchIntervalMs: 56,
     aimExtraBounces: 0,
     starterBallsDesc: '开局自带 冰封球+闪电球',
@@ -162,11 +164,11 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     themeColorHex: '#f97316',
     unlockShards: 30,
     baseBonusAtkAtUnlock: 28,
-    baseBonusHpAtUnlock: 180,
-    atkPerLevel: 15.2,
-    hpPerLevel: 114,
-    atkPerStar: 43,
-    hpPerStar: 300,
+    baseBonusHpAtUnlock: 300,
+    atkPerLevel: 19.5,
+    hpPerLevel: 138,
+    atkPerStar: 52,
+    hpPerStar: 380,
     launchIntervalMs: 74,
     aimExtraBounces: 0,
     starterBallsDesc: '开局自带 +2 爆裂火球',
@@ -277,10 +279,10 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     unlockShards: 30,
     baseBonusAtkAtUnlock: 165,
     baseBonusHpAtUnlock: 620,
-    atkPerLevel: 10.5,
-    hpPerLevel: 100,
-    atkPerStar: 20,
-    hpPerStar: 235,
+    atkPerLevel: 16.5,
+    hpPerLevel: 130,
+    atkPerStar: 48,
+    hpPerStar: 370,
     launchIntervalMs: 52,
     aimExtraBounces: 1,
     starterBallsDesc: '开局自带 黑洞球+额外魔球',
@@ -508,13 +510,14 @@ export function formatGearAffixChip(affix: GearAffix): string {
 
 export function getAffixCountForTier(tier: GearTier, isRelic = false): number {
   if (isRelic) {
-    // v7.0: S-Relics drop at T3 with 1 affix; ascending T3->T4 with normal gear unlocks all 3 affixes
-    return tier <= 3 ? 1 : 3;
+    // v7.2: S-Relics always carry more affixes than a normal piece of the same tier (T3 2 → T4+ 4)
+    return tier <= 3 ? 2 : 4;
   }
   if (tier <= 1) return 0;
   if (tier === 2) return 1;
   if (tier === 3) return 2;
-  return 3;
+  // v7.2: mythic (T5) gear gains a 4th affix over legendary (T4)
+  return tier >= 5 ? 4 : 3;
 }
 
 export function rollDeterministicAffixes(

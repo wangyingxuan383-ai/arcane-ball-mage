@@ -1769,7 +1769,7 @@ export const SummonAltarSheet: React.FC = () => {
                 <span className="sc-emoji">🌟</span>
                 <span>
                   <strong className="text-amber-300">50抽★5传世硬保底</strong>
-                  ：第 36 抽起★5概率逐抽递增，第 50 抽 100% 必得★5传世大魔导或 S级传世神装（跨圣坛卡池共享保底计数）。
+                  ：第 36 抽起★5概率逐抽递增，第 50 抽 100% 必得★5传世大魔导或 S级传世神装（每个卡池独立计算保底，互不影响）。
                 </span>
               </div>
               <div className="flex items-start gap-1.5">

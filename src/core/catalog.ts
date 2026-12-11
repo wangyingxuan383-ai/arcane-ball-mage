@@ -27,6 +27,7 @@ import {
   RELIC_GEAR_META,
   computeEquippedSetCounts,
   computeMageBonusStats,
+  MAGE_HERO_META,
   getDailyBountyById,
 } from './mageArsenalCatalog';
 
@@ -1669,6 +1670,8 @@ export interface PetMetaDef {
   activeChip: string;
   unlockChapter: number;
   unlockGems: number;
+  /** v7.2: pet rarity — ★5 pets are strictly stronger and only drop from the ★5 summon tier. */
+  rarity: 4 | 5;
 }
 
 export const PET_META: Record<PetId, PetMetaDef> = {
@@ -1682,6 +1685,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     activeChip: '每2回合吐息冰封前排',
     unlockChapter: 6,
     unlockGems: 0,
+    rarity: 4,
   },
   flame_fox: {
     id: 'flame_fox',
@@ -1693,6 +1697,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     activeChip: '每2回合轰炸密集怪群',
     unlockChapter: 9,
     unlockGems: 180,
+    rarity: 5,
   },
   thunder_owl: {
     id: 'thunder_owl',
@@ -1704,6 +1709,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     activeChip: '每2回合落雷劈后排射手',
     unlockChapter: 12,
     unlockGems: 260,
+    rarity: 4,
   },
   gold_slime: {
     id: 'gold_slime',
@@ -1715,6 +1721,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     activeChip: '每2回合套15%生命金盾',
     unlockChapter: 16,
     unlockGems: 320,
+    rarity: 5,
   },
 };
 
@@ -2014,14 +2021,15 @@ export function computePieceStat(item: GearItemData): number {
   const tierMeta = TIER_META[item.tier] ?? TIER_META[1];
   const safeLevel = Math.max(1, item.level);
   const levelMult = 1 + (safeLevel - 1) * 0.15;
-  // v7.0: S-Relics start at T3 (1.10x) and grow to 1.20x (T4) / 1.28x (T5) via normal gear ascension
+  // v7.2: S-Relic multiplier raised (T3 1.18 / T4 1.30 / T5 1.42) so a relic always out-stats a
+  // normal piece of the same tier
   const relicMult = !item.relicId
     ? 1.0
     : item.tier >= 5
-      ? 1.28
+      ? 1.42
       : item.tier === 4
-        ? 1.2
-        : 1.1;
+        ? 1.3
+        : 1.18;
   return Math.round(meta.baseStat * tierMeta.mult * levelMult * relicMult);
 }
 
@@ -2085,17 +2093,23 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
       const petLv = Math.max(1, Math.min(MAX_PET_LEVEL, ownedLv));
       const petLevelScale = 1 + (petLv - 1) * 0.03;
 
+      // v7.2: ★5 pets carry a larger flat passive than ★4 pets (rarity must matter)
       if (activePet === 'flame_fox') {
-        atk = Math.round(atk * (1.14 * petLevelScale));
-        maxHp = Math.round(maxHp * petLevelScale);
+        atk = Math.round(atk * (1.18 * petLevelScale));
+        maxHp = Math.round(maxHp * (1.06 * petLevelScale));
       } else if (activePet === 'gold_slime') {
-        atk = Math.round(atk * petLevelScale);
-        maxHp = Math.round(maxHp * (1.08 * petLevelScale));
+        atk = Math.round(atk * (1.1 * petLevelScale));
+        maxHp = Math.round(maxHp * (1.12 * petLevelScale));
       } else {
         atk = Math.round(atk * petLevelScale);
         maxHp = Math.round(maxHp * petLevelScale);
       }
     }
+  }
+
+  // v7.2: ★5 legendary mages carry a +8% ATK legend passive on top of their higher growth
+  if (mageState?.unlocked && MAGE_HERO_META[activeMageId]?.rarity === 5) {
+    atk = Math.round(atk * (1 + LEGEND_MAGE_ATK_BONUS));
   }
 
   // 巅峰星环等级加成（每级 +1% 攻血，上限 MAX_PARAGON_LEVEL=100）
@@ -2108,6 +2122,9 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
 
   return { atk: Math.round(atk), maxHp: Math.round(maxHp) };
 }
+
+/** v7.2: legend passive for ★5 mages. */
+export const LEGEND_MAGE_ATK_BONUS = 0.08;
 
 export function computeHeroCombatPower(save: PersistentSave): number {
   const { atk, maxHp } = computeHeroTotalStats(save);

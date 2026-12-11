@@ -36,6 +36,7 @@ import {
   ALL_RELIC_GEAR_IDS,
   RELIC_GEAR_META,
   TALENT_BRANCH_META,
+  getAffixCountForTier,
   rollDeterministicAffixes,
   rollDeterministicSetId,
   GEAR_AFFIX_META,
@@ -391,10 +392,19 @@ export function enrichGearItemIfNeeded(item: GearItemData, seedHint?: number): G
   if (item.tier <= 1 && !item.relicId) {
     return item.setId === setId ? item : { ...item, setId };
   }
-  const affixes =
+  let affixes =
     Array.isArray(item.affixes) && item.affixes.length > 0
       ? item.affixes
       : rollDeterministicAffixes(item.tier, seed + 17, Boolean(item.relicId));
+  // v7.2: relics / T5 gained an extra affix slot — top up older pieces with unused affix kinds
+  const wanted = getAffixCountForTier(item.tier, Boolean(item.relicId));
+  if (affixes.length < wanted) {
+    const used = new Set(affixes.map((a) => a.kind));
+    const extra = rollDeterministicAffixes(5, seed + 101, Boolean(item.relicId)).filter(
+      (a) => !used.has(a.kind),
+    );
+    affixes = [...affixes, ...extra.slice(0, wanted - affixes.length)];
+  }
   return {
     ...item,
     setId,
