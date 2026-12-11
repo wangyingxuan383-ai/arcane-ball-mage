@@ -131,7 +131,7 @@ describe('100-Chapter Campaign, 300-Star Milestones, Ch.1 10-Wave Puzzles, Endle
     expect(Object.keys(MONSTER_META)).toHaveLength(25);
     expect(Object.keys(GEAR_META)).toHaveLength(6);
     expect(Object.keys(TIER_META)).toHaveLength(5);
-    expect(Object.keys(PET_META)).toHaveLength(4);
+    expect(Object.keys(PET_META)).toHaveLength(7);
     expect(TALENT_META).toHaveLength(9);
     expect(SKILL_UPGRADES).toHaveLength(57);
 

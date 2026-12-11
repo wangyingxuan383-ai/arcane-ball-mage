@@ -127,6 +127,9 @@ const PET_THEME_COLORS: Record<PetId, number> = {
   flame_fox: 0xfb923c,
   thunder_owl: 0xfacc15,
   gold_slime: 0xfde047,
+  stone_gargoyle: 0xa8a29e,
+  ember_bat: 0xf97316,
+  star_slime: 0xa78bfa,
 };
 
 // 紧凑舞台镜头视口裁剪（逻辑棋盘保持 660×980 零变更，预留充足顶底边距使棋盘屏占比 >= 80% 且首排头顶徽章零裁切）

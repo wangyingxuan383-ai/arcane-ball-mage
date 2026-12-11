@@ -4,6 +4,7 @@ import {
   type BallKind,
   type CombatRunState,
   type MageHeroId,
+  type MonsterEntity,
   type SkillSchoolTag,
   type RunRelicId,
   type SkillUpgradeDef,
@@ -190,7 +191,13 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
     if (tag) schoolCounts[tag] = (schoolCounts[tag] ?? 0) + 0.5;
   }
   const mageSchool = MAGE_HERO_META[state.activeMageId]?.school;
-  const mageTag = mageSchool ? MAGE_SCHOOL_TO_SKILL_SCHOOL[mageSchool] : undefined;
+  // v7.2: the thunder totem shaman steers toward thunder even though its element is frost_storm
+  const mageTag =
+    state.activeMageId === 'totem_shaman'
+      ? 'thunder'
+      : mageSchool
+        ? MAGE_SCHOOL_TO_SKILL_SCHOOL[mageSchool]
+        : undefined;
   if (mageTag) schoolCounts[mageTag] = (schoolCounts[mageTag] ?? 0) + 0.75;
   let topSchool: SkillSchoolTag | null = null;
   let topCount = 0;
@@ -820,6 +827,15 @@ export function castActiveMageNova(state: CombatRunState): boolean {
       }
       break;
     }
+
+    // ---------------- v7.2 new mages ----------------
+    case 'tide_siren':
+    case 'bone_necromancer':
+    case 'totem_shaman':
+    case 'frost_witch_mage': {
+      castV72MageUltimate(state, mageId, isOvercharged, starSteps, unitAtk);
+      break;
+    }
   }
 
   if (state.wave >= state.maxWaves && state.monsters.length === 0) {
@@ -881,8 +897,106 @@ function healHeroAndShieldFromEvent(
   }
 }
 
+const V72_ULT_COLORS: Partial<Record<MageHeroId, number>> = {
+  tide_siren: 0x22d3ee,
+  bone_necromancer: 0x84cc16,
+  totem_shaman: 0xeab308,
+  frost_witch_mage: 0x93c5fd,
+};
+
+function ultHitAll(state: CombatRunState, dmg: number, pick?: (m: MonsterEntity) => number): void {
+  for (const m of [...state.monsters]) {
+    if (m.hp <= 0) continue;
+    damageMonster(state, m, Math.max(1, Math.round(dmg * (pick ? pick(m) : 1))), {
+      dirX: 0,
+      dirY: -1,
+      heavyHit: true,
+      fromUltimate: true,
+      isAoE: true,
+      attributionSource: 'mage_ultimate',
+    });
+  }
+}
+
+/** v7.2: ultimates of Nyph / Mor / Ulu / Vera. */
+function castV72MageUltimate(
+  state: CombatRunState,
+  mageId: MageHeroId,
+  isOvercharged: boolean,
+  starSteps: number,
+  unitAtk: number,
+): void {
+  state.events.push({
+    type: 'vfx_explosion',
+    x: BOARD.width * 0.5,
+    y: BOARD.height * 0.42,
+    radius: isOvercharged ? 370 : 330,
+    color: V72_ULT_COLORS[mageId] ?? 0xffffff,
+  });
+  const star = starSteps * 0.18;
+  switch (mageId) {
+    case 'tide_siren': {
+      ultHitAll(state, ((isOvercharged ? 4.8 : 3.4) + star) * unitAtk);
+      // tidal push: non-boss monsters washed back one row (toward the top)
+      for (const m of [...state.monsters].sort((a, b) => a.row - b.row)) {
+        if (m.hp <= 0 || m.isBoss || m.isMiniBoss || m.row <= 0) continue;
+        if (canOccupyGrid(state.monsters, m.col, m.row - 1, m.gridW, m.gridH, m.id)) {
+          m.prevCol = m.col;
+          m.prevRow = m.row;
+          m.row -= 1;
+          resolveMonsterFootprintProps(state, m.col, m.row, m.gridW, m.gridH, m);
+        }
+        if (isOvercharged && m.hp > 0) applyFreezeToMonster(state, m, 1, true, false, false, 'mage_ultimate');
+      }
+      healHeroAndShieldFromEvent(state, 0, isOvercharged ? 0.25 : 0.15);
+      break;
+    }
+    case 'bone_necromancer': {
+      ultHitAll(state, ((isOvercharged ? 4.6 : 3.2) + star) * unitAtk, (m) =>
+        m.maxHp > 0 && m.hp < m.maxHp * 0.3 ? 2 : 1,
+      );
+      if (isOvercharged) {
+        for (const m of state.monsters) {
+          if (m.hp > 0 && (m.isBoss || m.isMiniBoss)) {
+            shredBossBreakGauge(state, m, Math.max(40, (m.breakMax ?? 100) * 0.4), 1);
+          }
+        }
+      }
+      break;
+    }
+    case 'totem_shaman': {
+      ultHitAll(state, ((isOvercharged ? 4.2 : 2.9) + star) * unitAtk);
+      for (const m of state.monsters) {
+        if (m.hp <= 0) continue;
+        m.paralyzedTurns = Math.max(m.paralyzedTurns ?? 0, 2);
+        if (isOvercharged) m.superconductTurns = Math.max(m.superconductTurns ?? 0, 2);
+      }
+      if ((state.mageStars ?? 1) >= 5) healHeroAndShieldFromEvent(state, 0.15, 0);
+      break;
+    }
+    case 'frost_witch_mage': {
+      ultHitAll(state, ((isOvercharged ? 4.0 : 2.8) + star) * unitAtk);
+      for (const m of [...state.monsters]) {
+        if (m.hp <= 0) continue;
+        if (!isOvercharged && (m.isBoss || m.isMiniBoss)) continue;
+        applyFreezeToMonster(state, m, 2, true, false, isOvercharged, 'mage_ultimate');
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 function getMageSignatureElementalBall(mageId: MageHeroId): BallKind {
   switch (mageId) {
+    case 'tide_siren':
+    case 'frost_witch_mage':
+      return 'ice';
+    case 'bone_necromancer':
+      return 'drill';
+    case 'totem_shaman':
+      return 'lightning';
     case 'frost_archmage':
       return 'ice';
     case 'ember_pyromancer':

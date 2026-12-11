@@ -285,6 +285,9 @@ describe('v6.0 Economy, Safe Forge, Paragon, Patrol/Bounty, Tactical Aim, Combat
       flame_fox: 15,
       thunder_owl: 15,
       gold_slime: 15,
+      stone_gargoyle: 0,
+      ember_bat: 0,
+      star_slime: 0,
     };
     resetStoreWithSave(save);
 

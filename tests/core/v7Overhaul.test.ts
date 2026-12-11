@@ -142,6 +142,9 @@ describe('v7.0 Master Overhaul & User Additions Regression Suite', () => {
       flame_fox: 0,
       thunder_owl: 0,
       gold_slime: 0,
+      stone_gargoyle: 0,
+      ember_bat: 0,
+      star_slime: 0,
     });
     expect(fresh.equipped.staff?.tier).toBe(1);
     expect(fresh.equipped.robe?.tier).toBe(1);

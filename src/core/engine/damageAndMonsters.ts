@@ -742,6 +742,81 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
       });
       break;
     }
+
+    // ---------------- v7.2 pets ----------------
+    case 'stone_gargoyle': {
+      const front = [...alive].sort((a, b) => b.row - a.row)[0]!;
+      const fc = gridCellCenter(front.col, front.row, front.gridW, front.gridH);
+      state.events.push({ type: 'pet_cast_skill', petId: 'stone_gargoyle', startX, startY, targetX: fc.x, targetY: fc.y });
+      const shieldAmt = Math.max(1, Math.round(state.heroMaxHp * (petLv >= 10 ? 0.18 : 0.12)));
+      state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldAmt);
+      state.events.push({ type: 'hero_healed', amount: 0, shieldGained: shieldAmt });
+      // Lv.5: block the next enemy hit completely (stacks up to 1, 2 at Lv.10)
+      if (petLv >= 5) {
+        state.evadeCharges = Math.min(petLv >= 10 ? 2 : 1, (state.evadeCharges ?? 0) + 1);
+      }
+      damageMonster(state, front, Math.max(1, Math.round(1.2 * unitAtk)), {
+        hitX: fc.x,
+        hitY: fc.y,
+        heavyHit: true,
+        attributionSource: 'companion_pet',
+      });
+      break;
+    }
+    case 'ember_bat': {
+      const targets = [...alive].sort((a, b) => a.row - b.row).slice(0, petLv >= 10 ? 2 : 1);
+      let dealt = 0;
+      for (const t of targets) {
+        const tc = gridCellCenter(t.col, t.row, t.gridW, t.gridH);
+        state.events.push({ type: 'pet_cast_skill', petId: 'ember_bat', startX, startY, targetX: tc.x, targetY: tc.y });
+        const before = t.hp;
+        damageMonster(state, t, Math.max(1, Math.round(1.8 * unitAtk)), {
+          hitX: tc.x,
+          hitY: tc.y,
+          isFireDamage: true,
+          attributionSource: 'companion_pet',
+        });
+        dealt += Math.max(0, before - Math.max(0, t.hp));
+        if (petLv >= 5 && t.hp > 0) {
+          t.burnTurns = Math.max(t.burnTurns, 2);
+          t.burnTickDmg = Math.max(t.burnTickDmg, Math.round(0.4 * unitAtk));
+        }
+      }
+      const heal = Math.min(
+        state.heroMaxHp - state.heroHp,
+        Math.max(Math.round(state.heroMaxHp * 0.04), Math.round(dealt * 0.08)),
+        Math.round(state.heroMaxHp * 0.1),
+      );
+      if (heal > 0 && state.heroHp > 0) {
+        state.heroHp += heal;
+        state.events.push({ type: 'hero_healed', amount: heal, shieldGained: 0 });
+      }
+      break;
+    }
+    case 'star_slime': {
+      const hits = petLv >= 10 ? 4 : 3;
+      for (let i = 0; i < hits; i += 1) {
+        const live = state.monsters.filter((m) => m.hp > 0);
+        if (live.length === 0) break;
+        const t = live[pureHash(state.seed, state.turnsPlayed, 601 + i) % live.length]!;
+        const tc = gridCellCenter(t.col, t.row, t.gridW, t.gridH);
+        state.events.push({ type: 'pet_cast_skill', petId: 'star_slime', startX, startY, targetX: tc.x, targetY: tc.y });
+        damageMonster(state, t, Math.max(1, Math.round(1.4 * unitAtk)), {
+          hitX: tc.x,
+          hitY: tc.y,
+          attributionSource: 'companion_pet',
+        });
+      }
+      const shieldAmt = Math.max(1, Math.round(state.heroMaxHp * 0.1));
+      state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldAmt);
+      let healAmt = 0;
+      if (petLv >= 5 && state.heroHp < state.heroMaxHp) {
+        healAmt = Math.min(state.heroMaxHp - state.heroHp, Math.round(state.heroMaxHp * 0.05));
+        state.heroHp += healAmt;
+      }
+      state.events.push({ type: 'hero_healed', amount: healAmt, shieldGained: shieldAmt });
+      break;
+    }
   }
 }
 
@@ -1340,6 +1415,23 @@ function applyMechanicKillHooks(
   const unitAtk = state.baseBallAtk * state.atkMultiplier;
   mechanicProcDepth += 1;
   try {
+    // v7.2 mage ★5 on-kill passives
+    if ((state.mageStars ?? 1) >= 5) {
+      if (state.activeMageId === 'tide_siren' && dead.frozenTurns > 0 && state.heroHp > 0) {
+        const heal = Math.min(state.heroMaxHp - state.heroHp, Math.round(state.heroMaxHp * 0.03));
+        if (heal > 0) {
+          state.heroHp += heal;
+          state.events.push({ type: 'hero_healed', amount: heal, shieldGained: 0 });
+        }
+      }
+      if (state.activeMageId === 'bone_necromancer') {
+        const live = state.monsters.filter((m) => m.hp > 0);
+        if (live.length > 0) {
+          const t = live[pureHash(state.seed, state.monstersKilled, 919) % live.length]!;
+          damageMonster(state, t, Math.max(1, Math.round(unitAtk * 0.25)), { attributionSource: 'relic_proc' });
+        }
+      }
+    }
     if (owned.mech_pyre_feast && dead.burnTurns > 0) {
       addManaCharge(state, 4, false);
     }
@@ -1382,7 +1474,8 @@ function handleMonsterDeath(
   state.monstersKilled += 1;
 
   const mageKillManaAdd =
-    state.activeMageId === 'arcane_apprentice' && (state.mageStars ?? 1) >= 4 ? 2 : 0;
+    (state.activeMageId === 'arcane_apprentice' && (state.mageStars ?? 1) >= 4 ? 2 : 0) +
+    (state.activeMageId === 'bone_necromancer' ? 1 : 0);
   const baseManaDelta =
     (dead.isBoss
       ? 18

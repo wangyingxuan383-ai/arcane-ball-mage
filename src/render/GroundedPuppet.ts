@@ -29,6 +29,11 @@ export const MAGE_SPRITE_PATHS: Record<MageHeroId, string> = {
   shadow_trickster: MAGE_HERO_META.shadow_trickster.spritePath,
   storm_warder: MAGE_HERO_META.storm_warder.spritePath,
   void_chronomancer: MAGE_HERO_META.void_chronomancer.spritePath,
+  // v7.2: borrowed monster sprites (replace the path here when dedicated art is ready)
+  tide_siren: MAGE_HERO_META.tide_siren.spritePath,
+  bone_necromancer: MAGE_HERO_META.bone_necromancer.spritePath,
+  totem_shaman: MAGE_HERO_META.totem_shaman.spritePath,
+  frost_witch_mage: MAGE_HERO_META.frost_witch_mage.spritePath,
 };
 
 export const MAGE_THEME_COLORS: Record<MageHeroId, number> = {
@@ -38,6 +43,10 @@ export const MAGE_THEME_COLORS: Record<MageHeroId, number> = {
   shadow_trickster: 0xa855f7,
   storm_warder: 0xfacc15,
   void_chronomancer: 0xc084fc,
+  tide_siren: 0x22d3ee,
+  bone_necromancer: 0x84cc16,
+  totem_shaman: 0xeab308,
+  frost_witch_mage: 0x93c5fd,
 };
 
 export const HERO_SPRITE_PATH = MAGE_SPRITE_PATHS.arcane_apprentice;
@@ -104,6 +113,10 @@ export const PET_SPRITE_PATHS: Record<PetId, string> = {
   flame_fox: '/assets/sprites/pet_flame_fox.png',
   thunder_owl: '/assets/sprites/pet_thunder_owl.png',
   gold_slime: '/assets/sprites/pet_gold_slime.png',
+  // v7.2: borrowed monster sprites (replace the path here when dedicated art is ready)
+  stone_gargoyle: '/assets/sprites/sprite_gargoyle.png',
+  ember_bat: '/assets/sprites/sprite_fire_bat.png',
+  star_slime: '/assets/sprites/sprite_slime.png',
 };
 
 export interface GroundedPuppetOptions {

@@ -1890,6 +1890,43 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     unlockGems: 320,
     rarity: 5,
   },
+  // v7.2 新圣兽（立绘暂借魔物图，集中在 GroundedPuppet.PET_SPRITE_PATHS）
+  stone_gargoyle: {
+    id: 'stone_gargoyle',
+    name: '石像守卫',
+    spritePath: '/assets/sprites/sprite_gargoyle.png',
+    themeColorHex: '#a8a29e',
+    skillTitle: '石化庇护',
+    passiveChip: '生命 +8%',
+    activeChip: '每2回合套12%护盾，Lv.5起抵挡一次攻击',
+    unlockChapter: 14,
+    unlockGems: 280,
+    rarity: 4,
+  },
+  ember_bat: {
+    id: 'ember_bat',
+    name: '炎翼蝠',
+    spritePath: '/assets/sprites/sprite_fire_bat.png',
+    themeColorHex: '#f97316',
+    skillTitle: '炎翼吸血',
+    passiveChip: '攻击 +6%',
+    activeChip: '每2回合突袭后排并吸取生命',
+    unlockChapter: 18,
+    unlockGems: 300,
+    rarity: 4,
+  },
+  star_slime: {
+    id: 'star_slime',
+    name: '星渊史莱姆',
+    spritePath: '/assets/sprites/sprite_slime.png',
+    themeColorHex: '#a78bfa',
+    skillTitle: '星渊分裂',
+    passiveChip: '攻击 +12% · 生命 +14%',
+    activeChip: '每2回合分裂冲撞多名敌人并套盾',
+    unlockChapter: 24,
+    unlockGems: 380,
+    rarity: 5,
+  },
 };
 
 export const ALL_PET_IDS: readonly PetId[] = [
@@ -1897,6 +1934,9 @@ export const ALL_PET_IDS: readonly PetId[] = [
   'flame_fox',
   'thunder_owl',
   'gold_slime',
+  'stone_gargoyle',
+  'ember_bat',
+  'star_slime',
 ];
 
 // ============================================================================
@@ -2267,6 +2307,15 @@ export function computeHeroTotalStats(save: PersistentSave): { atk: number; maxH
       } else if (activePet === 'gold_slime') {
         atk = Math.round(atk * (1.1 * petLevelScale));
         maxHp = Math.round(maxHp * (1.12 * petLevelScale));
+      } else if (activePet === 'star_slime') {
+        atk = Math.round(atk * (1.12 * petLevelScale));
+        maxHp = Math.round(maxHp * (1.14 * petLevelScale));
+      } else if (activePet === 'stone_gargoyle') {
+        atk = Math.round(atk * petLevelScale);
+        maxHp = Math.round(maxHp * (1.08 * petLevelScale));
+      } else if (activePet === 'ember_bat') {
+        atk = Math.round(atk * (1.06 * petLevelScale));
+        maxHp = Math.round(maxHp * petLevelScale);
       } else {
         atk = Math.round(atk * petLevelScale);
         maxHp = Math.round(maxHp * petLevelScale);

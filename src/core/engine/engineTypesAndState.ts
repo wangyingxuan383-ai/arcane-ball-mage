@@ -498,6 +498,24 @@ export function computeRunRelicTargetMult(state: CombatRunState, monster: Monste
     mult *= 1 + Math.min(0.3, state.heroShield / state.heroMaxHp);
   }
   if (owned.mech_last_stand && state.heroHp < state.heroMaxHp * 0.4) mult *= 1.35;
+  // v7.2 mage passives
+  const stars = state.mageStars ?? 1;
+  switch (state.activeMageId) {
+    case 'tide_siren':
+      if (stars >= 3 && monster.frozenTurns > 0) mult *= 1.2;
+      break;
+    case 'bone_necromancer':
+      if (stars >= 3 && monster.maxHp > 0 && monster.hp < monster.maxHp * 0.5) mult *= 1.18;
+      break;
+    case 'totem_shaman':
+      if (stars >= 3 && ((monster.paralyzedTurns ?? 0) > 0 || (monster.superconductTurns ?? 0) > 0)) mult *= 1.15;
+      break;
+    case 'frost_witch_mage':
+      if (stars >= 5 && monster.frozenTurns > 0) mult *= 1.2;
+      break;
+    default:
+      break;
+  }
   if (relics.includes('relic_fission_core')) {
     const growth = Math.max(0, state.ballDeck.length - (state.startingBallDeckSize ?? state.ballDeck.length));
     mult *= 1 + Math.min(0.3, growth * 0.03);
@@ -1234,6 +1252,8 @@ export function deriveInitialRunLoadout(
       ((activeSetCounts.radiant_aegis ?? 0) >= 2 ? 0.08 : 0) +
       (activeMageId === 'ember_pyromancer' ? 0.16 : 0) +
       (activeMageId === 'arcane_apprentice' && mageStars >= 3 ? 0.05 : 0) +
+      (activeMageId === 'tide_siren' ? (mageStars >= 4 ? 0.12 : 0.08) : 0) +
+      (activeMageId === 'totem_shaman' ? 0.06 : 0) +
       affixWaveShieldAdd
     ).toFixed(4),
   );
@@ -1256,6 +1276,7 @@ export function deriveInitialRunLoadout(
   const freezeChanceBonus = Number(
     (
       (activeMageId === 'frost_archmage' ? 0.15 : 0) +
+      (activeMageId === 'frost_witch_mage' ? (mageStars >= 3 ? 0.14 : 0.08) : 0) +
       ((activeSetCounts.frost_soul ?? 0) >= 2 ? 0.12 : 0)
     ).toFixed(4),
   );

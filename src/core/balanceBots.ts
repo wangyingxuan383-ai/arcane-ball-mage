@@ -1264,6 +1264,34 @@ function buildDefaultMages(): Record<MageHeroId, OwnedMageState> {
       stars: 1,
       shards: 0,
     },
+    tide_siren: {
+      id: 'tide_siren',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    bone_necromancer: {
+      id: 'bone_necromancer',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    totem_shaman: {
+      id: 'totem_shaman',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    frost_witch_mage: {
+      id: 'frost_witch_mage',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
   };
 }
 
@@ -1376,6 +1404,9 @@ export function buildExpectedSaveAtChapter(
         flame_fox: 0,
         thunder_owl: 0,
         gold_slime: 0,
+        stone_gargoyle: 0,
+        ember_bat: 0,
+        star_slime: 0,
       },
       talents,
       unlockedKeystones: [],
@@ -1413,6 +1444,9 @@ export function buildExpectedSaveAtChapter(
     flame_fox: 0,
     thunder_owl: 0,
     gold_slime: 0,
+    stone_gargoyle: 0,
+    ember_bat: 0,
+    star_slime: 0,
   };
   let activePetId: PetId | null = null;
 

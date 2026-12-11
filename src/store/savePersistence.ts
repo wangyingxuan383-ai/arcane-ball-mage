@@ -358,6 +358,34 @@ export function buildDefaultMagesRecord(): Record<MageHeroId, OwnedMageState> {
       stars: 1,
       shards: 0,
     },
+    tide_siren: {
+      id: 'tide_siren',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    bone_necromancer: {
+      id: 'bone_necromancer',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    totem_shaman: {
+      id: 'totem_shaman',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
+    frost_witch_mage: {
+      id: 'frost_witch_mage',
+      unlocked: false,
+      level: 1,
+      stars: 1,
+      shards: 0,
+    },
   };
 }
 
@@ -646,6 +674,9 @@ export function createDefaultStarterSave(): PersistentSave {
       flame_fox: 0,
       thunder_owl: 0,
       gold_slime: 0,
+      stone_gargoyle: 0,
+      ember_bat: 0,
+      star_slime: 0,
     },
     talents: {
       might: 0,
@@ -973,6 +1004,18 @@ export function migrateV4ToV5(raw: Record<string, unknown>): PersistentSave {
     gold_slime:
       typeof rawPets.gold_slime === 'number' && Number.isFinite(rawPets.gold_slime)
         ? Math.max(0, Math.floor(rawPets.gold_slime))
+        : 0,
+    stone_gargoyle:
+      typeof rawPets.stone_gargoyle === 'number' && Number.isFinite(rawPets.stone_gargoyle)
+        ? Math.max(0, Math.floor(rawPets.stone_gargoyle))
+        : 0,
+    ember_bat:
+      typeof rawPets.ember_bat === 'number' && Number.isFinite(rawPets.ember_bat)
+        ? Math.max(0, Math.floor(rawPets.ember_bat))
+        : 0,
+    star_slime:
+      typeof rawPets.star_slime === 'number' && Number.isFinite(rawPets.star_slime)
+        ? Math.max(0, Math.floor(rawPets.star_slime))
         : 0,
   };
 

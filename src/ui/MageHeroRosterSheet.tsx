@@ -73,6 +73,26 @@ const MAGE_COMBAT_TRAIT_META: Record<
     chip: '星轨+1段+倍增双分裂',
     detail: '瞄准线+1段反射预判，奥义充能+18%·倍增门双分裂增伤1.5×',
   },
+  tide_siren: {
+    icon: '🌊',
+    chip: '过波潮汐盾+冰冻增伤',
+    detail: '每波开局获得8%护盾（★4升至12%），★3对冰冻敌人伤害+20%，★5击杀冰冻敌人回血',
+  },
+  bone_necromancer: {
+    icon: '💀',
+    chip: '击杀回能+残血收割',
+    detail: '每次击杀额外+1奥义魔力，★3对半血以下敌人+18%，★5击杀射出亡魂飞弹',
+  },
+  totem_shaman: {
+    icon: '🗿',
+    chip: '过波护盾+麻痹增伤',
+    detail: '每波开局获得6%护盾，★3对麻痹/超导敌人+15%，★5奥义回复15%生命',
+  },
+  frost_witch_mage: {
+    icon: '🧊',
+    chip: '冰冻率↑+冰棺碎裂',
+    detail: '冰冻概率+8%（★3再+6%），★5对冰冻敌人伤害+20%',
+  },
 };
 
 interface LevelStepPreview {

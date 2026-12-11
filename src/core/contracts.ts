@@ -324,7 +324,15 @@ export type CombatPhase =
   | 'victory_ceremony'
   | 'defeat_screen';
 
-export type PetId = 'ice_dragon' | 'flame_fox' | 'thunder_owl' | 'gold_slime';
+export type PetId =
+  | 'ice_dragon'
+  | 'flame_fox'
+  | 'thunder_owl'
+  | 'gold_slime'
+  // v7.2 (sprites borrowed from monsters until dedicated art lands)
+  | 'stone_gargoyle'
+  | 'ember_bat'
+  | 'star_slime';
 
 // ============================================================================
 // 生态位 ①：6 位真正替换上场操控的【多流派秘术法师角色】
@@ -336,7 +344,12 @@ export type MageHeroId =
   | 'ember_pyromancer'   // ★5 灰烬炎术士·凯尔 (重炮蓄能爆破 · 劫火连爆流)
   | 'shadow_trickster'   // ★4 暗影诡术师·夜刃 (疾风折返暗刃 · 穿透背刺流)
   | 'storm_warder'       // ★4 雷霆圣裁官·瓦伦 (圣堂矩阵校准 · 护盾激光流)
-  | 'void_chronomancer'; // ★5 星界占星师·露娜 (星轨长距预判 · 引力多球流)
+  | 'void_chronomancer'  // ★5 星界占星师·露娜 (星轨长距预判 · 引力多球流)
+  // v7.2 (sprites borrowed from monsters until dedicated art lands)
+  | 'tide_siren'         // ★5 潮汐咏者·妮芙 (潮涌护盾 · 冰封控场流) · 第20章
+  | 'bone_necromancer'   // ★5 亡语死灵师·莫尔 (亡魂收割 · 斩杀连爆流) · 第20章
+  | 'totem_shaman'       // ★4 雷霆图腾·乌鲁 (雷图腾麻痹 · 超导连锁流) · 第12章
+  | 'frost_witch_mage';  // ★4 霜咒女巫·薇拉 (冰棺封印 · 冰冻增伤流) · 第12章
 
 export type MageElementSchool =
   | 'arcane'
