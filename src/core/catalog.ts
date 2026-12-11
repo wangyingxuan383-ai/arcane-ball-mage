@@ -275,6 +275,143 @@ export const MODIFIER_META: Record<
   },
 };
 
+/**
+ * v7.1 chapter wave themes: a data-driven "feature" for ordinary (non-milestone) chapters that
+ * re-weights the formation roster, so chapters in a realm feel different instead of only
+ * scaling numbers. Applied to formation waves only (never boss / mini-boss / fixed waves).
+ */
+export type ChapterWaveThemeId =
+  | 'none'
+  | 'iron_phalanx'
+  | 'sniper_nest'
+  | 'swarm_tide'
+  | 'shadow_raid'
+  | 'ritual_choir';
+
+export const CHAPTER_WAVE_THEME_META: Record<
+  ChapterWaveThemeId,
+  { name: string; icon: string; descChip: string; counter: string; colorClass: string }
+> = {
+  none: {
+    name: '常规编队',
+    icon: '⚔️',
+    descChip: '均衡编队',
+    counter: '',
+    colorClass: 'bg-slate-700/90 text-slate-200',
+  },
+  iron_phalanx: {
+    name: '铁壁方阵',
+    icon: '🛡️',
+    descChip: '前排重甲成墙',
+    counter: '正面硬撞收益低，借墙面折射打到盾阵背后，或用穿透/激光魔球贯穿整列。',
+    colorClass: 'bg-gradient-to-r from-slate-600/95 to-zinc-700/95 text-slate-100',
+  },
+  sniper_nest: {
+    name: '狙击巢穴',
+    icon: '🏹',
+    descChip: '远程射手扎堆',
+    counter: '后排每回合集火，优先用高角度反弹清理顶排射手，护盾与圣泉水晶价值翻倍。',
+    colorClass: 'bg-gradient-to-r from-rose-700/95 to-orange-700/95 text-rose-50',
+  },
+  swarm_tide: {
+    name: '分裂虫潮',
+    icon: '🫧',
+    descChip: '小怪成群涌来',
+    counter: '单体血量低但数量多，爆炸、闪电链与分裂魔球收益最高，别让它们堆到底线。',
+    colorClass: 'bg-gradient-to-r from-emerald-700/95 to-lime-700/95 text-emerald-50',
+  },
+  shadow_raid: {
+    name: '暗影突袭',
+    icon: '🗡️',
+    descChip: '刺客突进压线',
+    counter: '虚空刺客下压更快，每回合先处理最靠近底线的敌人，冰冻与击退可打乱突袭节奏。',
+    colorClass: 'bg-gradient-to-r from-violet-800/95 to-fuchsia-800/95 text-violet-50',
+  },
+  ritual_choir: {
+    name: '祭仪合唱',
+    icon: '🕯️',
+    descChip: '治疗祭司成群',
+    counter: '祭司会持续为同伴回血，集中火力逐个击杀后排祭司，拖久了伤害会被抵消。',
+    colorClass: 'bg-gradient-to-r from-amber-700/95 to-yellow-700/95 text-amber-50',
+  },
+};
+
+export const CHAPTER_WAVE_THEME_ROTATION: readonly ChapterWaveThemeId[] = [
+  'iron_phalanx',
+  'sniper_nest',
+  'swarm_tide',
+  'shadow_raid',
+  'ritual_choir',
+];
+
+/**
+ * v7.1 realm echoes: every campaign final boss from realm 2 on adds its realm's signature monster
+ * to every other signature-skill cast (1st, 3rd, 5th …), so the same 5 boss species play
+ * differently per realm.
+ */
+export const REALM_BOSS_ECHO_META: Readonly<
+  Record<number, { name: string; summonKind: MonsterKind; desc: string }>
+> = {
+  2: { name: '霜墓回响', summonKind: 'frost_revenant', desc: '唤起霜墓亡魂护驾' },
+  3: { name: '熔脉回响', summonKind: 'magma_beetle', desc: '熔岩甲虫破土而出' },
+  4: { name: '荆林回响', summonKind: 'thorn_treant', desc: '荆棘树人拔根而起' },
+  5: { name: '血祭回响', summonKind: 'blood_cultist', desc: '血祭司为首领续命' },
+  6: { name: '星卫回响', summonKind: 'astral_sentinel', desc: '星界哨卫降临护卫' },
+  7: { name: '潮歌回响', summonKind: 'tide_siren', desc: '潮汐海妖吟唱助阵' },
+  8: { name: '沙陵回响', summonKind: 'sand_scarab', desc: '圣甲虫自流沙涌出' },
+  9: { name: '雷城回响', summonKind: 'clockwork_automaton', desc: '发条机兵上链出击' },
+  10: { name: '虚空回响', summonKind: 'void_reaver', desc: '虚空掠夺者撕裂现身' },
+};
+
+/**
+ * v7.1 endless tower curses: after every 5 cleared floors one more curse stacks (the 5-curse cycle
+ * repeats, so stacks of the same curse add up). Makes deep floors a different game, not a longer
+ * campaign. Floors 1–5: none; 6–10: 1; 11–15: 2; …
+ */
+export interface EndlessCurseDef {
+  id: 'bone_rot' | 'fury' | 'shadow' | 'litany' | 'iron_veil';
+  name: string;
+  icon: string;
+  desc: string;
+  hpAdd?: number;
+  atkAdd?: number;
+  extraKind?: MonsterKind;
+}
+
+export const ENDLESS_CURSE_CYCLE: readonly EndlessCurseDef[] = [
+  { id: 'bone_rot', name: '蚀骨', icon: '🦴', desc: '敌人生命 +10%', hpAdd: 0.1 },
+  { id: 'fury', name: '狂怒', icon: '😡', desc: '敌人攻击 +8%', atkAdd: 0.08 },
+  { id: 'shadow', name: '迅影', icon: '🗡️', desc: '每层额外出现 1 名虚空刺客', extraKind: 'void_assassin' },
+  { id: 'litany', name: '祝祷', icon: '🕯️', desc: '每层额外出现 1 名萨满祭司', extraKind: 'shaman' },
+  { id: 'iron_veil', name: '铁幕', icon: '🛡️', desc: '敌人生命 +10%', hpAdd: 0.1 },
+];
+
+export const ENDLESS_CURSE_FLOOR_INTERVAL = 5;
+export const ENDLESS_MAX_CURSE_EXTRA_UNITS = 3;
+
+export function getEndlessCurses(floor: number): EndlessCurseDef[] {
+  const stacks = Math.max(0, Math.floor((Math.floor(floor) - 1) / ENDLESS_CURSE_FLOOR_INTERVAL));
+  return Array.from({ length: stacks }, (_, i) => ENDLESS_CURSE_CYCLE[i % ENDLESS_CURSE_CYCLE.length]!);
+}
+
+export function summarizeEndlessCurses(floor: number): {
+  stacks: number;
+  hpMult: number;
+  atkMult: number;
+  extraKinds: MonsterKind[];
+} {
+  const curses = getEndlessCurses(floor);
+  let hp = 1;
+  let atk = 1;
+  const extraKinds: MonsterKind[] = [];
+  for (const c of curses) {
+    hp += c.hpAdd ?? 0;
+    atk += c.atkAdd ?? 0;
+    if (c.extraKind && extraKinds.length < ENDLESS_MAX_CURSE_EXTRA_UNITS) extraKinds.push(c.extraKind);
+  }
+  return { stacks: curses.length, hpMult: hp, atkMult: atk, extraKinds };
+}
+
 export interface ChapterConfig {
   id: number;
   realmId: number;
@@ -287,6 +424,8 @@ export interface ChapterConfig {
   maxWaves: number;          // 第1章10波教学，后续章节 15 / 18 / 20 / 25 波节奏
   paceTag: string;           // 如“⚡15波突袭” / “👑25波终章”
   modifierId: ChapterModifierId;
+  /** v7.1: formation roster theme for ordinary chapters ('none' on milestone/raid/early chapters) */
+  waveThemeId: ChapterWaveThemeId;
   bossKind: MonsterKind;
   bossName: string;
   bossSpritePath: string;
@@ -847,6 +986,15 @@ function buildSingleChapterConfig(id: number): ChapterConfig {
     modifierId = MODIFIER_ROTATION[(clampedId * 5 + realmIdx) % MODIFIER_ROTATION.length]!;
   }
 
+  // v7.1: stages 2/4/6/8/9 of every realm each get one of the 5 wave themes (rotated per realm,
+  // so every realm shows all five); stages 1/3/5/7/10 and the onboarding chapters stay standard.
+  const THEMED_STAGE_SLOTS = [2, 4, 6, 8, 9];
+  const themeSlot = THEMED_STAGE_SLOTS.indexOf(stageIdx);
+  const waveThemeId: ChapterWaveThemeId =
+    clampedId >= 6 && themeSlot >= 0
+      ? CHAPTER_WAVE_THEME_ROTATION[(themeSlot + realmIdx * 2) % CHAPTER_WAVE_THEME_ROTATION.length]!
+      : 'none';
+
   const speciesTitles: Record<
     'boss_minotaur' | 'boss_dragon' | 'boss_lich' | 'boss_golem' | 'boss_pharaoh',
     readonly [string, string, string, string]
@@ -910,6 +1058,7 @@ function buildSingleChapterConfig(id: number): ChapterConfig {
     maxWaves,
     paceTag,
     modifierId,
+    waveThemeId,
     bossKind,
     bossName,
     bossSpritePath: MONSTER_META[bossKind].spritePath,
@@ -938,6 +1087,7 @@ export function getChapterById(chapterId: number): ChapterConfig {
       maxWaves: 999,
       paceTag: '♾️无限层数',
       modifierId: 'storm_magnet',
+      waveThemeId: 'none',
     };
   }
   return CHAPTER_CONFIGS[Math.max(0, Math.min(CHAPTER_CONFIGS.length - 1, chapterId - 1))]!;

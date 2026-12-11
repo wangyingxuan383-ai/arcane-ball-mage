@@ -221,6 +221,8 @@ export interface MonsterEntity {
   bossStunAppliedTurn?: number;
   /** v7.1: break gauge can't be shred again until the boss has taken one real action after a stun. */
   bossBreakImmune?: boolean;
+  /** v7.1: count of signature-skill casts, drives the realm echo cadence */
+  bossSkillCasts?: number;
   phase2Triggered?: boolean;
   hitThisTurn?: boolean;
   actionCd: number;

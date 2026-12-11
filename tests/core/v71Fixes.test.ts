@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { getChapterById } from '../../src/core/catalog';
+import {
+  CHAPTER_CONFIGS,
+  CHAPTER_WAVE_THEME_ROTATION,
+  getChapterById,
+  summarizeEndlessCurses,
+} from '../../src/core/catalog';
 import { createCombatRun, stepCombatSimulation } from '../../src/core/combatEngine';
 import { buildDynamicWaveBlueprint } from '../../src/core/engine/propsAndWaves';
 import {
@@ -295,5 +300,79 @@ describe('v7.1 audit fixes', () => {
     expect(res.ok).toBe(true);
     expect(res.updated?.tier).toBe(4);
     expect(res.nextSave.inventory.map((it) => it.uid)).toEqual([res.updated!.uid]);
+  });
+
+  it('C3: wave themes cover every realm and re-weight formation waves', () => {
+    for (let realm = 1; realm <= 10; realm += 1) {
+      const themes = CHAPTER_CONFIGS.filter((c) => c.realmId === realm).map((c) => c.waveThemeId);
+      const distinct = new Set(themes.filter((t) => t !== 'none'));
+      expect(distinct.size).toBe(realm === 1 ? 3 : CHAPTER_WAVE_THEME_ROTATION.length);
+    }
+    // milestone / raid stages and onboarding chapters stay standard
+    for (const c of CHAPTER_CONFIGS) {
+      if ([1, 3, 5, 7, 10].includes(c.stageIndexInRealm) || c.id < 6) {
+        expect(c.waveThemeId).toBe('none');
+      }
+    }
+    // a sniper_nest chapter fields more ranged units than its unthemed twin
+    const themed = CHAPTER_CONFIGS.find((c) => c.waveThemeId === 'sniper_nest' && c.id > 20)!;
+    const countRanged = (theme: typeof themed.waveThemeId) => {
+      const ch = { ...themed, waveThemeId: theme };
+      const run = createCombatRun(themed.id, createStarterSave(), 'campaign', 1);
+      let n = 0;
+      for (let w = 3; w < run.maxWaves - 1; w += 1) {
+        n += buildDynamicWaveBlueprint(run, w, ch).filter(
+          (sp) => sp.kind === 'archer' || sp.kind === 'frost_witch',
+        ).length;
+      }
+      return n;
+    };
+    expect(countRanged('sniper_nest')).toBeGreaterThan(countRanged('none'));
+  });
+
+  it('C4: realm 2+ campaign bosses summon their realm signature monster (realm echo)', () => {
+    const run = createCombatRun(20, saveAtChapter(20), 'campaign', 91);
+    expect(run.realmId).toBe(2);
+    run.props = [];
+    run.heroHp = 1_000_000;
+    run.heroMaxHp = 1_000_000;
+    const boss = makeMonster({
+      id: 'boss',
+      kind: 'boss_dragon',
+      isBoss: true,
+      col: 2,
+      row: 0,
+      gridW: 2,
+      gridH: 2,
+      hp: 90_000,
+      maxHp: 100_000,
+      actionCd: 0,
+      actionPeriod: 1,
+    });
+    run.monsters = [boss];
+    run.ballDeck = [];
+    run.phase = 'hero_catch_move';
+    run.phaseElapsedMs = 0;
+    run.phaseDurationMs = 1;
+    for (let i = 0; i < 200 && (run.phase as string) !== 'aiming'; i += 1) stepCombatSimulation(run, 1 / 30);
+    expect(boss.bossSkillCasts).toBe(1);
+    expect(run.monsters.some((m) => m.kind === 'frost_revenant')).toBe(true);
+  });
+
+  it('C5: endless curses stack every 5 floors and add capped extra units', () => {
+    expect(summarizeEndlessCurses(5).stacks).toBe(0);
+    expect(summarizeEndlessCurses(6).stacks).toBe(1);
+    expect(summarizeEndlessCurses(6).hpMult).toBeCloseTo(1.1);
+    const deep = summarizeEndlessCurses(100);
+    expect(deep.stacks).toBe(19);
+    expect(deep.extraKinds.length).toBe(3);
+    const run = createCombatRun(1, saveAtChapter(20), 'endless_tower', 5);
+    const ch = getChapterById(0);
+    const shallow = buildDynamicWaveBlueprint(run, 11, ch).length;
+    const cursed = buildDynamicWaveBlueprint(run, 21, ch);
+    expect(cursed.some((sp) => sp.kind === 'void_assassin')).toBe(true);
+    expect(shallow).toBeGreaterThan(0);
+    const cells = cursed.map((sp) => `${sp.col},${sp.row}`);
+    expect(new Set(cells).size).toBe(cells.length);
   });
 });

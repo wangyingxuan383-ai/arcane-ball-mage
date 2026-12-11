@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import { soundDirector } from '../audio/SoundDirector';
 import {
   CHAPTER_CONFIGS,
+  CHAPTER_WAVE_THEME_META,
   MODIFIER_META,
   PET_META,
   TIER_META,
@@ -898,6 +899,22 @@ export const HomeLobby: React.FC = () => {
                                   {modifierMeta.icon}
                                 </span>
                                 <span className="sc-pill-stroke">{modifierMeta.name} ?</span>
+                              </button>
+                            )}
+
+                            {chapter.waveThemeId !== 'none' && (
+                              <button
+                                type="button"
+                                data-testid="btn-lobby-wavetheme-inspect"
+                                onClick={() => openQuickInspect(`wavetheme:${chapter.waveThemeId}`)}
+                                className={`relative inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-full border border-black/75 px-2.5 py-1 text-[10px] active:scale-95 ${CHAPTER_WAVE_THEME_META[chapter.waveThemeId].colorClass}`}
+                              >
+                                <span className="sc-emoji text-[10px]">
+                                  {CHAPTER_WAVE_THEME_META[chapter.waveThemeId].icon}
+                                </span>
+                                <span className="sc-pill-stroke">
+                                  {CHAPTER_WAVE_THEME_META[chapter.waveThemeId].name} ?
+                                </span>
                               </button>
                             )}
 

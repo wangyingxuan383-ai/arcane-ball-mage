@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
-import { BALL_META, MODIFIER_META, getChapterById } from '../core/catalog';
+import { BALL_META, MODIFIER_META, getChapterById, getEndlessCurses } from '../core/catalog';
 import { CODEX_ENTRY_MAP } from '../core/codexCatalog';
 import {
   applySkillChoice,
@@ -920,7 +920,20 @@ export const BattleScreen: React.FC = () => {
               </button>
             )}
 
-            {modifierId !== 'none' && (
+            {isEndlessMode && getEndlessCurses(activeRun.wave).length > 0 ? (
+              <button
+                type="button"
+                data-testid="battle-endless-curse-badge"
+                onClick={() => openQuickInspect('rule:endless_curse')}
+                title={getEndlessCurses(activeRun.wave)
+                  .map((c) => `${c.name}：${c.desc}`)
+                  .join('；')}
+                className="relative inline-flex min-h-[30px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] bg-gradient-to-r from-rose-900/95 to-purple-900/95 px-1.5 py-0.5 text-[9.5px] text-rose-100 shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
+              >
+                <span className="sc-emoji text-[10px]">☠️</span>
+                <span className="sc-pill-stroke">诅咒×{getEndlessCurses(activeRun.wave).length}</span>
+              </button>
+            ) : modifierId !== 'none' && (
               <button
                 type="button"
                 data-testid="battle-modifier-badge"

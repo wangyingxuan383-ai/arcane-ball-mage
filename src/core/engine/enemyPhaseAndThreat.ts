@@ -1,4 +1,4 @@
-import { type ChapterConfig } from '../catalog';
+import { type ChapterConfig, REALM_BOSS_ECHO_META } from '../catalog';
 import {
   BOARD,
   type BoardPropKind,
@@ -729,6 +729,35 @@ function enterEnemyAttackPhaseInner(state: CombatRunState): boolean {
               skillLabel = '魔能冲击波';
               skillDmg = Math.max(1, Math.round(baseBossHit * 0.65));
               break;
+          }
+
+          // v7.1 realm echo: campaign final bosses (realm 2+) add the realm's signature monster on
+          // every other signature cast
+          m.bossSkillCasts = (m.bossSkillCasts ?? 0) + 1;
+          const echo = REALM_BOSS_ECHO_META[state.realmId];
+          if (
+            echo &&
+            state.mode === 'campaign' &&
+            m.isBoss &&
+            m.bossSkillCasts % 2 === 1 &&
+            state.monsters.length < 9
+          ) {
+            const echoCol = Math.max(
+              0,
+              Math.min(BOARD.cols - 1, m.col + (nextRandom(state) < 0.5 ? -1 : m.gridW)),
+            );
+            const echoed = createMonsterFromSpec(
+              state,
+              { kind: echo.summonKind, col: echoCol, row: Math.min(2, m.row + 1) },
+              state.wave,
+              chapter,
+              0,
+              false,
+            );
+            if (echoed) {
+              state.monsters.push(echoed);
+              skillLabel = `${skillLabel}·${echo.name}`;
+            }
           }
 
           state.enemyProjectiles.push({

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
 import {
   CHAPTER_CONFIGS,
+  CHAPTER_WAVE_THEME_META,
   MODIFIER_META,
   MONSTER_META,
   REALM_CONFIGS,
@@ -719,6 +720,26 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
                           <span className="sc-emoji text-[10px]">⚔️</span>
                           <span className="sc-pill-stroke text-slate-200">标准秘境</span>
                         </span>
+                      )}
+                      {chap.waveThemeId !== 'none' && (
+                        <button
+                          type="button"
+                          data-testid={`chapter-wavetheme-inspect-${chap.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            soundDirector.unlock();
+                            soundDirector.playButtonUp();
+                            openQuickInspect(`wavetheme:${chap.waveThemeId}`);
+                          }}
+                          className={`relative inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-black/80 px-2.5 py-1 text-[10px] shadow transition-transform active:scale-95 ${CHAPTER_WAVE_THEME_META[chap.waveThemeId].colorClass}`}
+                        >
+                          <span className="sc-emoji text-[10px]">
+                            {CHAPTER_WAVE_THEME_META[chap.waveThemeId].icon}
+                          </span>
+                          <span className="sc-pill-stroke">
+                            {CHAPTER_WAVE_THEME_META[chap.waveThemeId].name}
+                          </span>
+                        </button>
                       )}
 
                       {isBossCountered && (

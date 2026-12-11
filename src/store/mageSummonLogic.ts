@@ -1701,6 +1701,9 @@ export function collectDiscoveredIdsFromRun(save: PersistentSave, run: CombatRun
   }
   if (run.mode === 'campaign') {
     const chapCfg = getChapterById(run.chapterId);
+    if (chapCfg.waveThemeId !== 'none' && CODEX_ENTRY_MAP.has(`wavetheme:${chapCfg.waveThemeId}`)) {
+      set.add(`wavetheme:${chapCfg.waveThemeId}`);
+    }
     if (CODEX_ENTRY_MAP.has(`monster:${chapCfg.bossKind}`)) {
       set.add(`monster:${chapCfg.bossKind}`);
     }

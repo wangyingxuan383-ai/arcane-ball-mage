@@ -12,6 +12,12 @@ import type {
 } from './contracts';
 import {
   ALL_PET_IDS,
+  CHAPTER_WAVE_THEME_META,
+  CHAPTER_WAVE_THEME_ROTATION,
+  REALM_BOSS_ECHO_META,
+  ENDLESS_CURSE_CYCLE,
+  ENDLESS_CURSE_FLOOR_INTERVAL,
+  REALM_CONFIGS,
   GEAR_META,
   MODIFIER_META,
   MONSTER_META,
@@ -1506,6 +1512,74 @@ function buildAllCodexEntries(): CodexEntryDef[] {
           : modId === 'treasure_trove'
             ? '贪婪宝箱怪高频出没且金币掉落 +40%，携带招财金灵可积累丰厚养成资源。'
             : `顺应【${mod.name}】驻场机关搭配出战法师与魔球，可显著提升推图效率。`,
+      defaultUnlocked: false,
+    });
+  }
+
+  // v7.1: realm boss echoes
+  entries.push({
+    id: 'rule:realm_boss_echo',
+    category: 'rules',
+    title: '界域回响·首领变奏',
+    subtitle: '第2界起，章节首领每隔一次招牌技能召来本界驻界魔物',
+    rarityTier: 'epic',
+    icon: '🌀',
+    tags: ['首领机制', '界域专属'],
+    statChips: [
+      { label: '触发', value: '第1/3/5…次招牌技能', tone: 'rose' },
+      { label: '范围', value: '主线章节首领（第2–10界）', tone: 'purple' },
+    ],
+    detailBody: Object.entries(REALM_BOSS_ECHO_META)
+      .map(([rid, e]) => {
+        const realm = REALM_CONFIGS[Number(rid) - 1];
+        return `【${realm?.name ?? `第${rid}界`}·${e.name}】${e.desc}`;
+      })
+      .join('\n'),
+    threatBanner: '技能名带「·回响」时，首领身旁会多出一名本界驻界魔物。',
+    counterBanner: '回响召唤物会挡住射向首领的弹道，优先清掉或绕墙折射攻击首领。',
+    defaultUnlocked: true,
+  });
+
+  // v7.1: endless tower curses
+  entries.push({
+    id: 'rule:endless_curse',
+    category: 'rules',
+    title: '无尽魔塔·递进诅咒',
+    subtitle: `每通过 ${ENDLESS_CURSE_FLOOR_INTERVAL} 层叠加一层诅咒，五种诅咒循环叠加`,
+    rarityTier: 'epic',
+    icon: '☠️',
+    tags: ['无尽魔塔', '递进难度'],
+    statChips: [
+      { label: '叠加节奏', value: `每 ${ENDLESS_CURSE_FLOOR_INTERVAL} 层 +1 层`, tone: 'rose' },
+      { label: '额外敌人上限', value: '每层最多 +3 名', tone: 'purple' },
+    ],
+    detailBody: ENDLESS_CURSE_CYCLE.map((c, i) => `第${i + 1}层诅咒【${c.icon}${c.name}】${c.desc}`).join(
+      '\n',
+    ),
+    threatBanner: '战斗顶栏的「☠️诅咒」徽记显示当前叠加层数，点击可查看。',
+    counterBanner: '诅咒只会越叠越多，高层前优先补强群伤与续航构筑。',
+    defaultUnlocked: true,
+  });
+
+  // v7.1: chapter wave themes (formation roster features)
+  for (const themeId of CHAPTER_WAVE_THEME_ROTATION) {
+    const th = CHAPTER_WAVE_THEME_META[themeId];
+    entries.push({
+      id: `wavetheme:${themeId}`,
+      category: 'mechanics',
+      subGroup: '⚡ 精英与秘境天象词缀',
+      title: `编队·${th.name}`,
+      subtitle: th.descChip,
+      rarityTier: 'rare',
+      icon: th.icon,
+      tags: ['章节编队主题', th.descChip],
+      statChips: [
+        { label: '编队特征', value: th.descChip, tone: 'rose' },
+        { label: '出现章节', value: '第6章起每界第2/4/6/8/9关', tone: 'purple' },
+      ],
+      detailBody: `【编队主题】带有【${th.name}】标记的章节，普通波次的敌军编成会向该主题倾斜（${th.descChip}）；首领波与固定波不受影响。\n【应对策略】${th.counter}`,
+      threatBanner: `【${th.name}】：${th.descChip}。`,
+      counterBanner: th.counter,
       defaultUnlocked: false,
     });
   }

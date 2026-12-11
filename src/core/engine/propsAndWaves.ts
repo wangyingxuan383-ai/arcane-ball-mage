@@ -1,5 +1,7 @@
 import {
   type ChapterConfig,
+  type ChapterWaveThemeId,
+  summarizeEndlessCurses,
   MONSTER_META,
   REALM_CONFIGS,
 } from '../catalog';
@@ -499,6 +501,75 @@ function getChapterFormation(chId: number, realmId: number, wave: number): numbe
   return order[(wave - 1 + FORMATION_COUNT) % FORMATION_COUNT]!;
 }
 
+/**
+ * v7.1: re-weights a formation's roster toward the chapter's wave theme. Roughly half of the
+ * eligible (non-signature) units in the theme's rows are swapped; swarm_tide also adds one extra
+ * slime on a free mid-row cell. Deterministic per chapter+wave+unit.
+ */
+function applyChapterWaveTheme(
+  specs: WaveSpawnSpec[],
+  theme: ChapterWaveThemeId,
+  ctx: {
+    chId: number;
+    wave: number;
+    sigKind: MonsterKind;
+    heavyVanguard: MonsterKind;
+    eliteSniper: MonsterKind;
+    realmSupport: MonsterKind;
+  },
+): void {
+  const pick = (
+    row: number,
+  ): { kind: MonsterKind; actionCd?: number; chance: number } | null => {
+    switch (theme) {
+      case 'iron_phalanx':
+        if (row >= 2) return { kind: ctx.heavyVanguard, chance: 70 };
+        if (row === 1) return { kind: 'orc_shield', chance: 40 };
+        return null;
+      case 'sniper_nest':
+        if (row === 0) return { kind: ctx.eliteSniper, actionCd: 1, chance: 70 };
+        if (row === 1) return { kind: 'archer', actionCd: 2, chance: 40 };
+        return null;
+      case 'swarm_tide':
+        if (row === 1) return { kind: 'fire_bat', chance: 60 };
+        if (row >= 2) return { kind: 'slime', chance: 50 };
+        return null;
+      case 'shadow_raid':
+        // assassins dive fast — keep the swap rate modest, and lighter before Ch.20
+        if (row === 1) return { kind: 'void_assassin', chance: ctx.chId < 20 ? 35 : 55 };
+        return null;
+      case 'ritual_choir':
+        if (row === 0) return { kind: ctx.realmSupport, actionCd: 2, chance: 60 };
+        return null;
+      default:
+        return null;
+    }
+  };
+  for (let i = 0; i < specs.length; i += 1) {
+    const sp = specs[i]!;
+    if (sp.isBoss || sp.isMiniBoss || sp.kind === ctx.sigKind || sp.kind === 'mimic_chest') continue;
+    const rule = pick(sp.row);
+    if (!rule || rule.kind === sp.kind) continue;
+    if (waveHash(ctx.chId * 97 + ctx.wave, i + 11) % 100 >= rule.chance) continue;
+    specs[i] = {
+      ...sp,
+      kind: rule.kind,
+      // undefined → the new kind's own default action cadence
+      actionCd: rule.actionCd,
+    };
+  }
+  if (theme === 'swarm_tide') {
+    const used = new Set(specs.map((sp) => `${sp.col},${sp.row}`));
+    for (let k = 0; k < BOARD.cols; k += 1) {
+      const col = (waveHash(ctx.chId, ctx.wave + 101) + k) % BOARD.cols;
+      if (!used.has(`${col},1`)) {
+        specs.push({ kind: 'slime', col, row: 1 });
+        break;
+      }
+    }
+  }
+}
+
 export function buildDynamicWaveBlueprint(
   state: CombatRunState,
   wave: number,
@@ -506,6 +577,32 @@ export function buildDynamicWaveBlueprint(
 ): WaveSpawnSpec[] {
   const specs = buildDynamicWaveBlueprintRaw(state, wave, chapter);
   if (state.mode === 'daily_bounty') return specs;
+  if (state.mode === 'endless_tower') {
+    // v7.1 endless curses: extra units on free top-row/mid-row cells
+    const { extraKinds } = summarizeEndlessCurses(wave);
+    const used = new Set(specs.map((sp) => `${sp.col},${sp.row}`));
+    for (const sp of specs) {
+      if ((sp.gridW ?? 1) === 2) {
+        used.add(`${sp.col + 1},${sp.row}`);
+        if ((sp.gridH ?? 1) === 2) {
+          used.add(`${sp.col},${sp.row + 1}`);
+          used.add(`${sp.col + 1},${sp.row + 1}`);
+        }
+      }
+    }
+    for (const kind of extraKinds) {
+      const row = kind === 'shaman' ? 0 : 1;
+      const base = waveHash(wave * 13 + row, extraKinds.length);
+      for (let k = 0; k < BOARD.cols; k += 1) {
+        const col = (base + k) % BOARD.cols;
+        if (!used.has(`${col},${row}`)) {
+          used.add(`${col},${row}`);
+          specs.push({ kind, col, row, ...(kind === 'shaman' ? { actionCd: 2 } : {}) });
+          break;
+        }
+      }
+    }
+  }
   // v7.1: chapter+wave seeded left/right mirror so the fixed opener / mini-boss / pre-boss layouts
   // don't always sit on the same side (bosses stay centred: 2-wide at col 2 mirrors onto itself)
   const chKey = state.mode === 'endless_tower' ? 1000 + wave : state.chapterId;
@@ -923,6 +1020,17 @@ function buildDynamicWaveBlueprintRaw(
       break;
   }
 
+  if (!isEndless && chapter.waveThemeId && chapter.waveThemeId !== 'none') {
+    applyChapterWaveTheme(specs, chapter.waveThemeId, {
+      chId,
+      wave,
+      sigKind,
+      heavyVanguard,
+      eliteSniper,
+      realmSupport,
+    });
+  }
+
   const shouldSpawnMimic =
     state.modifierId === 'treasure_trove'
       ? wave % 3 === 0
@@ -954,8 +1062,11 @@ const ENEMY_HP_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [1, 0.68],
   [2, 1.05],
   [4, 1.12],
-  [6, 1.28],
-  [8, 1.4],
+  // v7.1: with the lookahead bot's ±1° aim jitter, Ch.5 (8%) / Ch.8 (17%) were walls for a
+  // skilled player; ease the Ch.5 guardian and the Ch.6–9 run-up
+  [5, 1.04],
+  [6, 1.18],
+  [8, 1.26],
   [10, 1.25],
   [15, 1.25],
   [20, 1.05],
@@ -1026,10 +1137,11 @@ export function computeMonsterStats(
 ): { maxHp: number; atk: number; actionPeriod: number; defaultActionCd: number } {
   const raw = computeMonsterStatsBase(spec, wave, chapter, isEndless);
   const scales = getEnemyDifficultyScales(chapter.id, isEndless);
+  const curse = isEndless ? summarizeEndlessCurses(wave) : null;
   return {
     ...raw,
-    maxHp: Math.max(1, Math.round(raw.maxHp * scales.hp)),
-    atk: Math.max(1, Math.round(raw.atk * scales.atk)),
+    maxHp: Math.max(1, Math.round(raw.maxHp * scales.hp * (curse?.hpMult ?? 1))),
+    atk: Math.max(1, Math.round(raw.atk * scales.atk * (curse?.atkMult ?? 1))),
   };
 }
 
