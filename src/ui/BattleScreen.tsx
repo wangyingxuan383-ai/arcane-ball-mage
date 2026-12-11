@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { noteCheckpointCrash } from '../store/checkpointPersistence';
 import { soundDirector } from '../audio/SoundDirector';
 import { BALL_META, MODIFIER_META, getChapterById, getEndlessCurses } from '../core/catalog';
 import { CODEX_ENTRY_MAP } from '../core/codexCatalog';
@@ -107,6 +108,12 @@ export const BattleScreen: React.FC = () => {
   const rendererRef = useRef<DungeonStageRenderer | null>(null);
 
   const [, setHudTick] = useState(0);
+  // v7.1: fatal engine/renderer errors are re-thrown during render so the battle error boundary
+  // shows a recovery screen instead of a frozen stage
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+  if (fatalError) {
+    throw fatalError;
+  }
   const [isPaused, setIsPaused] = useState(false);
   const [isDeckDrawerOpen, setIsDeckDrawerOpen] = useState(false);
   const [ultCutIn, setUltCutIn] = useState<UltimateCutInBannerState | null>(null);
@@ -382,6 +389,14 @@ export const BattleScreen: React.FC = () => {
 
       onHudSync: () => {
         setHudTick((n) => (n + 1) % 1000000);
+      },
+
+      onFatalError: (err, where) => {
+        const run = useGameStore.getState().activeRun;
+        if (run) noteCheckpointCrash(run.turnsPlayed);
+        setFatalError(
+          err instanceof Error ? err : new Error(`battle ${where} failed: ${String(err)}`),
+        );
       },
 
       onLootPieceArrived: (kind: WorldLootDrop['kind']) => {

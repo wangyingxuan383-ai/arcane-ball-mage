@@ -138,8 +138,11 @@ import {
   loadSaveSyncFromLocalStorage,
   nextMetaRandom,
   persistSaveDualLayer,
-  readNativePreferencesSave,
-  syncSaveToLocalStorage,
+  hydrateSaveFromNativePreferences,
+  LAST_GOOD_BACKUP_KEY,
+  PRE_IMPORT_BACKUP_KEY,
+  readBackupSave,
+  writeBackupSave,
 } from './savePersistence';
 import {
   ALL_GEAR_SLOTS,
@@ -521,6 +524,8 @@ export interface GameStoreState {
   // Settings, backup import, save reset, audio/VFX toggles, and tutorial
   importSaveSnapshot: (nextSave: PersistentSave) => void;
   resetSaveToStarter: () => void;
+  /** v7.1: restore the undo slot (save replaced by the last import/reset) or the last-known-good copy */
+  restoreBackupSave: (kind: 'pre_import' | 'last_good') => boolean;
   markBattlePropSeen: (propKind: BoardPropKind) => void;
   openSettings: () => void;
   closeSettings: () => void;
@@ -1439,6 +1444,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     importSaveSnapshot: (nextSave) => {
+      // v7.1: keep the replaced save so the import can be undone from Settings
+      writeBackupSave(PRE_IMPORT_BACKUP_KEY, get().save);
       persistAutoSavedRun(null);
       persistSaveDualLayer(nextSave);
       flushPendingSave();
@@ -1460,7 +1467,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
     },
 
+    restoreBackupSave: (kind) => {
+      const backup = readBackupSave(kind === 'pre_import' ? PRE_IMPORT_BACKUP_KEY : LAST_GOOD_BACKUP_KEY);
+      if (!backup) return false;
+      get().importSaveSnapshot(backup);
+      return true;
+    },
+
     resetSaveToStarter: () => {
+      writeBackupSave(PRE_IMPORT_BACKUP_KEY, get().save);
       const freshSave = createDefaultStarterSave();
       persistAutoSavedRun(null);
       persistSaveDualLayer(freshSave, { immediate: true });
@@ -1598,24 +1613,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 export async function hydrateStoreFromNativePreferences(
   bootSaveRef: PersistentSave = initialSave,
 ): Promise<boolean> {
-  const nativeSave = await readNativePreferencesSave();
-  if (!nativeSave) {
+  // v7.1: single shared implementation (savePersistence) — the store only adds its own guard that
+  // the player has not changed the save while the native read was in flight
+  const hydratedSave = await hydrateSaveFromNativePreferences(
+    () => useGameStore.getState().save,
+    () => useGameStore.getState().save === bootSaveRef,
+  );
+  if (!hydratedSave) {
     return false;
   }
-  const liveSave = useGameStore.getState().save;
-  if (liveSave !== bootSaveRef) {
-    return false;
-  }
-  const isNewer = (nativeSave.updatedAt ?? 0) > (liveSave.updatedAt ?? 0);
-  const isHigherProgress = nativeSave.unlockedChapter > liveSave.unlockedChapter;
-  if (!isNewer && !isHigherProgress) {
-    return false;
-  }
-  const hydratedSave: PersistentSave =
-    nativeSave.updatedAt && nativeSave.updatedAt > 0
-      ? nativeSave
-      : { ...nativeSave, updatedAt: Date.now() };
-  syncSaveToLocalStorage(hydratedSave);
   syncAudioDirectorWithSave(hydratedSave);
   useGameStore.setState({
     save: hydratedSave,

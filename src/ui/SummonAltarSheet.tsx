@@ -381,6 +381,10 @@ export const SummonAltarSheet: React.FC = () => {
 
   const [selectedBannerId, setSelectedBannerId] = useState<SummonBannerId>('banner_archmages');
   const [ceremonyPhase, setCeremonyPhase] = useState<CeremonyPhase>('idle');
+  const summonBusyRef = useRef(false);
+  useEffect(() => {
+    if (ceremonyPhase === 'idle' || ceremonyPhase === 'results') summonBusyRef.current = false;
+  }, [ceremonyPhase]);
   const [sparkFlippedNow, setSparkFlippedNow] = useState(false);
   const [wasSkipped, setWasSkipped] = useState(false);
   const [lastBatch, setLastBatch] = useState<SummonBatchResult | null>(null);
@@ -514,6 +518,8 @@ export const SummonAltarSheet: React.FC = () => {
   };
 
   const handleSummonTrigger = (count: 1 | 10) => {
+    // v7.1: a fast double tap could spend currency twice before the ceremony overlay rendered
+    if (summonBusyRef.current || (ceremonyPhase !== 'idle' && ceremonyPhase !== 'results')) return;
     soundDirector.unlock();
     if (!bannerUnlocked) {
       soundDirector.playButtonDown();
@@ -525,6 +531,7 @@ export const SummonAltarSheet: React.FC = () => {
       soundDirector.playButtonDown();
       return;
     }
+    summonBusyRef.current = true;
 
     clearCeremonyTimers();
     const queue = buildHighlightQueue(res.rolls);

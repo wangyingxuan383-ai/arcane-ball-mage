@@ -172,6 +172,23 @@ export interface InitialRunLoadout {
 
 const runtimeCounters = new WeakMap<CombatRunState, RunInternalCounters>();
 
+function finiteOr(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+/** v7.1: snapshot of the in-memory per-turn counters, for checkpoints. */
+export function snapshotTurnCounters(
+  state: CombatRunState,
+): NonNullable<CombatRunState['persistedTurnCounters']> {
+  const c = getCounters(state);
+  return {
+    enemyTurnHpLoss: c.enemyTurnHpLoss,
+    marchedMonsterIds: Array.from(c.marchedMonsterIdsThisPhase),
+    lastPetSupportTurn: c.lastPetSupportTurn,
+    radiantAegisThunderTurn: c.radiantAegisThunderTurn,
+  };
+}
+
 export function getCounters(state: CombatRunState): RunInternalCounters {
   let counters = runtimeCounters.get(state);
   if (!counters) {
@@ -230,16 +247,20 @@ export function getCounters(state: CombatRunState): RunInternalCounters {
       nextLootId: state.monstersKilled * 10 + 1,
       nextMonsterSeq: Math.max(state.monstersKilled + state.monsters.length, maxMonsterSeq) + 1,
       nextPropSeq: Math.max(state.props?.length ?? 0, maxPropSeq) + 1,
-      lastPetSupportTurn: -1,
-      radiantAegisThunderTurn: -1,
+      lastPetSupportTurn: finiteOr(state.persistedTurnCounters?.lastPetSupportTurn, -1),
+      radiantAegisThunderTurn: finiteOr(state.persistedTurnCounters?.radiantAegisThunderTurn, -1),
       tempestCrownGuard: false,
       launchedInVolley: restoredLaunched,
       totalInVolley: restoredTotal,
       hourglassBonusStartIdx: restoredHourglassStart,
       infernoMeteorGuard: false,
-      marchedMonsterIdsThisPhase: new Set<string>(),
+      marchedMonsterIdsThisPhase: new Set<string>(
+        Array.isArray(state.persistedTurnCounters?.marchedMonsterIds)
+          ? state.persistedTurnCounters.marchedMonsterIds
+          : [],
+      ),
       burnedMonsterIdsThisTurn: new Set<string>(),
-      enemyTurnHpLoss: 0,
+      enemyTurnHpLoss: Math.max(0, finiteOr(state.persistedTurnCounters?.enemyTurnHpLoss, 0)),
     };
     runtimeCounters.set(state, counters);
   }

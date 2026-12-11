@@ -285,7 +285,7 @@ export function computePatrolRewardPreview(
     elapsedMinutes,
   );
 
-  const todayKey = getLocalDayKey(now);
+  const todayKey = getLocalDayKey(nowMs);
   const usedToday =
     save.patrolState?.quickPatrolDayKey === todayKey
       ? Math.max(0, save.patrolState?.quickPatrolsUsed ?? 0)

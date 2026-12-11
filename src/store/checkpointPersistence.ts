@@ -1,5 +1,6 @@
 import { Preferences } from '@capacitor/preferences';
 import { ALL_PET_IDS, getChapterById } from '../core/catalog';
+import { snapshotTurnCounters } from '../core/engine/engineTypesAndState';
 import type {
   BattleMode,
   CombatRunState,
@@ -22,6 +23,51 @@ import {
 } from '../core/mageArsenalCatalog';
 
 export const AUTOSAVE_RUN_KEY = 'arcane_ball_mage_autosave_run_v1';
+/** v7.1: bumped when the checkpoint layout changes incompatibly; newer-than-known is discarded. */
+export const CHECKPOINT_VERSION = 2;
+const CHECKPOINT_CRASH_KEY = 'arcane_ball_mage_checkpoint_crash_v1';
+/** A checkpoint that crashed the battle this many times in a row is discarded on the next load. */
+export const MAX_CHECKPOINT_CRASHES = 2;
+
+/** v7.1: called when a battle hits a fatal engine/renderer error. */
+export function noteCheckpointCrash(turnsPlayed: number): number {
+  const ls = getSafeLocalStorage();
+  if (!ls) return 0;
+  try {
+    const prev = JSON.parse(ls.getItem(CHECKPOINT_CRASH_KEY) ?? 'null') as {
+      count?: number;
+      turns?: number;
+    } | null;
+    const count = prev && prev.turns === turnsPlayed ? (prev.count ?? 0) + 1 : 1;
+    ls.setItem(CHECKPOINT_CRASH_KEY, JSON.stringify({ count, turns: turnsPlayed }));
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+function readCheckpointCrash(): { count: number; turns: number } | null {
+  const ls = getSafeLocalStorage();
+  if (!ls) return null;
+  try {
+    const v = JSON.parse(ls.getItem(CHECKPOINT_CRASH_KEY) ?? 'null') as {
+      count?: number;
+      turns?: number;
+    } | null;
+    return v && typeof v.count === 'number' ? { count: v.count, turns: v.turns ?? -1 } : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearCheckpointCrash(): void {
+  const ls = getSafeLocalStorage();
+  try {
+    ls?.removeItem(CHECKPOINT_CRASH_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 const VALID_DAILY_BOUNTY_IDS: readonly DailyBountyBossId[] = [
   'bounty_frost_dragon',
@@ -38,6 +84,7 @@ export interface SerializedBall extends Omit<SimBall, 'piercedIds'> {
 }
 
 export interface SerializedRunState extends Omit<CombatRunState, 'balls'> {
+  checkpointVersion?: number;
   balls: SerializedBall[];
 }
 
@@ -92,6 +139,10 @@ function sanitizeMonsterCheckpoint(m: MonsterEntity): MonsterEntity {
   return sanitized;
 }
 
+function finiteNonNeg(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : 0;
+}
+
 export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
   if (!raw) return null;
   try {
@@ -102,6 +153,8 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
       typeof parsed.wave !== 'number' ||
       typeof parsed.heroHp !== 'number' ||
       parsed.heroHp <= 0 ||
+      (typeof parsed.checkpointVersion === 'number' &&
+        parsed.checkpointVersion > CHECKPOINT_VERSION) ||
       !Array.isArray(parsed.monsters) ||
       !Array.isArray(parsed.ballDeck) ||
       parsed.ballDeck.length === 0 ||
@@ -264,6 +317,21 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
 
     return {
       ...(parsed as SerializedRunState),
+      // v7.1: defaults for fields a partial / older checkpoint may lack (engine reads them directly)
+      enemyProjectiles: Array.isArray(parsed.enemyProjectiles) ? parsed.enemyProjectiles : [],
+      rngState:
+        typeof parsed.rngState === 'number' && Number.isFinite(parsed.rngState)
+          ? parsed.rngState
+          : (parsed.seed ?? 1) >>> 0,
+      goldCollected: finiteNonNeg(parsed.goldCollected),
+      turnsPlayed: finiteNonNeg(parsed.turnsPlayed),
+      monstersKilled: finiteNonNeg(parsed.monstersKilled),
+      ownedSkills:
+        parsed.ownedSkills && typeof parsed.ownedSkills === 'object' ? parsed.ownedSkills : {},
+      heroMaxHp:
+        typeof parsed.heroMaxHp === 'number' && parsed.heroMaxHp > 0
+          ? parsed.heroMaxHp
+          : parsed.heroHp,
       mode: resolvedMode,
       dailyBountyId,
       dailyBountyTier,
@@ -443,6 +511,14 @@ export function loadAutoSavedRun(): CombatRunState | null {
   try {
     const raw = ls.getItem(AUTOSAVE_RUN_KEY);
     if (!raw) return null;
+    const crash = readCheckpointCrash();
+    if (crash && crash.count >= MAX_CHECKPOINT_CRASHES) {
+      // v7.1: this checkpoint keeps crashing the battle — drop it instead of looping
+      ls.removeItem(AUTOSAVE_RUN_KEY);
+      clearNativeCheckpointMirror();
+      clearCheckpointCrash();
+      return null;
+    }
     return parseAutoSavedRunJson(raw);
   } catch {
     return null;
@@ -482,6 +558,7 @@ export function persistAutoSavedRun(run: CombatRunState | null): void {
     run.phase === 'boss_death_climax';
 
   if (isTerminalOrDead) {
+    clearCheckpointCrash();
     if (ls) {
       try {
         ls.removeItem(AUTOSAVE_RUN_KEY);
@@ -493,9 +570,15 @@ export function persistAutoSavedRun(run: CombatRunState | null): void {
     return;
   }
 
+  // progress past the turn that crashed clears the crash streak
+  const crash = readCheckpointCrash();
+  if (crash && run.turnsPlayed > crash.turns) clearCheckpointCrash();
+
   try {
     const serializable: SerializedRunState = {
       ...run,
+      checkpointVersion: CHECKPOINT_VERSION,
+      persistedTurnCounters: snapshotTurnCounters(run),
       dailyBountyId: run.dailyBountyId,
       dailyBountyTier: run.dailyBountyTier,
       dailyBountyDayKey: run.dailyBountyDayKey,

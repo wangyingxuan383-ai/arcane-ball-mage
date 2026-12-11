@@ -4,6 +4,14 @@ import './index.css';
 import { App } from './App';
 import { SKILL_UPGRADES } from './core/catalog';
 import { useGameStore } from './store/useGameStore';
+import { AppErrorBoundary } from './ui/AppErrorBoundary';
+
+// v7.1: surface async failures (renderer init, asset loads) instead of losing them silently
+if (typeof window !== 'undefined') {
+  window.addEventListener('unhandledrejection', (ev) => {
+    console.error('[unhandledrejection]', ev.reason);
+  });
+}
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   (
@@ -26,6 +34,8 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <App />
+    <AppErrorBoundary scope="app">
+      <App />
+    </AppErrorBoundary>
   </StrictMode>,
 );

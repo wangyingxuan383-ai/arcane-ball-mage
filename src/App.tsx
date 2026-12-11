@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect } from 'react';
+import { AppErrorBoundary } from './ui/AppErrorBoundary';
 import { soundDirector } from './audio/SoundDirector';
 import { flushPendingSave } from './store/savePersistence';
 import { useGameStore } from './store/useGameStore';
@@ -136,9 +137,11 @@ export const App: React.FC = () => {
       <div className="relative h-full w-full max-w-[480px] overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.85)]">
         <div key={screen} className="animate-screen-enter h-full w-full">
           {screen === 'battle' ? (
-            <Suspense fallback={null}>
-              <BattleScreen />
-            </Suspense>
+            <AppErrorBoundary scope="battle">
+              <Suspense fallback={null}>
+                <BattleScreen />
+              </Suspense>
+            </AppErrorBoundary>
           ) : (
             <HomeLobby />
           )}

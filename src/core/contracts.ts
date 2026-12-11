@@ -576,6 +576,16 @@ export interface IncomingThreatPreview {
 export interface CombatRunState {
   seed: number;
   rngState: number;
+  /**
+   * v7.1: per-turn engine counters that used to live only in memory. Written into checkpoints so a
+   * resumed run keeps the enemy-turn damage cap, march/freeze bookkeeping and once-per-turn guards.
+   */
+  persistedTurnCounters?: {
+    enemyTurnHpLoss: number;
+    marchedMonsterIds: string[];
+    lastPetSupportTurn: number;
+    radiantAegisThunderTurn: number;
+  };
   mode: BattleMode;
   chapterId: number;
   realmId: number;

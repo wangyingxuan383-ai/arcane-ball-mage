@@ -1461,7 +1461,7 @@ export function claimQuickPatrolState(
   nextSave: PersistentSave;
 } {
   const now = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
-  const todayKey = getLocalDayKey(now);
+  const todayKey = getLocalDayKey(nowMs);
   const prevPatrol = save.patrolState ?? {
     lastClaimAtMs: now,
     quickPatrolDayKey: '',

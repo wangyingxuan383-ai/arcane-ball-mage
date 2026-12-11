@@ -78,6 +78,8 @@ export interface StageRendererBridge {
   ) => void;
   onAimStateChange?: (isAiming: boolean) => void;
   onInspectBoardEntity?: (entryId: string) => void;
+  /** v7.1: a throw inside the frame loop / renderer init (the Pixi ticker would otherwise stop silently) */
+  onFatalError?: (error: unknown, where: 'tick' | 'init') => void;
 }
 
 const BALL_THEME_COLORS: Record<BallKind, { core: number; glow: number; accent: number }> = {
@@ -428,14 +430,36 @@ export class DungeonStageRenderer {
     if (initialState) {
       this.state = initialState;
     }
-    this.initPromise = this.bootPixi();
+    this.initPromise = this.bootPixiGuarded();
   }
 
   public init(): Promise<void> {
     if (!this.initPromise) {
-      this.initPromise = this.bootPixi();
+      this.initPromise = this.bootPixiGuarded();
     }
     return this.initPromise;
+  }
+
+  private bootPixiGuarded(): Promise<void> {
+    return this.bootPixi().catch((err: unknown) => {
+      if (this.destroyed) return;
+      console.error('[DungeonStageRenderer] init failed', err);
+      this.bridge.onFatalError?.(err, 'init');
+    });
+  }
+
+  private faulted = false;
+
+  private onTick(rawDeltaSec: number): void {
+    if (this.faulted) return;
+    try {
+      this.onTickInner(rawDeltaSec);
+    } catch (err) {
+      // v7.1: Pixi's ticker stops for good after a throw; surface it instead of freezing silently
+      this.faulted = true;
+      console.error('[DungeonStageRenderer] frame error', err);
+      this.bridge.onFatalError?.(err, 'tick');
+    }
   }
 
   public setBridge(bridge: StageRendererBridge): void {
@@ -1273,7 +1297,7 @@ export class DungeonStageRenderer {
   // 主渲染帧循环 (60FPS 物理桥接 + 顿帧控制 + 全 9 层动态更新)
   // ==========================================================================
 
-  private onTick(rawDeltaSec: number): void {
+  private onTickInner(rawDeltaSec: number): void {
     if (this.destroyed || !this.app) return;
 
     const rawDtSec = clamp(rawDeltaSec, 0.001, 0.05);

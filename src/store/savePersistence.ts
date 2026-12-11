@@ -38,10 +38,22 @@ import {
   TALENT_BRANCH_META,
   rollDeterministicAffixes,
   rollDeterministicSetId,
+  GEAR_AFFIX_META,
 } from '../core/mageArsenalCatalog';
 
 export const SAVE_STORAGE_KEY = 'arcane_ball_mage_save_v1';
 export const CORRUPT_BACKUP_KEY = 'arcane_ball_mage_corrupt_backup';
+/** v7.1: copy of the last save that loaded successfully — tried before falling back to a new save. */
+export const LAST_GOOD_BACKUP_KEY = 'arcane_ball_mage_last_good_backup';
+/** v7.1: copy of the save that was replaced by a save-code import (undo slot). */
+export const PRE_IMPORT_BACKUP_KEY = 'arcane_ball_mage_pre_import_backup';
+
+/** JSON.stringify(NaN/Infinity) writes `null`, which used to invalidate the whole save on load. */
+export function serializeSaveSafely(save: unknown): string {
+  return JSON.stringify(save, (_k, v: unknown) =>
+    typeof v === 'number' && !Number.isFinite(v) ? 0 : v,
+  );
+}
 export const SAVE_CODE_PREFIX = 'ABM6-';
 export const LEGACY_SAVE_CODE_PREFIX = 'ABM5-';
 export const SAVE_PERSIST_DEBOUNCE_MS = 150;
@@ -361,9 +373,11 @@ function sanitizeAffixes(rawAffixes: unknown): GearAffix[] | undefined {
       Number.isFinite(rec.value) &&
       rec.value > 0
     ) {
+      // v7.1: clamp absurd imported values (3x the natural roll cap) so combat math stays finite
+      const cap = (GEAR_AFFIX_META[rec.kind as GearAffixKind]?.maxVal ?? 1) * 3;
       valid.push({
         kind: rec.kind as GearAffixKind,
-        value: rec.value,
+        value: Math.min(rec.value, cap),
       });
     }
   }
@@ -416,10 +430,11 @@ function sanitizeGearPiece(
   const rawTier =
     typeof rec.tier === 'number' && Number.isFinite(rec.tier) ? Math.floor(rec.tier) : 1;
   const tier = Math.max(1, Math.min(5, rawTier)) as GearTier;
-  // Intentionally preserve legacy over-cap gear levels above GEAR_TIER_MAX_LEVEL without nerfing
+  // Intentionally preserve legacy over-cap gear levels above GEAR_TIER_MAX_LEVEL without nerfing;
+  // v7.1: only absurd imported values (> 999) are clamped so combat math can't overflow
   const level =
     typeof rec.level === 'number' && Number.isFinite(rec.level)
-      ? Math.max(1, Math.floor(rec.level))
+      ? Math.max(1, Math.min(999, Math.floor(rec.level)))
       : 1;
 
   const piece: GearItemData = { uid, slot, tier, level };
@@ -510,6 +525,10 @@ function sanitizePatrolState(raw: unknown, fallbackNowMs: number): PatrolPersist
     rec.lastClaimAtMs > 0
       ? Math.floor(rec.lastClaimAtMs)
       : defaultLastClaim;
+  // v7.1: a claim time in the future (device clock was set forward) would freeze patrol income
+  // until real time caught up — clamp it to now
+  const lastClaimAtMsSafe =
+    lastClaimAtMs > fallbackNowMs + 5 * 60_000 ? fallbackNowMs : lastClaimAtMs;
   const quickPatrolDayKey =
     typeof rec.quickPatrolDayKey === 'string' ? rec.quickPatrolDayKey : '';
   const quickPatrolsUsed =
@@ -517,7 +536,7 @@ function sanitizePatrolState(raw: unknown, fallbackNowMs: number): PatrolPersist
       ? Math.max(0, Math.floor(rec.quickPatrolsUsed))
       : 0;
   return {
-    lastClaimAtMs,
+    lastClaimAtMs: lastClaimAtMsSafe,
     quickPatrolDayKey,
     quickPatrolsUsed,
   };
@@ -1355,6 +1374,46 @@ export function migrateV5ToV6(
   return v6Save;
 }
 
+/**
+ * v7.1: legacy/imported saves could hold several gear pieces sharing one uid (e.g. a starter staff
+ * equipped plus a bag copy). Uid-based actions then hit every copy — re-uid the duplicates.
+ */
+export function dedupeGearUids(save: PersistentSave): PersistentSave {
+  const seen = new Set<string>();
+  let changed = false;
+  let n = 0;
+  const fresh = (uid: string): string => {
+    let next = `${uid}_d${n}`;
+    while (seen.has(next)) {
+      n += 1;
+      next = `${uid}_d${n}`;
+    }
+    n += 1;
+    return next;
+  };
+  const equipped = { ...save.equipped };
+  for (const slot of Object.keys(equipped) as (keyof typeof equipped)[]) {
+    const piece = equipped[slot];
+    if (!piece) continue;
+    if (seen.has(piece.uid)) {
+      equipped[slot] = { ...piece, uid: fresh(piece.uid) };
+      changed = true;
+    }
+    seen.add(equipped[slot]!.uid);
+  }
+  const inventory = save.inventory.map((it) => {
+    if (!seen.has(it.uid)) {
+      seen.add(it.uid);
+      return it;
+    }
+    changed = true;
+    const next = { ...it, uid: fresh(it.uid) };
+    seen.add(next.uid);
+    return next;
+  });
+  return changed ? { ...save, equipped, inventory } : save;
+}
+
 export function migrateSaveToLatest(rawInput: unknown): {
   ok: boolean;
   save: PersistentSave;
@@ -1370,10 +1429,14 @@ export function migrateSaveToLatest(rawInput: unknown): {
     };
   }
 
-  const rawObj = rawInput as Record<string, unknown>;
+  const rawObj0 = rawInput as Record<string, unknown>;
+  // v7.1: a single corrupted currency (null / NaN) no longer discards the whole save — that field
+  // falls back to 0 and the rest of the progress is kept.
+  const rawObj: Record<string, unknown> =
+    typeof rawObj0.gold === 'number' && Number.isFinite(rawObj0.gold)
+      ? rawObj0
+      : { ...rawObj0, gold: 0 };
   if (
-    typeof rawObj.gold !== 'number' ||
-    !Number.isFinite(rawObj.gold) ||
     !rawObj.equipped ||
     typeof rawObj.equipped !== 'object' ||
     Array.isArray(rawObj.equipped) ||
@@ -1397,7 +1460,7 @@ export function migrateSaveToLatest(rawInput: unknown): {
     stage = migrateV3ToV4(stage);
   }
   const v5Save = migrateV4ToV5(stage);
-  const finalSave = migrateV5ToV6(v5Save, stage);
+  const finalSave = dedupeGearUids(migrateV5ToV6(v5Save, stage));
 
   return {
     ok: true,
@@ -1407,6 +1470,7 @@ export function migrateSaveToLatest(rawInput: unknown): {
 }
 
 export function loadSaveSyncFromLocalStorage(): PersistentSave {
+  lastLoadWasFallback = true;
   const ls = getSafeLocalStorage();
   if (!ls) {
     return createDefaultStarterSave();
@@ -1423,25 +1487,55 @@ export function loadSaveSyncFromLocalStorage(): PersistentSave {
     return createDefaultStarterSave();
   }
 
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    const migrated = migrateSaveToLatest(parsed);
-    if (!migrated.ok) {
-      try {
-        ls.setItem(CORRUPT_BACKUP_KEY, raw);
-      } catch {
-        // Ignore storage quota errors
-      }
-      return migrated.save;
-    }
-    return migrated.save;
-  } catch {
+  const parsedOk = tryParseAndMigrateRawSave(raw);
+  if (parsedOk) {
+    lastLoadWasFallback = false;
     try {
-      ls.setItem(CORRUPT_BACKUP_KEY, raw);
+      ls.setItem(LAST_GOOD_BACKUP_KEY, raw);
     } catch {
       // Ignore storage quota errors
     }
-    return createDefaultStarterSave();
+    return parsedOk;
+  }
+  try {
+    ls.setItem(CORRUPT_BACKUP_KEY, raw);
+  } catch {
+    // Ignore storage quota errors
+  }
+  // v7.1: fall back to the last save that loaded successfully before a brand-new save
+  const backup = readBackupSave(LAST_GOOD_BACKUP_KEY);
+  if (backup) lastLoadWasFallback = false;
+  return backup ?? createDefaultStarterSave();
+}
+
+function tryParseAndMigrateRawSave(raw: string | null): PersistentSave | null {
+  if (!raw) return null;
+  try {
+    const migrated = migrateSaveToLatest(JSON.parse(raw) as unknown);
+    return migrated.ok ? migrated.save : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads and migrates a backup slot (last-good / pre-import). Returns null when absent or invalid. */
+export function readBackupSave(key: string): PersistentSave | null {
+  const ls = getSafeLocalStorage();
+  if (!ls) return null;
+  try {
+    return tryParseAndMigrateRawSave(ls.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+export function writeBackupSave(key: string, save: PersistentSave): void {
+  const ls = getSafeLocalStorage();
+  if (!ls) return;
+  try {
+    ls.setItem(key, serializeSaveSafely(save));
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
@@ -1490,7 +1584,7 @@ export function syncSaveToLocalStorage(save: PersistentSave): void {
         : Date.now(),
   };
   try {
-    ls.setItem(SAVE_STORAGE_KEY, JSON.stringify(stamped));
+    ls.setItem(SAVE_STORAGE_KEY, serializeSaveSafely(stamped));
   } catch {
     // Ignore storage quota errors
   }
@@ -1506,7 +1600,7 @@ function writeSaveToStorageLayersNow(save: PersistentSave): void {
     schemaVersion: CURRENT_SAVE_VERSION,
     updatedAt: Date.now(),
   };
-  const serialized = JSON.stringify(stamped);
+  const serialized = serializeSaveSafely(stamped);
 
   const ls = getSafeLocalStorage();
   if (ls) {
@@ -1566,8 +1660,20 @@ function ensureSaveFlushLifecycleListeners(): void {
 
 ensureSaveFlushLifecycleListeners();
 
+/**
+ * v7.1: true when the last `loadSaveSyncFromLocalStorage` had nothing usable and fell back to a
+ * fresh starter save (e.g. the WebView wiped localStorage). Only then may a native copy with a
+ * higher chapter win despite an older timestamp — otherwise an old native copy could undo a
+ * deliberate reset / lower-chapter import whose async native write had not finished.
+ */
+let lastLoadWasFallback = false;
+export function didLastLoadFallBackToStarter(): boolean {
+  return lastLoadWasFallback;
+}
+
 export async function hydrateSaveFromNativePreferences(
   currentSave: PersistentSave | (() => PersistentSave),
+  shouldApply: () => boolean = () => true,
 ): Promise<PersistentSave | null> {
   if (pendingSaveSnapshot !== null) {
     return null;
@@ -1601,9 +1707,10 @@ export async function hydrateSaveFromNativePreferences(
 
   const liveSave = typeof currentSave === 'function' ? currentSave() : currentSave;
   const isNewerTimestamp = (nativeSave.updatedAt ?? 0) > (liveSave.updatedAt ?? 0);
-  const isHigherProgress = nativeSave.unlockedChapter > liveSave.unlockedChapter;
+  const isHigherProgress =
+    lastLoadWasFallback && nativeSave.unlockedChapter > liveSave.unlockedChapter;
 
-  if (!isNewerTimestamp && !isHigherProgress) {
+  if ((!isNewerTimestamp && !isHigherProgress) || !shouldApply()) {
     return null;
   }
 

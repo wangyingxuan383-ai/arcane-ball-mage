@@ -456,7 +456,8 @@ export function smeltInventoryItemState(
     ...save,
     gold: save.gold + reward.gold,
     crystals: save.crystals + reward.crystals,
-    inventory: save.inventory.filter((it) => it.uid !== uid),
+    // v7.1: remove only the smelted piece (a legacy save with duplicate uids lost every copy)
+    inventory: save.inventory.filter((it) => it !== target),
   };
   return { ok: true, goldGain: reward.gold, crystalGain: reward.crystals, nextSave };
 }

@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { soundDirector } from '../audio/SoundDirector';
 import type { PersistentSave } from '../core/contracts';
+import { APP_DISPLAY_VERSION } from '../platform/appUpdater';
 import {
+  LAST_GOOD_BACKUP_KEY,
+  PRE_IMPORT_BACKUP_KEY,
   type SaveCodePreviewResult,
   exportSaveCode,
   persistSaveDualLayer,
   previewSaveCode,
+  readBackupSave,
 } from '../store/savePersistence';
 import {
   getCodexNotificationCount,
@@ -103,6 +107,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   const replayTutorial = useGameStore((s) => s.replayTutorial);
   const skipPrologueToChapter2 = useGameStore((s) => s.skipPrologueToChapter2);
   const resetSaveToStarter = useGameStore((s) => s.resetSaveToStarter);
+  const restoreBackupSave = useGameStore((s) => s.restoreBackupSave);
+  // v7.1: backup slots (undo last import/reset, last save that loaded fine)
+  const [backupInfo] = useState(() => {
+    const pre = readBackupSave(PRE_IMPORT_BACKUP_KEY);
+    const good = readBackupSave(LAST_GOOD_BACKUP_KEY);
+    return {
+      preImportChapter: pre ? pre.unlockedChapter : null,
+      lastGoodChapter: good ? good.unlockedChapter : null,
+    };
+  });
+  const [confirmRestoreKind, setConfirmRestoreKind] = useState<'pre_import' | 'last_good' | null>(
+    null,
+  );
 
   const [exportedCode, setExportedCode] = useState('');
   const [exportFeedback, setExportFeedback] = useState('');
@@ -584,13 +601,77 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
           )}
         </div>
 
+        {/* v7.1: Backup restore */}
+        {(backupInfo.preImportChapter !== null || backupInfo.lastGoodChapter !== null) && (
+          <div
+            data-testid="settings-backup-restore"
+            className="flex flex-col gap-1.5 rounded-2xl border-2 border-[#1a2442] bg-[#0b1021]/90 p-2.5"
+          >
+            <p className="sc-pill-stroke text-[11px] text-slate-200">🗂️ 存档备份</p>
+            <div className="grid grid-cols-2 gap-2">
+              {backupInfo.preImportChapter !== null && (
+                <JuicyButton
+                  data-testid="btn-restore-pre-import"
+                  variant={confirmRestoreKind === 'pre_import' ? 'crimson' : 'slate'}
+                  size="sm"
+                  onClick={() => {
+                    soundDirector.unlock();
+                    if (confirmRestoreKind !== 'pre_import') {
+                      soundDirector.playButtonUp();
+                      setConfirmRestoreKind('pre_import');
+                      return;
+                    }
+                    if (restoreBackupSave('pre_import')) {
+                      soundDirector.playVictoryFanfare();
+                      closeSettings();
+                      onClose?.();
+                    }
+                  }}
+                  className="min-h-[44px] w-full"
+                  faceClassName="px-1.5"
+                  labelClassName="flex-col text-[10.5px] leading-tight"
+                >
+                  <span>{confirmRestoreKind === 'pre_import' ? '再点确认撤销' : '撤销上次导入/重置'}</span>
+                  <span className="text-[9.5px] text-slate-300">第 {backupInfo.preImportChapter} 章进度</span>
+                </JuicyButton>
+              )}
+              {backupInfo.lastGoodChapter !== null && (
+                <JuicyButton
+                  data-testid="btn-restore-last-good"
+                  variant={confirmRestoreKind === 'last_good' ? 'crimson' : 'slate'}
+                  size="sm"
+                  onClick={() => {
+                    soundDirector.unlock();
+                    if (confirmRestoreKind !== 'last_good') {
+                      soundDirector.playButtonUp();
+                      setConfirmRestoreKind('last_good');
+                      return;
+                    }
+                    if (restoreBackupSave('last_good')) {
+                      soundDirector.playVictoryFanfare();
+                      closeSettings();
+                      onClose?.();
+                    }
+                  }}
+                  className="min-h-[44px] w-full"
+                  faceClassName="px-1.5"
+                  labelClassName="flex-col text-[10.5px] leading-tight"
+                >
+                  <span>{confirmRestoreKind === 'last_good' ? '再点确认恢复' : '恢复启动时存档'}</span>
+                  <span className="text-[9.5px] text-slate-300">第 {backupInfo.lastGoodChapter} 章进度</span>
+                </JuicyButton>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Version Footer Badge */}
         <div
           data-testid="settings-version-badge"
           className="flex items-center justify-center pt-0.5"
         >
           <span className="sc-pill-stroke rounded-full border border-[#1a2442] bg-[#0b1021]/90 px-3 py-0.5 text-[10.5px] text-slate-300">
-            秘术弹珠法师 · v7.0
+            秘术弹珠法师 · {APP_DISPLAY_VERSION}
           </span>
         </div>
         </div>

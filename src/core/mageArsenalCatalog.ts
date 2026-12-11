@@ -1830,13 +1830,61 @@ export const DAILY_BOUNTY_BOSSES: readonly DailyBountyDef[] = [
   },
 ];
 
-export function getLocalDayKey(nowMs: number = Date.now()): string {
-  const safeMs = Number.isFinite(nowMs) ? nowMs : Date.now();
-  const d = new Date(safeMs);
+function formatLocalDayKey(ms: number): string {
+  const d = new Date(ms);
   const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
+}
+
+function dayKeyOrdinal(key: string): number {
+  const [y, m, d] = key.split('-').map((p) => Number.parseInt(p, 10));
+  return Math.floor(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1) / 86_400_000);
+}
+
+const DAY_KEY_HIGH_WATER_STORAGE = 'arcane_ball_mage_day_high_water_v1';
+/** A high-water mark further ahead than this is treated as a mistaken clock and dropped. */
+const DAY_KEY_MAX_FUTURE_DAYS = 2;
+let dayKeyHighWater: string | null | undefined;
+
+function readDayKeyHighWater(): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(DAY_KEY_HIGH_WATER_STORAGE) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDayKeyHighWater(key: string): void {
+  try {
+    if (typeof window !== 'undefined') window.localStorage.setItem(DAY_KEY_HIGH_WATER_STORAGE, key);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Local calendar day key (YYYY-MM-DD) for daily resets.
+ * v7.1: when read from the real clock (no explicit `nowMs`) the key never moves backwards, so
+ * setting the device clock back a day no longer re-grants the free chest / patrols / tickets.
+ * A high-water mark more than 2 days ahead (clock set far forward by mistake) is discarded.
+ */
+export function getLocalDayKey(nowMs?: number): string {
+  if (typeof nowMs === 'number') {
+    return formatLocalDayKey(Number.isFinite(nowMs) ? nowMs : Date.now());
+  }
+  const key = formatLocalDayKey(Date.now());
+  if (dayKeyHighWater === undefined) dayKeyHighWater = readDayKeyHighWater();
+  if (dayKeyHighWater) {
+    const ahead = dayKeyOrdinal(dayKeyHighWater) - dayKeyOrdinal(key);
+    if (ahead > 0 && ahead <= DAY_KEY_MAX_FUTURE_DAYS) return dayKeyHighWater;
+  }
+  if (key !== dayKeyHighWater) {
+    dayKeyHighWater = key;
+    writeDayKeyHighWater(key);
+  }
+  return key;
 }
 
 export function getDailyBountyById(id: DailyBountyBossId): DailyBountyDef {
