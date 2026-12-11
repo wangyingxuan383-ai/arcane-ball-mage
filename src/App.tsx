@@ -5,9 +5,21 @@ import { flushPendingSave } from './store/savePersistence';
 import { useGameStore } from './store/useGameStore';
 import { HomeLobby } from './ui/HomeLobby';
 
+const loadBattleScreenModule = () => import('./ui/BattleScreen');
 const BattleScreen = lazy(() =>
-  import('./ui/BattleScreen').then((m) => ({ default: m.BattleScreen })),
+  loadBattleScreenModule().then((m) => ({ default: m.BattleScreen })),
 );
+
+// v7.1: warm the battle chunk (Pixi + engine) while the player browses the lobby, so the first
+// "开始冒险" tap doesn't wait on a network/disk fetch
+if (typeof window !== 'undefined') {
+  const warm = () => {
+    void loadBattleScreenModule().catch(() => {});
+  };
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number })
+    .requestIdleCallback;
+  window.setTimeout(() => (idle ? idle(warm) : warm()), 1500);
+}
 const CodexModal = lazy(() =>
   import('./ui/CodexModal').then((m) => ({ default: m.CodexModal })),
 );

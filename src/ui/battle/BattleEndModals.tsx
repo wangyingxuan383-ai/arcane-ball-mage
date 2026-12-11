@@ -316,7 +316,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
       <div
         data-testid="victory-ceremony-modal"
         onClick={handleSkipVictoryCeremony}
-        className="safe-shell fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060916]/86 px-5 backdrop-blur-xs"
+        className="safe-shell fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060916]/86 px-5"
       >
         <div
           aria-hidden="true"
@@ -575,7 +575,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
   return (
     <div
       data-testid="defeat-screen-modal"
-      className="safe-shell fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#080710]/88 px-5 backdrop-blur-xs"
+      className="safe-shell fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#080710]/88 px-5"
     >
       <div className="animate-defeat-settle sc-card flex max-h-[88dvh] w-full max-w-[362px] flex-col items-center overflow-y-auto px-5 py-4">
         {isEndlessMode ? (

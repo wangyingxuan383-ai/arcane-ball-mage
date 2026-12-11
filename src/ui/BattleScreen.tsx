@@ -82,6 +82,31 @@ interface UltimateCutInBannerState {
   isOvercharged: boolean;
 }
 
+const LOW_VFX_AUTO_KEY = 'arcane_ball_mage_low_vfx_auto_v1';
+
+/**
+ * v7.1: turn low-VFX mode on once, automatically, for weak devices (≤4 cores / ≤3GB memory) or a
+ * first battle averaging >22ms frames. Runs at most once per install; Settings can turn it off.
+ */
+function maybeAutoEnableLowVfx(reason: 'hardware' | 'slow', toast: (msg: string) => void): void {
+  try {
+    if (typeof window === 'undefined' || window.localStorage.getItem(LOW_VFX_AUTO_KEY)) return;
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const weakHardware =
+      (typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4) ||
+      (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 3);
+    if (reason === 'hardware' && !weakHardware) return;
+    window.localStorage.setItem(LOW_VFX_AUTO_KEY, reason);
+    const store = useGameStore.getState();
+    if (!store.save.lowVfxMode) {
+      store.toggleLowVfxMode();
+      toast('已为本设备自动开启「低特效模式」，可在设置中关闭');
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export const BattleScreen: React.FC = () => {
   const activeRun = useGameStore((s) => s.activeRun);
   const runInstanceId = useGameStore((s) => s.runInstanceId);
@@ -154,6 +179,13 @@ export const BattleScreen: React.FC = () => {
   const toastTimerRef = useRef<number | null>(null);
   const firstPropTimerRef = useRef<number | null>(null);
 
+  const showBattleToastRef = useRef<(msg: string) => void>(() => {});
+  useEffect(() => {
+    showBattleToastRef.current = showBattleToast;
+  });
+  useEffect(() => {
+    maybeAutoEnableLowVfx('hardware', showBattleToastRef.current);
+  }, []);
   const showBattleToast = (msg: string) => {
     setBattleToast(msg);
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -391,6 +423,10 @@ export const BattleScreen: React.FC = () => {
         setHudTick((n) => (n + 1) % 1000000);
       },
 
+      onSlowFramesDetected: () => {
+        maybeAutoEnableLowVfx('slow', showBattleToastRef.current);
+      },
+
       onFatalError: (err, where) => {
         const run = useGameStore.getState().activeRun;
         if (run) noteCheckpointCrash(run.turnsPlayed);
@@ -416,9 +452,11 @@ export const BattleScreen: React.FC = () => {
       },
     };
 
-    const renderer = new DungeonStageRenderer(host, bridge, useGameStore.getState().activeRun);
     const curSave = useGameStore.getState().save;
     const initLowVfx = Boolean(curSave.lowVfxMode);
+    const renderer = new DungeonStageRenderer(host, bridge, useGameStore.getState().activeRun, {
+      lowVfxMode: initLowVfx,
+    });
     renderer.setLowVfxMode(initLowVfx);
     renderer.setVisualPreferences({
       showDamageNumbers: curSave.showDamageNumbers ?? true,
@@ -452,6 +490,23 @@ export const BattleScreen: React.FC = () => {
       lowVfxMode,
     });
   }, [save.showDamageNumbers, save.reducedScreenShake, lowVfxMode]);
+
+  // v7.1: freeze the stage while a full-screen overlay covers it (after its entry animation)
+  const stageCovered =
+    !!activeRun &&
+    (isPaused ||
+      activeRun.phase === 'skill_picker' ||
+      (activeRun.phase === 'aiming' && !!activeRun.pendingArcaneEvent));
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    if (!stageCovered) {
+      renderer.setRenderPaused(false);
+      return;
+    }
+    const t = window.setTimeout(() => renderer.setRenderPaused(true), 450);
+    return () => window.clearTimeout(t);
+  }, [stageCovered]);
 
   if (!activeRun) {
     return null;

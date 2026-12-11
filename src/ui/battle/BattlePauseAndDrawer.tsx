@@ -371,7 +371,7 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
         <div
           data-testid="modal-ball-deck-drawer"
           onClick={() => setIsDeckDrawerOpen(false)}
-          className="safe-shell fixed inset-0 z-55 flex flex-col items-center justify-end bg-black/78 px-3 pb-4 backdrop-blur-xs"
+          className="safe-shell fixed inset-0 z-55 flex flex-col items-center justify-end bg-black/78 px-3 pb-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -661,7 +661,7 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
       {shouldShowPause && (
         <div
           data-testid="pause-modal"
-          className="safe-shell fixed inset-0 z-60 flex flex-col items-center justify-center bg-black/82 px-5 backdrop-blur-xs"
+          className="safe-shell fixed inset-0 z-60 flex flex-col items-center justify-center bg-black/82 px-5"
         >
           <div className="sc-card flex max-h-[86dvh] w-full max-w-[352px] flex-col gap-2 overflow-y-auto p-4">
             <h3 className="sc-title-stroke text-center text-2xl">战斗暂停</h3>

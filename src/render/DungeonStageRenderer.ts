@@ -68,6 +68,23 @@ import {
   lerp,
 } from './SpringAndTween';
 
+const WALL_TORCH_ANCHORS: readonly (readonly [number, number])[] = [
+  [48, 258],
+  [48, 438],
+  [48, 618],
+  [48, 792],
+  [612, 258],
+  [612, 438],
+  [612, 618],
+  [612, 792],
+  [152, 58],
+  [330, 58],
+  [508, 58],
+];
+
+/** v7.1: minimum gap between throttled HUD syncs (~12Hz). */
+const HUD_SYNC_INTERVAL_MS = 80;
+
 export interface StageRendererBridge {
   computeAim: (state: CombatRunState, dir: Vec2) => AimLinePreview;
   onFireAim: (dir: Vec2) => void;
@@ -78,6 +95,8 @@ export interface StageRendererBridge {
   ) => void;
   onAimStateChange?: (isAiming: boolean) => void;
   onInspectBoardEntity?: (entryId: string) => void;
+  /** v7.1: the first seconds of the battle averaged a slow frame time (auto low-VFX probe) */
+  onSlowFramesDetected?: (avgFrameMs: number) => void;
   /** v7.1: a throw inside the frame loop / renderer init (the Pixi ticker would otherwise stop silently) */
   onFatalError?: (error: unknown, where: 'tick' | 'init') => void;
 }
@@ -419,14 +438,18 @@ export class DungeonStageRenderer {
   private lastSyncedWave = -1;
   private lastSyncedChapter = -1;
   private lastHudSignature = '';
+  private lastHudCriticalSig = '';
+  private hudSyncCooldownMs = 0;
 
   public constructor(
     hostEl: HTMLElement,
     bridge: StageRendererBridge,
     initialState?: CombatRunState | null,
+    options?: { lowVfxMode?: boolean },
   ) {
     this.hostEl = hostEl;
     this.bridge = bridge;
+    this.lowVfxMode = Boolean(options?.lowVfxMode);
     if (initialState) {
       this.state = initialState;
     }
@@ -449,10 +472,32 @@ export class DungeonStageRenderer {
   }
 
   private faulted = false;
+  private perfProbe = { frames: 0, totalMs: 0, done: false };
+
+  /** v7.1: average the real frame time over ~3s once the stage is live; report if it is slow. */
+  private probeFramePerformance(rawDeltaSec: number): void {
+    const probe = this.perfProbe;
+    if (probe.done) return;
+    const ms = rawDeltaSec * 1000;
+    probe.frames += 1;
+    if (probe.frames <= 20) return; // skip warm-up (texture uploads, shader compiles)
+    probe.totalMs += Math.min(ms, 250);
+    if (probe.totalMs >= 3000) {
+      probe.done = true;
+      const avg = probe.totalMs / (probe.frames - 20);
+      if (avg > 22) this.bridge.onSlowFramesDetected?.(avg);
+    }
+  }
 
   private onTick(rawDeltaSec: number): void {
     if (this.faulted) return;
     try {
+      this.probeFramePerformance(rawDeltaSec);
+      if (this.pendingAimPointer) {
+        const pt = this.pendingAimPointer;
+        this.pendingAimPointer = null;
+        if (this.aimArmedByDrag) this.updateAimFromPointer(pt.x, pt.y);
+      }
       this.onTickInner(rawDeltaSec);
     } catch (err) {
       // v7.1: Pixi's ticker stops for good after a throw; surface it instead of freezing silently
@@ -523,6 +568,28 @@ export class DungeonStageRenderer {
 
   public setLowVfxMode(enabled: boolean): void {
     this.lowVfxMode = Boolean(enabled);
+    this.applyFrameCap();
+  }
+
+  /** v7.1: 60 FPS cap (120Hz phones used to render twice as often), 30 in low-VFX mode. */
+  private applyFrameCap(): void {
+    if (this.app) this.app.ticker.maxFPS = this.lowVfxMode ? 30 : 60;
+  }
+
+  private renderPaused = false;
+
+  /**
+   * v7.1: stop the Pixi ticker while a full-screen battle overlay (pause menu, skill picker,
+   * workshop) hides the stage — it used to keep simulating/redrawing at full rate underneath.
+   */
+  public setRenderPaused(paused: boolean): void {
+    this.renderPaused = paused;
+    if (!this.app || this.destroyed) return;
+    if (paused) {
+      this.app.ticker.stop();
+    } else if (!this.app.ticker.started) {
+      this.app.ticker.start();
+    }
   }
 
   public setInspectCallback(cb: ((entryId: string) => void) | null): void {
@@ -638,7 +705,7 @@ export class DungeonStageRenderer {
       height: VIEW_HEIGHT,
       backgroundAlpha: 1,
       backgroundColor: 0x0d0a1a,
-      antialias: true,
+      antialias: !this.lowVfxMode,
       autoDensity: true,
       resolution: dpr,
       powerPreference: 'high-performance',
@@ -724,6 +791,8 @@ export class DungeonStageRenderer {
     app.ticker.add((ticker) => {
       this.onTick(ticker.deltaMS / 1000);
     });
+    this.applyFrameCap();
+    if (this.renderPaused) app.ticker.stop();
   }
 
   private fitCanvasToHost(): void {
@@ -734,6 +803,15 @@ export class DungeonStageRenderer {
     const scale = Math.min(hostW / VIEW_WIDTH, hostH / VIEW_HEIGHT);
     const cssW = Math.round(VIEW_WIDTH * scale);
     const cssH = Math.round(VIEW_HEIGHT * scale);
+    // v7.1: render at the pixel density actually shown (CSS size × dpr) instead of a flat
+    // 608×912×dpr backbuffer — on a 390px-wide phone that was ~2.4× the pixels on screen
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const wanted = Math.max(0.75, Math.min(2, (cssW * dpr) / VIEW_WIDTH));
+    const nextRes = Math.round(wanted * 20) / 20;
+    if (Math.abs(this.app.renderer.resolution - nextRes) >= 0.05) {
+      this.app.renderer.resolution = nextRes;
+      this.app.renderer.resize(VIEW_WIDTH, VIEW_HEIGHT);
+    }
     this.app.canvas.style.width = `${cssW}px`;
     this.app.canvas.style.height = `${cssH}px`;
   }
@@ -839,16 +917,28 @@ export class DungeonStageRenderer {
 
   private async preloadCoreSprites(): Promise<void> {
     if (this.destroyed) return;
-    const paths = new Set<string>([
-      HERO_SPRITE_PATH,
-      CHEST_SPRITE_PATH,
-      ...Object.values(MAGE_SPRITE_PATHS),
-      ...Object.values(MONSTER_SPRITE_PATHS),
-      ...Object.values(PET_SPRITE_PATHS),
-    ]);
-    if (this.state?.boardBgPath) {
-      paths.add(this.state.boardBgPath);
+    // v7.1: block only on what this battle shows right away (hero, pet, chest, monsters on the
+    // board, background); every other sprite streams in afterwards without delaying the first frame
+    const st = this.state;
+    const paths = new Set<string>([HERO_SPRITE_PATH, CHEST_SPRITE_PATH]);
+    if (st?.activeMageId && MAGE_SPRITE_PATHS[st.activeMageId]) {
+      paths.add(MAGE_SPRITE_PATHS[st.activeMageId]);
     }
+    if (st?.activePetId && PET_SPRITE_PATHS[st.activePetId]) {
+      paths.add(PET_SPRITE_PATHS[st.activePetId]);
+    }
+    for (const m of st?.monsters ?? []) {
+      const p = MONSTER_SPRITE_PATHS[m.kind];
+      if (p) paths.add(p);
+    }
+    if (st?.boardBgPath) {
+      paths.add(st.boardBgPath);
+    }
+    const deferred = [
+      ...Object.values(MONSTER_SPRITE_PATHS),
+      ...Object.values(MAGE_SPRITE_PATHS),
+      ...Object.values(PET_SPRITE_PATHS),
+    ].filter((p) => !paths.has(p));
 
     await Promise.all(
       Array.from(paths).map(async (path) => {
@@ -862,6 +952,21 @@ export class DungeonStageRenderer {
         }
       }),
     );
+    void this.streamRemainingSprites(deferred);
+  }
+
+  private async streamRemainingSprites(paths: string[]): Promise<void> {
+    for (const path of new Set(paths)) {
+      if (this.destroyed) return;
+      if (this.textureCache.has(path)) continue;
+      try {
+        const tex = await Assets.load<Texture>(path);
+        if (this.destroyed || !tex) return;
+        this.textureCache.set(path, tex);
+      } catch {
+        // ignore: monsters fall back to lazy loading on spawn
+      }
+    }
   }
 
   private async loadBoardBackground(bgPath: string): Promise<void> {
@@ -1078,8 +1183,12 @@ export class DungeonStageRenderer {
       this.bridge.onAimStateChange?.(true);
     }
 
-    this.updateAimFromPointer(ev.clientX, ev.clientY);
+    // v7.1: coalesce pointer moves (120–240Hz touch panels) into one aim solve per frame; the
+    // release handler still solves synchronously so the fired direction is exact
+    this.pendingAimPointer = { x: ev.clientX, y: ev.clientY };
   };
+
+  private pendingAimPointer: { x: number; y: number } | null = null;
 
   private readonly handlePointerUp = (ev: PointerEvent): void => {
     const inspectHandler =
@@ -1206,6 +1315,7 @@ export class DungeonStageRenderer {
   }
 
   private resetAimDrag(): void {
+    this.pendingAimPointer = null;
     const wasAimingNotified = this.isDraggingAim && this.aimArmedByDrag;
     this.isDraggingAim = false;
     this.aimArmedByDrag = false;
@@ -1358,10 +1468,20 @@ export class DungeonStageRenderer {
         this.consumeVisualEvents(state.events, state);
       }
 
+      // v7.1: HUD sync is throttled to ~12Hz while numbers tick during a volley (React used to
+      // re-render the whole BattleScreen every frame). Phase / wave / picker changes sync at once.
       const nextHudSig = this.computeHudSignature(state);
-      if (hadEvents || nextHudSig !== this.lastHudSignature) {
-        this.lastHudSignature = nextHudSig;
-        this.bridge.onHudSync();
+      if (nextHudSig !== this.lastHudSignature) {
+        const critical = `${state.phase}|${state.wave}|${state.pendingLevelUps}|${state.pendingArcaneEvent?.eventId ?? ''}|${state.heroHp <= 0 ? 1 : 0}`;
+        this.hudSyncCooldownMs -= rawDtMs;
+        if (critical !== this.lastHudCriticalSig || this.hudSyncCooldownMs <= 0) {
+          this.lastHudSignature = nextHudSig;
+          this.lastHudCriticalSig = critical;
+          this.hudSyncCooldownMs = HUD_SYNC_INTERVAL_MS;
+          this.bridge.onHudSync();
+        }
+      } else {
+        this.hudSyncCooldownMs -= rawDtMs;
       }
 
       if (hadEvents) {
@@ -2122,7 +2242,20 @@ export class DungeonStageRenderer {
   // Layer 1 & 2: 警戒红底线脉冲 & 地面永久焦痕池
   // ==========================================================================
 
+  private lastAmbientRedrawSec = -1;
+
   private updateDangerBaselineGlow(): void {
+    // v7.1: the ambient torch/mote/baseline layer is slow-moving — rebuild it at ~30Hz (15Hz in
+    // low-VFX) instead of every frame
+    const minGap = this.lowVfxMode ? 1 / 15 : 1 / 30;
+    if (
+      this.lastAmbientRedrawSec >= 0 &&
+      this.visualClockSec - this.lastAmbientRedrawSec < minGap &&
+      this.visualClockSec >= this.lastAmbientRedrawSec
+    ) {
+      return;
+    }
+    this.lastAmbientRedrawSec = this.visualClockSec;
     const g = this.dangerBaselineGlow;
     g.clear();
 
@@ -2130,19 +2263,7 @@ export class DungeonStageRenderer {
     const hasWallTorches =
       this.currentBgPath.includes('dungeon') || this.currentBgPath.includes('lava');
     if (hasWallTorches) {
-      const torchAnchors: readonly [number, number][] = [
-        [48, 258],
-        [48, 438],
-        [48, 618],
-        [48, 792],
-        [612, 258],
-        [612, 438],
-        [612, 618],
-        [612, 792],
-        [152, 58],
-        [330, 58],
-        [508, 58],
-      ];
+      const torchAnchors = WALL_TORCH_ANCHORS;
       for (let i = 0; i < torchAnchors.length; i++) {
         const anchor = torchAnchors[i];
         if (!anchor) continue;
@@ -2166,7 +2287,8 @@ export class DungeonStageRenderer {
         : this.currentBgPath.includes('ocean')
           ? 0x2dd4bf
           : 0x7dd3fc;
-    for (let m = 0; m < 14; m++) {
+    const moteCount = this.lowVfxMode ? 0 : 14;
+    for (let m = 0; m < moteCount; m++) {
       const cycle = (this.visualClockSec * (14 + (m % 4) * 4) + m * 61) % 680;
       const mx =
         BOARD.left +
@@ -3151,6 +3273,20 @@ export class DungeonStageRenderer {
           });
           this.monsterPuppets.set(m.id, puppet);
           this.ySortedWorldLayer.addChild(puppet.root);
+          if (tex === Texture.WHITE && spritePath) {
+            // v7.1: spawned before its sprite streamed in — swap the texture once it arrives
+            const spawned = puppet;
+            const monsterId = m.id;
+            void Assets.load<Texture>(spritePath)
+              .then((loaded) => {
+                if (this.destroyed || !loaded) return;
+                this.textureCache.set(spritePath, loaded);
+                if (this.monsterPuppets.get(monsterId) === spawned) {
+                  spawned.setTexture(loaded, getWhiteSilhouetteTexture(loaded));
+                }
+              })
+              .catch(() => {});
+          }
         } else {
           // 检测棋盘行军下压，触发抛物线跳跃与落地脚底烟尘！
           const dist = Math.hypot(

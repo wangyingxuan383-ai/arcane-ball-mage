@@ -32,7 +32,7 @@ export const BattleWorkshopModal: React.FC<BattleWorkshopModalProps> = ({
   return (
     <div
       data-testid="modal-arcane-event"
-      className="safe-shell fixed inset-0 z-45 flex flex-col items-center justify-center bg-[#060814]/88 px-4 backdrop-blur-xs"
+      className="safe-shell fixed inset-0 z-45 flex flex-col items-center justify-center bg-[#060814]/88 px-4"
     >
       <div
         data-testid="arcane-workshop-modal"

@@ -132,7 +132,7 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
   return (
     <div
       data-testid="skill-picker-modal"
-      className="safe-shell fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#060914]/86 px-4 backdrop-blur-xs"
+      className="safe-shell fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#060914]/86 px-4"
     >
       {/* Owned Skills Mini Icon Strip at Top */}
       {Object.keys(ownedSkills).length > 0 && (
