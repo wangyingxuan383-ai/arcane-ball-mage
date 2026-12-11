@@ -77,6 +77,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
         if (!mountedRef.current) return;
         setProgress(p);
       },
+      { sha256: result.apkSha256, sha256Url: result.apkSha256Url },
     );
 
     if (!mountedRef.current) return;

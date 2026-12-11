@@ -26,6 +26,7 @@ import {
 } from '../core/mageArsenalCatalog';
 import {
   checkForAppUpdate,
+  markSilentUpdateCheckDone,
   shouldRunSilentUpdateCheck,
 } from '../platform/appUpdater';
 import { persistSaveDualLayer } from '../store/savePersistence';
@@ -152,6 +153,7 @@ export const HomeLobby: React.FC = () => {
     if (!shouldRunSilentUpdateCheck()) return;
     let cancelled = false;
     void checkForAppUpdate().then((res) => {
+      if (res.ok) markSilentUpdateCheckDone();
       if (!cancelled && res.ok && res.hasUpdate) {
         setHasAppUpdate(true);
       }

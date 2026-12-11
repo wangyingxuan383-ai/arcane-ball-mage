@@ -506,10 +506,14 @@ describe('v7.0 Master Overhaul & User Additions Regression Suite', () => {
   });
 
   it('8. Addition #3 — Check-for-Updates Semver Compare & GitHub Release APK Payload Parsing', async () => {
-    expect(APP_CURRENT_VERSION).toBe('7.0.0');
+    expect(APP_CURRENT_VERSION).toBe('7.1.0');
     expect(compareSemver('v7.1.0', '7.0.0')).toBeGreaterThan(0);
     expect(compareSemver('7.0.0', 'v7.0')).toBe(0);
     expect(compareSemver('6.3.0', '7.0.0')).toBeLessThan(0);
+    // v7.1: pre-release sorts below its release
+    expect(compareSemver('7.1.0-beta.1', '7.1.0')).toBeLessThan(0);
+    expect(compareSemver('7.1.0', '7.1.0-rc')).toBeGreaterThan(0);
+    expect(compareSemver('7.2.0-beta', '7.1.0')).toBeGreaterThan(0);
     expect(formatBytesCompact(42 * 1024 * 1024)).toBe('42.0 MB');
 
     const parsed = parseGitHubReleasePayload(
@@ -536,6 +540,32 @@ describe('v7.0 Master Overhaul & User Additions Regression Suite', () => {
     expect(parsed.latestVersion).toBe('v7.1.0');
     expect(parsed.apkDownloadUrl).toContain('arcane-ball-mage-v7.1.0-release.apk');
     expect(parsed.apkSizeBytes).toBe(52_428_800);
+    expect(parsed.apkSha256).toBeNull();
+
+    // v7.1: digest from the GitHub asset payload, or a `<apk>.sha256` side-car asset
+    const hex = 'a'.repeat(64);
+    const withDigest = parseGitHubReleasePayload(
+      {
+        tag_name: 'v7.1.0',
+        assets: [
+          {
+            name: 'abm.apk',
+            size: 1,
+            digest: `sha256:${hex.toUpperCase()}`,
+            browser_download_url: 'https://github.com/x/y/releases/download/v7.1.0/abm.apk',
+          },
+          {
+            name: 'abm.apk.sha256',
+            size: 80,
+            browser_download_url: 'https://github.com/x/y/releases/download/v7.1.0/abm.apk.sha256',
+          },
+        ],
+      },
+      '7.0.0',
+      true,
+    );
+    expect(withDigest.apkSha256).toBe(hex);
+    expect(withDigest.apkSha256Url).toContain('abm.apk.sha256');
 
     // Mocked fetch checkForAppUpdate handles both up-to-date and HTTP error gracefully
     const upToDate = await checkForAppUpdate({
@@ -543,16 +573,29 @@ describe('v7.0 Master Overhaul & User Additions Regression Suite', () => {
         ({
           ok: true,
           status: 200,
-          json: async () => ({ tag_name: 'v7.0.0', name: 'v7.0', assets: [] }),
+          json: async () => ({ tag_name: 'v7.1.0', name: 'v7.1', assets: [] }),
         }) as unknown as Response) as typeof fetch,
     });
     expect(upToDate.ok).toBe(true);
     expect(upToDate.hasUpdate).toBe(false);
 
+    // v7.1: only a 403 with an exhausted rate-limit header is reported as rate limiting
     const rateLimited = await checkForAppUpdate({
-      fetchImpl: (async () => ({ ok: false, status: 403 }) as unknown as Response) as typeof fetch,
+      fetchImpl: (async () =>
+        ({
+          ok: false,
+          status: 403,
+          headers: new Headers({ 'x-ratelimit-remaining': '0' }),
+        }) as unknown as Response) as typeof fetch,
     });
     expect(rateLimited.ok).toBe(false);
     expect(rateLimited.error).toContain('频繁');
+
+    const forbidden = await checkForAppUpdate({
+      fetchImpl: (async () =>
+        ({ ok: false, status: 403, headers: new Headers() }) as unknown as Response) as typeof fetch,
+    });
+    expect(forbidden.error).not.toContain('频繁');
+    expect(forbidden.error).toContain('403');
   });
 });

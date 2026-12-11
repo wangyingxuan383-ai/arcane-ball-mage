@@ -18,7 +18,11 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -85,9 +89,25 @@ public class AppUpdaterPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /**
+     * v7.1: the in-memory pointer is lost if Android kills the process while the player is in the
+     * "install unknown apps" settings screen; fall back to the single APK kept in the updates dir.
+     */
+    private File findCachedUpdateApk() {
+        File updatesDir = new File(getContext().getCacheDir(), "updates");
+        File[] files = updatesDir.listFiles();
+        if (files == null) return null;
+        for (File f : files) {
+            if (f != null && f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                return f;
+            }
+        }
+        return null;
+    }
+
     @PluginMethod
     public void installDownloadedApk(PluginCall call) {
-        File apkFile = lastDownloadedApk;
+        File apkFile = lastDownloadedApk != null ? lastDownloadedApk : findCachedUpdateApk();
         if (apkFile == null || !apkFile.exists() || apkFile.length() < 100_000L) {
             call.reject("未找到已下载的安装包，请重新下载更新");
             return;
@@ -112,6 +132,8 @@ public class AppUpdaterPlugin extends Plugin {
     public void downloadAndInstallApk(PluginCall call) {
         final String urlStr = call.getString("url", "").trim();
         final String rawFileName = call.getString("fileName", "arcane-ball-mage-update.apk");
+        final String expectedShaArg = normalizeSha256(call.getString("sha256", ""));
+        final String shaUrl = call.getString("sha256Url", "").trim();
 
         if (!isTrustedHttpsUrl(urlStr)) {
             call.reject("更新包地址无效或不安全（仅支持官方 HTTPS 发布源）");
@@ -146,6 +168,13 @@ public class AppUpdaterPlugin extends Plugin {
                 File finalApk = new File(updatesDir, safeName);
                 partFile = new File(updatesDir, safeName + ".part");
 
+                // v7.1: integrity — prefer the digest from the release payload, else a .sha256 asset
+                String expectedSha = expectedShaArg;
+                if (expectedSha == null && !shaUrl.isEmpty() && isTrustedHttpsUrl(shaUrl)) {
+                    expectedSha = fetchSha256SideCar(shaUrl);
+                }
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+
                 conn = openFollowingRedirects(urlStr, 6);
                 int status = conn.getResponseCode();
                 if (status < 200 || status >= 300) {
@@ -173,6 +202,7 @@ public class AppUpdaterPlugin extends Plugin {
                             return;
                         }
                         out.write(buffer, 0, read);
+                        digest.update(buffer, 0, read);
                         downloaded += read;
 
                         long nowMs = System.currentTimeMillis();
@@ -191,6 +221,14 @@ public class AppUpdaterPlugin extends Plugin {
                 if (downloaded < 100_000L || (totalBytes > 0 && downloaded < totalBytes)) {
                     partFile.delete();
                     throw new IllegalStateException("安装包下载不完整，请检查网络后重试");
+                }
+
+                if (expectedSha != null) {
+                    String actualSha = toHex(digest.digest());
+                    if (!actualSha.equals(expectedSha)) {
+                        partFile.delete();
+                        throw new IllegalStateException("安装包完整性校验失败（SHA-256 不匹配），已删除，请重新下载");
+                    }
                 }
 
                 if (finalApk.exists()) {
@@ -262,7 +300,7 @@ public class AppUpdaterPlugin extends Plugin {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(30000);
-            conn.setRequestProperty("User-Agent", "ArcaneBallMage-AndroidUpdater/7.0");
+            conn.setRequestProperty("User-Agent", "ArcaneBallMage-AndroidUpdater/7.1");
             conn.setRequestProperty("Accept", "application/octet-stream");
             int code = conn.getResponseCode();
             if (
@@ -278,8 +316,9 @@ public class AppUpdaterPlugin extends Plugin {
                     throw new IllegalStateException("重定向地址为空");
                 }
                 current = new URL(url, location).toString();
-                if (!current.toLowerCase(Locale.ROOT).startsWith("https://")) {
-                    throw new IllegalStateException("拒绝非 HTTPS 下载重定向");
+                // v7.1: every hop must stay on HTTPS AND on the trusted GitHub hosts
+                if (!isTrustedHttpsUrl(current)) {
+                    throw new IllegalStateException("拒绝跳转到非官方下载地址");
                 }
                 continue;
             }
@@ -295,13 +334,49 @@ public class AppUpdaterPlugin extends Plugin {
         try {
             URL parsed = new URL(urlStr);
             String host = parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.ROOT) : "";
-            return (
-                host.equals("github.com") ||
-                host.endsWith(".github.com") ||
-                host.endsWith(".githubusercontent.com")
-            );
+            // v7.1: release pages live on github.com; release assets are served from
+            // *.githubusercontent.com (objects / release-assets). No other *.github.com hosts.
+            return host.equals("github.com") || host.endsWith(".githubusercontent.com");
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    private static final Pattern SHA256_HEX = Pattern.compile("([a-fA-F0-9]{64})");
+
+    private static String normalizeSha256(String raw) {
+        if (raw == null) return null;
+        Matcher m = SHA256_HEX.matcher(raw.replaceFirst("(?i)^sha256:", ""));
+        return m.find() ? m.group(1).toLowerCase(Locale.ROOT) : null;
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format(Locale.ROOT, "%02x", b));
+        }
+        return sb.toString();
+    }
+
+    /** Downloads a tiny `<apk>.sha256` side-car (≤ 4 KB) over the same trusted redirect chain. */
+    private String fetchSha256SideCar(String shaUrl) {
+        HttpURLConnection c = null;
+        try {
+            c = openFollowingRedirects(shaUrl, 6);
+            if (c.getResponseCode() < 200 || c.getResponseCode() >= 300) return null;
+            try (InputStream in = c.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int total = 0;
+                int r;
+                while (total < buf.length && (r = in.read(buf, total, buf.length - total)) != -1) {
+                    total += r;
+                }
+                return normalizeSha256(new String(buf, 0, total, StandardCharsets.US_ASCII));
+            }
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
         }
     }
 

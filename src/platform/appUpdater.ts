@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
-export const APP_CURRENT_VERSION = '7.0.0';
-export const APP_DISPLAY_VERSION = 'v7.0';
+export const APP_CURRENT_VERSION = '7.1.0';
+export const APP_DISPLAY_VERSION = 'v7.1';
 export const GITHUB_REPO_OWNER = 'wangyingxuan383-ai';
 export const GITHUB_REPO_NAME = 'arcane-ball-mage';
 export const GITHUB_LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`;
@@ -28,6 +28,10 @@ export interface UpdateCheckResult {
   apkDownloadUrl: string | null;
   apkFileName: string;
   apkSizeBytes: number;
+  /** v7.1: lowercase hex SHA-256 of the APK (GitHub asset digest, or a published `<apk>.sha256`). */
+  apkSha256: string | null;
+  /** v7.1: URL of a `<apk>.sha256` side-car asset, fetched natively when no digest is in the payload. */
+  apkSha256Url: string | null;
   isNativeAndroid: boolean;
   error?: string;
 }
@@ -46,6 +50,8 @@ interface AppUpdaterNativePlugin {
   downloadAndInstallApk(options: {
     url: string;
     fileName: string;
+    sha256?: string;
+    sha256Url?: string;
   }): Promise<{ status: 'installing' | 'permission_required' | 'cancelled'; filePath?: string }>;
   installDownloadedApk(): Promise<{ status: 'installing' | 'permission_required' }>;
   cancelDownload(): Promise<{ cancelled: boolean }>;
@@ -74,8 +80,13 @@ export function normalizeSemver(raw: string): [number, number, number] {
   return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
 }
 
+function hasPrereleaseTag(raw: string): boolean {
+  return /^v?\d+(\.\d+)*-/i.test((raw || '').trim());
+}
+
 /**
  * Returns >0 when a > b, <0 when a < b, 0 when equal.
+ * v7.1: a pre-release (`7.1.0-beta`) sorts below its release (`7.1.0`).
  */
 export function compareSemver(a: string, b: string): number {
   const pa = normalizeSemver(a);
@@ -85,6 +96,9 @@ export function compareSemver(a: string, b: string): number {
       return pa[i]! - pb[i]!;
     }
   }
+  const preA = hasPrereleaseTag(a);
+  const preB = hasPrereleaseTag(b);
+  if (preA !== preB) return preA ? -1 : 1;
   return 0;
 }
 
@@ -114,6 +128,13 @@ interface GitHubReleaseAsset {
   name?: string;
   size?: number;
   browser_download_url?: string;
+  /** GitHub release-asset digest, e.g. "sha256:abcd…" */
+  digest?: string;
+}
+
+export function parseSha256Hex(raw: string | null | undefined): string | null {
+  const m = /([a-f0-9]{64})/i.exec((raw || '').replace(/^sha256:/i, ''));
+  return m ? m[1]!.toLowerCase() : null;
 }
 
 interface GitHubReleaseResponse {
@@ -156,6 +177,17 @@ export function parseGitHubReleasePayload(
     apkDownloadUrl: apkAsset?.browser_download_url ?? null,
     apkFileName: apkAsset?.name ?? `arcane-ball-mage-${latestVersion}.apk`,
     apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : 0,
+    apkSha256: parseSha256Hex(apkAsset?.digest),
+    apkSha256Url:
+      (apkAsset &&
+        assets.find(
+          (a) =>
+            typeof a.name === 'string' &&
+            a.name.toLowerCase() === `${(apkAsset.name ?? '').toLowerCase()}.sha256` &&
+            typeof a.browser_download_url === 'string' &&
+            a.browser_download_url.startsWith('https://'),
+        )?.browser_download_url) ??
+      null,
     isNativeAndroid: nativeAndroid,
   };
 }
@@ -180,6 +212,8 @@ export async function checkForAppUpdate(options?: {
       apkDownloadUrl: null,
       apkFileName: 'arcane-ball-mage-update.apk',
       apkSizeBytes: 0,
+      apkSha256: null,
+      apkSha256Url: null,
       isNativeAndroid: nativeAndroid,
       error: '当前运行环境不支持网络检查更新',
     };
@@ -213,11 +247,14 @@ export async function checkForAppUpdate(options?: {
         apkDownloadUrl: null,
         apkFileName: 'arcane-ball-mage-update.apk',
         apkSizeBytes: 0,
+        apkSha256: null,
+        apkSha256Url: null,
         isNativeAndroid: nativeAndroid,
         error:
-          response.status === 403
-            ? 'GitHub 接口请求过于频繁，请稍后重试或直接打开发布页'
-            : `检查更新失败 (HTTP ${response.status})`,
+          (response.status === 403 || response.status === 429) &&
+          response.headers?.get?.('x-ratelimit-remaining') === '0'
+            ? 'GitHub 接口请求过于频繁（每小时限 60 次），请稍后重试或直接打开发布页'
+            : `检查更新失败 (HTTP ${response.status})，可直接打开发布页下载`,
       };
     }
 
@@ -237,6 +274,8 @@ export async function checkForAppUpdate(options?: {
       apkDownloadUrl: null,
       apkFileName: 'arcane-ball-mage-update.apk',
       apkSizeBytes: 0,
+      apkSha256: null,
+      apkSha256Url: null,
       isNativeAndroid: nativeAndroid,
       error: isAbort ? '连接更新服务器超时，请检查网络后重试' : '网络连接失败，无法检查最新版本',
     };
@@ -255,10 +294,22 @@ export function shouldRunSilentUpdateCheck(nowMs: number = Date.now()): boolean 
     if (Number.isFinite(lastMs) && nowMs - lastMs < SILENT_CHECK_INTERVAL_MS) {
       return false;
     }
-    window.localStorage.setItem(LAST_SILENT_CHECK_KEY, String(nowMs));
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * v7.1: stamp the 6-hour silent-check throttle only after a check actually succeeded, so a
+ * failed/offline check is retried on the next launch instead of being blocked for 6 hours.
+ */
+export function markSilentUpdateCheckDone(nowMs: number = Date.now()): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_SILENT_CHECK_KEY, String(nowMs));
+  } catch {
+    // ignore
   }
 }
 
@@ -267,6 +318,7 @@ export async function startInAppApkUpdate(
   fileName: string,
   releasePageUrl: string,
   onProgress?: (progress: AppUpdateProgress) => void,
+  integrity?: { sha256?: string | null; sha256Url?: string | null },
 ): Promise<InAppUpdateOutcome> {
   if (!isNativeAndroidApp()) {
     const targetUrl = apkUrl || releasePageUrl || GITHUB_RELEASES_PAGE_URL;
@@ -291,6 +343,8 @@ export async function startInAppApkUpdate(
     const res = await AppUpdaterNative.downloadAndInstallApk({
       url: apkUrl,
       fileName: fileName || 'arcane-ball-mage-update.apk',
+      ...(integrity?.sha256 ? { sha256: integrity.sha256 } : {}),
+      ...(integrity?.sha256Url ? { sha256Url: integrity.sha256Url } : {}),
     });
     if (res.status === 'permission_required') {
       return { status: 'permission_required' };
