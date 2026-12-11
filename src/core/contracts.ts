@@ -183,7 +183,12 @@ export type EliteAffixId =
   | 'aegis_shield' // 🛡️ 秘法圣盾：抵消首次弹珠伤害
   | 'berserk'      // 🔥 血怒狂暴：半血以下加攻加速
   | 'split_brood'  // ♻️ 魔胎分裂：亡语分裂迷你史莱姆
-  | 'vampiric';    // 🩸 噬魂汲取：攻击或未受击行军汲取生命
+  | 'vampiric'     // 🩸 噬魂汲取：攻击或未受击行军汲取生命
+  // v7.2
+  | 'iron_hide'    // 🪨 玄铁硬甲：非暴击伤害 -30%
+  | 'warded'       // 🔰 元素结界：免疫冰冻
+  | 'phalanx'      // 🏛️ 统御方阵：相邻友军受到伤害 -20%
+  | 'mana_drain';  // 🌀 噬魔触须：每被命中一次，法师失去 2 点奥义魔力
 
 export interface MonsterEntity {
   id: string;
@@ -687,6 +692,8 @@ export interface CombatRunState {
   pendingRelicChoices?: RunRelicId[][];
   /** v7.2: relic_second_wind already fired this run */
   secondWindUsed?: boolean;
+  /** v7.2: endless run that skipped ahead starts on this floor (floors below it pay no gold) */
+  endlessStartFloor?: number;
   lastDamageCause?: 'ranged' | 'breach' | 'boss_slam' | 'frost';
   tacticalStepsLeft?: number;
   damageBreakdown?: Partial<Record<DamageSourceKey, number>>;

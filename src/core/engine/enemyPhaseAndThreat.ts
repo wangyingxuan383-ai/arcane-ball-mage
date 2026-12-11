@@ -358,6 +358,57 @@ export function applyHeroHit(
   }
 }
 
+/**
+ * v7.2: every phase-2 signature cast adds a boss-specific rider. Returns its label, or null.
+ *  - Minotaur 裂地：raises a stone pillar in the player's lanes
+ *  - Dragon 冰封：seals the board with an ice wall and chills next volley (-1 ball)
+ *  - Lich 亡者复苏：raises a skeleton archer from the fallen
+ *  - Golem 重铸：re-forges its arcane shield (absorbs the next hit)
+ *  - Pharaoh 王陵诅咒：curses the next volley (-1 ball); every other cast re-raises its shield
+ */
+export function applyBossPhase2Rider(
+  state: CombatRunState,
+  boss: MonsterEntity,
+  chapter: ChapterConfig,
+): string | null {
+  switch (boss.kind) {
+    case 'boss_minotaur':
+      return spawnBoardPropDeterministic(state, 'stone_pillar', 960 + state.turnsPlayed, 3, 5, true)
+        ? '裂地石柱'
+        : null;
+    case 'boss_dragon':
+      spawnBoardPropDeterministic(state, 'ice_wall', 970 + state.turnsPlayed, 2, 5, true);
+      state.chilledBallPenalty = Math.max(state.chilledBallPenalty ?? 0, 1);
+      return '冰封战场';
+    case 'boss_lich': {
+      if (state.monsters.length >= 9) return null;
+      const raised = createMonsterFromSpec(
+        state,
+        { kind: 'archer', col: boss.col <= 2 ? BOARD.cols - 1 : 0, row: 1, actionCd: 2 },
+        state.wave,
+        chapter,
+        0,
+        false,
+      );
+      if (!raised) return null;
+      raised.isSpawnedMinion = true;
+      state.monsters.push(raised);
+      return '亡者复苏';
+    }
+    case 'boss_golem':
+      if (boss.divineShield) return null;
+      boss.divineShield = true;
+      return '圣盾重铸';
+    case 'boss_pharaoh':
+      // ball curse only: touching the shield mid-phase would desync the threat preview
+      state.chilledBallPenalty = Math.max(state.chilledBallPenalty ?? 0, 1);
+      if (!boss.divineShield && (boss.bossSkillCasts ?? 0) % 2 === 0) boss.divineShield = true;
+      return '王陵诅咒';
+    default:
+      return null;
+  }
+}
+
 export function enterEnemyAttackPhase(state: CombatRunState): boolean {
   setResolvingEnemyAttackPhase(true);
   try {
@@ -773,6 +824,13 @@ function enterEnemyAttackPhaseInner(state: CombatRunState): boolean {
               state.monsters.push(echoed);
               skillLabel = `${skillLabel}·${echo.name}`;
             }
+          }
+
+          // v7.2: phase-2 signature riders — board/ball pressure only (no extra hero damage, so
+          // the threat preview stays exact)
+          if (m.phase2Triggered && m.isBoss) {
+            const rider = applyBossPhase2Rider(state, m, chapter);
+            if (rider) skillLabel = `${skillLabel}·${rider}`;
           }
 
           state.enemyProjectiles.push({

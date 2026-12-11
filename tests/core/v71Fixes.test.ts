@@ -362,7 +362,7 @@ describe('v7.1 audit fixes', () => {
   it('C5: endless curses stack every 5 floors and add capped extra units', () => {
     expect(summarizeEndlessCurses(5).stacks).toBe(0);
     expect(summarizeEndlessCurses(6).stacks).toBe(1);
-    expect(summarizeEndlessCurses(6).hpMult).toBeCloseTo(1.1);
+    expect(summarizeEndlessCurses(6).hpMult).toBeCloseTo(1.12);
     const deep = summarizeEndlessCurses(100);
     expect(deep.stacks).toBe(19);
     expect(deep.extraKinds.length).toBe(3);

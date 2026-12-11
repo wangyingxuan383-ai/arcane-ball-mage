@@ -2,6 +2,8 @@ import {
   type ChapterConfig,
   type ChapterWaveThemeId,
   summarizeEndlessCurses,
+  getEndlessModifierForFloor,
+  getEndlessWaveThemeForFloor,
   MONSTER_META,
   REALM_CONFIGS,
 } from '../catalog';
@@ -1020,8 +1022,9 @@ function buildDynamicWaveBlueprintRaw(
       break;
   }
 
-  if (!isEndless && chapter.waveThemeId && chapter.waveThemeId !== 'none') {
-    applyChapterWaveTheme(specs, chapter.waveThemeId, {
+  const themeId = isEndless ? getEndlessWaveThemeForFloor(wave) : chapter.waveThemeId;
+  if (themeId && themeId !== 'none') {
+    applyChapterWaveTheme(specs, themeId, {
       chId,
       wave,
       sigKind,
@@ -1518,6 +1521,9 @@ export function spawnWave(state: CombatRunState, wave: number, marchDropIn: bool
     state.extraWaveTacticalSteps ?? 0,
   );
   state.waveKillChargeCount = 0;
+  if (state.mode === 'endless_tower') {
+    state.modifierId = getEndlessModifierForFloor(wave);
+  }
   const chapter = getEffectiveChapterConfig(state, wave);
   if (state.mode === 'endless_tower' || state.mode === 'daily_bounty') {
     state.realmId = chapter.realmId;
@@ -1596,10 +1602,17 @@ export function spawnWave(state: CombatRunState, wave: number, marchDropIn: bool
       elite.atk = Math.round(elite.atk * 1.18);
 
       const affixPool: EliteAffixId[] = elite.isHealer
-        ? ['aegis_shield', 'split_brood', 'vampiric']
+        ? ['aegis_shield', 'split_brood', 'vampiric', 'warded', 'phalanx']
         : elite.isMiniBoss
-          ? ['aegis_shield', 'berserk', 'vampiric']
-          : ['aegis_shield', 'berserk', 'split_brood', 'vampiric'];
+          ? ['aegis_shield', 'berserk', 'vampiric', 'iron_hide', 'warded', 'mana_drain']
+          : ['aegis_shield', 'berserk', 'split_brood', 'vampiric', 'iron_hide', 'warded', 'phalanx', 'mana_drain'];
+      // v7.2: the newer affixes join from Ch.4 (and endless floor 8) so early elites stay readable
+      if ((!isEndless && state.chapterId < 4) || (isEndless && wave < 8)) {
+        for (const late of ['iron_hide', 'warded', 'phalanx', 'mana_drain'] as EliteAffixId[]) {
+          const i = affixPool.indexOf(late);
+          if (i !== -1) affixPool.splice(i, 1);
+        }
+      }
 
       const canDoubleAffix = (!isEndless && state.chapterId >= 5) || wave >= 12;
       const affixCount = canDoubleAffix ? 1 + (pureHash(state.seed, wave, 71) % 2) : 1;

@@ -72,6 +72,8 @@ export function applyFreezeToMonster(
   resistAttributionSource: DamageSourceKey = 'ice',
 ): boolean {
   if (target.hp <= 0) return false;
+  // v7.2: elite affix 'warded' is immune to freezing
+  if (target.affixes?.includes('warded')) return false;
   if (target.frostArmorActive && !bypassFrostArmor) {
     target.frostArmorActive = false;
     return false;
@@ -1087,11 +1089,25 @@ export function damageMonster(
   const iceControlAuraMult =
     (monster.frozenTurns > 0 || isBreakBonus) && iceTier >= 2 ? (iceTier >= 3 ? 1.3 : 1.18) : 1;
 
+  // v7.2 elite affixes: iron hide (non-crit -30%), phalanx aura (allies next to a phalanx elite -20%)
+  const ironHideMult =
+    monster.affixes?.includes('iron_hide') && !opts.isCrit && !opts.isFlankCrit && !opts.fromUltimate ? 0.7 : 1;
+  const phalanxMult = state.monsters.some(
+    (m) => m !== monster && m.hp > 0 && m.affixes?.includes('phalanx') && isWithinTileRadius(m, monster, 1),
+  )
+    ? 0.8
+    : 1;
+  if (monster.affixes?.includes('mana_drain') && !opts.fromUltimate && state.manaCharge > 0) {
+    state.manaCharge = Math.max(0, state.manaCharge - 2);
+  }
+
   const damage = Math.max(
     1,
     Math.round(
       rawDamage *
         bossMult *
+        ironHideMult *
+        phalanxMult *
         petTargetMult *
         computeRunRelicTargetMult(state, monster) *
         // v7.1: target-side vulnerability/aura multipliers still multiply, but as a group they are

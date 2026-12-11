@@ -1832,7 +1832,8 @@ export function endlessFloorGold(floor: number): number {
 export function computeEndlessTowerRewards(
   prevBest: number,
   clearedFloors: number,
-  run: Pick<CombatRunState, 'goldCollected' | 'gemsCollected' | 'crystalsCollected'>,
+  run: Pick<CombatRunState, 'goldCollected' | 'gemsCollected' | 'crystalsCollected'> &
+    Partial<Pick<CombatRunState, 'endlessStartFloor'>>,
 ): {
   bonusGold: number;
   bonusGems: number;
@@ -1846,7 +1847,9 @@ export function computeEndlessTowerRewards(
   const best = Math.max(0, Math.floor(Number.isFinite(prevBest) ? prevBest : 0));
   const cleared = Math.max(0, Math.floor(clearedFloors));
   let bonusGold = 0;
-  for (let f = 1; f <= cleared; f++) bonusGold += endlessFloorGold(f);
+  // v7.2: a skip-ahead run only pays floor gold for floors it actually fought
+  const firstPaidFloor = Math.max(1, Math.floor(finiteOrZero(run.endlessStartFloor) || 1));
+  for (let f = firstPaidFloor; f <= cleared; f++) bonusGold += endlessFloorGold(f);
   const newRecordFloors = Math.max(0, cleared - best);
   const bonusGems = Math.max(0, Math.floor(cleared / 3) * 10 - Math.floor(best / 3) * 10);
   const bonusCrystals = Math.max(0, Math.floor(cleared / 5) * 2 - Math.floor(best / 5) * 2);

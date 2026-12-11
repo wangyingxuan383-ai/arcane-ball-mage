@@ -1461,7 +1461,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
     });
   }
 
-  for (const affixId of ['aegis_shield', 'berserk', 'split_brood', 'vampiric'] as EliteAffixId[]) {
+  for (const affixId of Object.keys(ELITE_AFFIX_META) as EliteAffixId[]) {
     const af = ELITE_AFFIX_META[affixId];
     entries.push({
       id: `affix:${affixId}`,
@@ -1545,7 +1545,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
     id: 'rule:endless_curse',
     category: 'rules',
     title: '无尽魔塔·递进诅咒',
-    subtitle: `每通过 ${ENDLESS_CURSE_FLOOR_INTERVAL} 层叠加一层诅咒，五种诅咒循环叠加`,
+    subtitle: `每通过 ${ENDLESS_CURSE_FLOOR_INTERVAL} 层叠加一层诅咒，八种诅咒循环叠加`,
     rarityTier: 'epic',
     icon: '☠️',
     tags: ['无尽魔塔', '递进难度'],

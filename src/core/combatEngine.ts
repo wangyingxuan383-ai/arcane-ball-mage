@@ -40,6 +40,7 @@ import {
   MAX_SHIELD_RATIO,
   VICTORY_CEREMONY_MS,
   computeXpToNext,
+  offerRunRelicChoice,
   deriveInitialRunLoadout,
   enterBossDeathClimax,
   getSetCount,
@@ -129,6 +130,43 @@ export function performTacticalStep(state: CombatRunState, dir: -1 | 1): boolean
     });
   }
   return true;
+}
+
+/** v7.2: highest floor an endless run may skip ahead to (best record − 5, never below 1). */
+export function getEndlessSkipStartFloor(bestFloor: number): number {
+  return Math.max(1, Math.floor(Number.isFinite(bestFloor) ? bestFloor : 0) - 5);
+}
+
+/**
+ * v7.2: start a fresh endless run on `floor` instead of floor 1. Catch-up: the run levels to
+ * ⌊floor×0.8⌋ with that many chained skill picks, plus ⌊floor/5⌋ relic 1-of-3 offers.
+ */
+export function applyEndlessStartFloor(state: CombatRunState, floor: number): void {
+  const start = Math.floor(floor);
+  if (state.mode !== 'endless_tower' || start <= 1 || state.wave !== 1) return;
+  state.endlessStartFloor = start;
+  state.monsters = [];
+  state.props = [];
+  state.enemyProjectiles = [];
+  state.wave = start;
+  spawnWave(state, start, false);
+  const targetLevel = Math.max(1, Math.floor(start * 0.8));
+  const levels = targetLevel - state.level;
+  if (levels > 0) {
+    state.level = targetLevel;
+    state.xp = 0;
+    state.xpToNext = computeXpToNext(targetLevel);
+    state.pendingLevelUps += levels;
+  }
+  for (let i = 0; i < Math.floor(start / 5); i += 1) {
+    offerRunRelicChoice(state, 1301 + i * 17, false);
+  }
+  if (state.pendingLevelUps > 0) {
+    state.skillChoices = rollSkillChoices(state);
+    state.phase = 'skill_picker';
+    state.phaseElapsedMs = 0;
+    state.phaseDurationMs = 0;
+  }
 }
 
 export function createCombatRun(

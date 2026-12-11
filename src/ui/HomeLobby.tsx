@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { getEndlessSkipStartFloor } from '../core/combatEngine';
 import { soundDirector } from '../audio/SoundDirector';
 import {
   CHAPTER_CONFIGS,
@@ -126,6 +127,8 @@ export const HomeLobby: React.FC = () => {
   const skipPrologueToChapter2 = useGameStore((s) => s.skipPrologueToChapter2);
   const startBattle = useGameStore((s) => s.startBattle);
   const startEndlessTower = useGameStore((s) => s.startEndlessTower);
+  // v7.2: endless skip-ahead (best − 5) toggle
+  const [endlessSkipOn, setEndlessSkipOn] = React.useState(false);
   const startDailyBountyBattle = useGameStore((s) => s.startDailyBountyBattle);
   const resumeSavedBattle = useGameStore((s) => s.resumeSavedBattle);
   const claimWaveMilestoneChest = useGameStore((s) => s.claimWaveMilestoneChest);
@@ -264,6 +267,7 @@ export const HomeLobby: React.FC = () => {
   const isPatrolReady = isPatrolUnlocked(save);
   const isBountyReady = isDailyBountyUnlocked(save);
   const isEndlessReady = isEndlessTowerUnlocked(save);
+  const endlessSkipFloor = getEndlessSkipStartFloor(save.endlessBestWave ?? 0);
   const isPetsReady = isPetsUnlocked(save);
 
   const effectiveTab =
@@ -1349,18 +1353,32 @@ export const HomeLobby: React.FC = () => {
               {isBountyReady || isEndlessReady ? (
                 <div className="grid w-full max-w-[360px] grid-cols-2 gap-1.5">
                   {isEndlessReady ? (
+                    <div className="flex flex-col gap-0.5">
                     <JuicyButton
                       data-testid="btn-start-endless"
                       variant="purple"
                       size="sm"
-                      onClick={startEndlessTower}
+                      onClick={() => startEndlessTower(endlessSkipOn ? endlessSkipFloor : undefined)}
                       className="min-h-[44px] w-full"
                       faceClassName="px-2 py-1.5 whitespace-nowrap"
                       labelClassName="gap-1 text-xs whitespace-nowrap"
                     >
                       <span className="sc-emoji">🗼</span>
-                      <span>无尽塔 · {save.endlessBestWave}层</span>
+                      <span>
+                        无尽塔 · {endlessSkipOn ? `从${endlessSkipFloor}层` : `${save.endlessBestWave}层`}
+                      </span>
                     </JuicyButton>
+                      {endlessSkipFloor > 1 && (
+                        <button
+                          type="button"
+                          data-testid="btn-endless-skip-toggle"
+                          onClick={() => setEndlessSkipOn((v) => !v)}
+                          className="sc-pill-stroke cursor-pointer rounded-full bg-black/40 px-2 py-0.5 text-[10.5px] text-violet-200"
+                        >
+                          {endlessSkipOn ? `☑ 从第 ${endlessSkipFloor} 层开始` : `☐ 从第 ${endlessSkipFloor} 层开始`}
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     <JuicyButton
                       data-testid="btn-start-endless"

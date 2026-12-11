@@ -1153,6 +1153,30 @@ export const ELITE_AFFIX_META: Record<
     chip: '吸血回复',
     desc: '命中法师或未受击推进时恢复自身 12% 最大生命，持续灼烧可有效压制回血',
   },
+  iron_hide: {
+    name: '玄铁硬甲',
+    icon: '🪨',
+    chip: '非暴击减伤',
+    desc: '非暴击伤害降低 30%；暴击、侧背暴击与法师奥义不受影响，适合用折返背刺或高暴击流派破甲',
+  },
+  warded: {
+    name: '元素结界',
+    icon: '🔰',
+    chip: '免疫冰冻',
+    desc: '无法被冰冻；改用灼烧、雷电或直接爆发伤害解决它',
+  },
+  phalanx: {
+    name: '统御方阵',
+    icon: '🏛️',
+    chip: '邻近减伤',
+    desc: '相邻（含斜角）友军受到的伤害降低 20%，应优先击杀方阵核心再清理周围',
+  },
+  mana_drain: {
+    name: '噬魔触须',
+    icon: '🌀',
+    chip: '命中吸魔',
+    desc: '每被弹珠命中一次，法师失去 2 点奥义魔力；用少量高伤命中或范围伤害快速解决',
+  },
 };
 
 export interface RunRelicMetaDef {

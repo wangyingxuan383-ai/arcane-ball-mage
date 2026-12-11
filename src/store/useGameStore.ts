@@ -14,6 +14,8 @@ import {
   createCombatRun,
   createDailyBountyCombatRun,
   performTacticalStep,
+  applyEndlessStartFloor,
+  getEndlessSkipStartFloor,
 } from '../core/combatEngine';
 import {
   type BoardPropKind,
@@ -364,7 +366,8 @@ export interface GameStoreState {
     scrollsGranted: number;
   };
   startBattle: (chapterId?: number) => void;
-  startEndlessTower: () => void;
+  /** v7.2: optional skip-ahead start floor (clamped to best record − 5) */
+  startEndlessTower: (startFloor?: number) => void;
   startDailyBountyBattle: (tier: DailyBountyTier) => {
     ok: boolean;
     costGems: number;
@@ -708,7 +711,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
     },
 
-    startEndlessTower: () => {
+    startEndlessTower: (startFloor?: number) => {
       const { save, activeRun, autoSavedRun, runInstanceId, settledRunInstanceId } = get();
       // v7.1: progression gate enforced in the store, not only in the lobby UI
       if ((save.unlockedChapter ?? 1) < UNLOCK_CHAPTER.endlessTower) return;
@@ -725,6 +728,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       flushPendingSave();
 
       const freshRun = createCombatRun(0, nextSave, 'endless_tower');
+      if (typeof startFloor === 'number' && startFloor > 1) {
+        applyEndlessStartFloor(
+          freshRun,
+          Math.min(Math.floor(startFloor), getEndlessSkipStartFloor(nextSave.endlessBestWave ?? 0)),
+        );
+      }
       soundDirector.unlock();
       playBattleMusicForRun(freshRun);
       persistAutoSavedRun(freshRun);

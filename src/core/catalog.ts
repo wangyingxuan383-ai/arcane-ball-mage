@@ -370,7 +370,7 @@ export const REALM_BOSS_ECHO_META: Readonly<
  * campaign. Floors 1–5: none; 6–10: 1; 11–15: 2; …
  */
 export interface EndlessCurseDef {
-  id: 'bone_rot' | 'fury' | 'shadow' | 'litany' | 'iron_veil';
+  id: 'bone_rot' | 'fury' | 'shadow' | 'litany' | 'iron_veil' | 'frostbite' | 'blood_moon' | 'hex';
   name: string;
   icon: string;
   desc: string;
@@ -380,12 +380,46 @@ export interface EndlessCurseDef {
 }
 
 export const ENDLESS_CURSE_CYCLE: readonly EndlessCurseDef[] = [
-  { id: 'bone_rot', name: '蚀骨', icon: '🦴', desc: '敌人生命 +10%', hpAdd: 0.1 },
+  { id: 'bone_rot', name: '蚀骨', icon: '🦴', desc: '敌人生命 +12%', hpAdd: 0.12 },
   { id: 'fury', name: '狂怒', icon: '😡', desc: '敌人攻击 +8%', atkAdd: 0.08 },
   { id: 'shadow', name: '迅影', icon: '🗡️', desc: '每层额外出现 1 名虚空刺客', extraKind: 'void_assassin' },
   { id: 'litany', name: '祝祷', icon: '🕯️', desc: '每层额外出现 1 名萨满祭司', extraKind: 'shaman' },
-  { id: 'iron_veil', name: '铁幕', icon: '🛡️', desc: '敌人生命 +10%', hpAdd: 0.1 },
+  // v7.2: iron_veil no longer duplicates bone_rot; 3 new curses (8-curse cycle)
+  { id: 'iron_veil', name: '铁幕', icon: '🛡️', desc: '每层额外出现 1 名石像鬼魔卫', extraKind: 'gargoyle' },
+  { id: 'frostbite', name: '霜噬', icon: '🥶', desc: '每层额外出现 1 名冰霜女巫', extraKind: 'frost_witch' },
+  { id: 'blood_moon', name: '血月', icon: '🌕', desc: '敌人生命 +8%、攻击 +5%', hpAdd: 0.08, atkAdd: 0.05 },
+  { id: 'hex', name: '邪咒', icon: '🧿', desc: '每层额外出现 1 名暗影死灵师', extraKind: 'necromancer' },
 ];
+
+/** v7.2: endless floors rotate the sky modifier every 5 floors (was fixed to 雷磁超载). */
+export const ENDLESS_MODIFIER_ROTATION: readonly ChapterModifierId[] = [
+  'storm_magnet',
+  'lava_ember',
+  'frost_vein',
+  'prism_labyrinth',
+  'shield_fortress',
+  'treasure_trove',
+];
+
+export function getEndlessModifierForFloor(floor: number): ChapterModifierId {
+  const block = Math.floor((Math.max(1, Math.floor(floor)) - 1) / 5);
+  return ENDLESS_MODIFIER_ROTATION[block % ENDLESS_MODIFIER_ROTATION.length]!;
+}
+
+/** v7.2: endless formation themes from floor 6 on, changing every 5 floors. */
+const ENDLESS_THEME_ROTATION: readonly ChapterWaveThemeId[] = [
+  'iron_phalanx',
+  'sniper_nest',
+  'swarm_tide',
+  'shadow_raid',
+  'ritual_choir',
+];
+
+export function getEndlessWaveThemeForFloor(floor: number): ChapterWaveThemeId {
+  const block = Math.floor((Math.max(1, Math.floor(floor)) - 1) / 5);
+  if (block === 0) return 'none';
+  return ENDLESS_THEME_ROTATION[(block - 1) % ENDLESS_THEME_ROTATION.length]!;
+}
 
 export const ENDLESS_CURSE_FLOOR_INTERVAL = 5;
 export const ENDLESS_MAX_CURSE_EXTRA_UNITS = 3;
