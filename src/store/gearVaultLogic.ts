@@ -1259,7 +1259,8 @@ export function convertGearSetState(
   };
 }
 
-export type RelicAscendMode = 'auto' | 'relic_merge' | 'normal_fodder';
+/** `relic_merge_locked`: 3-in-1 that may also consume LOCKED duplicates of the same S-Relic (player-confirmed). */
+export type RelicAscendMode = 'auto' | 'relic_merge' | 'relic_merge_locked' | 'normal_fodder';
 
 export interface RelicAscendPreview {
   eligible: boolean;
@@ -1275,6 +1276,10 @@ export interface RelicAscendPreview {
   availableRelicFodders: GearItemData[];
   availableCores: number;
   relicMergeReason?: string;
+  /** v7.1: locked duplicates (same relicId) that could be used after confirmation */
+  lockedDuplicateCount: number;
+  /** v7.1: true when the 3-in-1 is only blocked by locks on same-name duplicates */
+  canRelicMergeWithLocked: boolean;
   // Route B: Double Normal Fodder (1 self + 4 same-slot same-tier unlocked normal pieces) + Materials
   canNormalFodder: boolean;
   normalFodderGoldCost: number;
@@ -1287,6 +1292,7 @@ export interface RelicAscendPreview {
 export function getRelicAscendPreview(
   save: PersistentSave,
   target: FlexibleGearTarget,
+  opts: { includeLockedDuplicates?: boolean } = {},
 ): RelicAscendPreview | null {
   const resolved = resolveGearTarget(save, target);
   if (!resolved) return null;
@@ -1308,12 +1314,14 @@ export function getRelicAscendPreview(
       (it) =>
         it.uid !== piece.uid &&
         it.uid !== pendingReforgeUid &&
-        !it.locked &&
+        (!it.locked || (opts.includeLockedDuplicates === true && it.relicId === piece.relicId)) &&
         Boolean(it.relicId) &&
         it.slot === slot &&
         it.tier === fromTier,
     )
     .sort((a, b) => {
+      // locked duplicates are only consumed after unlocked ones
+      if (Boolean(a.locked) !== Boolean(b.locked)) return a.locked ? 1 : -1;
       const aSameRelic = a.relicId === piece.relicId ? 0 : 1;
       const bSameRelic = b.relicId === piece.relicId ? 0 : 1;
       if (aSameRelic !== bSameRelic) return aSameRelic - bSameRelic;
@@ -1387,10 +1395,27 @@ export function getRelicAscendPreview(
     normalFodderReason = `材料不足（需 ${normalFodderGoldCost} 金币 + ${normalFodderCrystalCost} 晶石）`;
   }
 
+  const lockedDuplicateCount = save.inventory.filter(
+    (it) =>
+      it.uid !== piece.uid &&
+      it.uid !== pendingReforgeUid &&
+      it.locked &&
+      it.relicId === piece.relicId &&
+      it.tier === fromTier,
+  ).length;
+  const canRelicMergeWithLocked =
+    !relicMergeReason ||
+    (!opts.includeLockedDuplicates &&
+      lockedDuplicateCount > 0 &&
+      !isBlockedByReforge &&
+      Boolean(getRelicAscendPreview(save, target, { includeLockedDuplicates: true })?.canRelicMerge));
+
   return {
     eligible: true,
     fromTier,
     toTier,
+    lockedDuplicateCount,
+    canRelicMergeWithLocked,
     canRelicMerge: !relicMergeReason,
     relicMergeGoldCost,
     relicMergeCrystalCost,
@@ -1450,13 +1475,15 @@ export function ascendRelicGearState(
     return fail('仅史诗阶(T3)或传说阶(T4)传世神装可升阶');
   }
 
-  const preview = getRelicAscendPreview(save, target);
+  const preview = getRelicAscendPreview(save, target, {
+    includeLockedDuplicates: mode === 'relic_merge_locked',
+  });
   if (!preview) {
     return fail('当前神装无法升阶');
   }
 
   let chosenMode: 'relic_merge' | 'normal_fodder' | null = null;
-  if (mode === 'relic_merge') {
+  if (mode === 'relic_merge' || mode === 'relic_merge_locked') {
     if (!preview.canRelicMerge) {
       return fail(preview.relicMergeReason ?? '神装三合一材料不足');
     }

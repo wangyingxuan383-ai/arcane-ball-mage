@@ -15,7 +15,11 @@ import {
   computeBossBoulderDamage,
 } from '../../src/core/engine/enemyPhaseAndThreat';
 import { rollSkillChoices } from '../../src/core/engine/ultimatesAndProgression';
-import { insertGearDropIntoInventory } from '../../src/store/gearVaultLogic';
+import {
+  ascendRelicGearState,
+  getRelicAscendPreview,
+  insertGearDropIntoInventory,
+} from '../../src/store/gearVaultLogic';
 import {
   computeBattleSettlement,
   performSummonPull,
@@ -263,5 +267,33 @@ describe('v7.1 audit fixes', () => {
     }
     // v7.0 had 390 distinct layouts out of ~1040 waves
     expect(all.size).toBeGreaterThan(total * 0.5);
+  });
+
+  it('A14: S-Relic 3-in-1 can consume locked same-name duplicates only with explicit mode', () => {
+    const save = createStarterSave();
+    save.unlockedChapter = 10;
+    save.gold = 1_000_000;
+    save.crystals = 1_000_000;
+    save.relicAscendCores = 0;
+    const mk = (uid: string, locked: boolean) => ({
+      uid,
+      slot: 'staff' as const,
+      tier: 3 as const,
+      level: 5,
+      relicId: 'relic_staff_eternal' as const,
+      ...(locked ? { locked: true } : {}),
+    });
+    save.inventory = [mk('main', false), mk('dup1', true), mk('dup2', true)];
+    const target = { location: 'bag' as const, uid: 'main' };
+    const preview = getRelicAscendPreview(save, target)!;
+    expect(preview.canRelicMerge).toBe(false);
+    expect(preview.lockedDuplicateCount).toBe(2);
+    expect(preview.canRelicMergeWithLocked).toBe(true);
+    expect(ascendRelicGearState(save, target, 'relic_merge').ok).toBe(false);
+    expect(ascendRelicGearState(save, target, 'auto').ok).toBe(false);
+    const res = ascendRelicGearState(save, target, 'relic_merge_locked');
+    expect(res.ok).toBe(true);
+    expect(res.updated?.tier).toBe(4);
+    expect(res.nextSave.inventory.map((it) => it.uid)).toEqual([res.updated!.uid]);
   });
 });

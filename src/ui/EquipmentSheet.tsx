@@ -196,6 +196,16 @@ const GearSetAndAffixFurnace: React.FC<GearSetAndAffixFurnaceProps> = ({
   onTargetedMerge,
 }) => {
   const canForgeAffixes = item.tier >= 2 || Boolean(item.relicId);
+  // v7.1: two-tap confirmation before a 3-in-1 consumes locked same-name duplicates
+  const [lockedMergeArmed, setLockedMergeArmed] = useState(false);
+  useEffect(() => {
+    setLockedMergeArmed(false);
+  }, [item.uid]);
+  const needsLockedConfirm = Boolean(
+    relicAscendPreview &&
+      !relicAscendPreview.canRelicMerge &&
+      relicAscendPreview.canRelicMergeWithLocked,
+  );
   const richItem = useMemo(
     () => (canForgeAffixes ? enrichGearItemIfNeeded(item) : item),
     [canForgeAffixes, item],
@@ -280,17 +290,40 @@ const GearSetAndAffixFurnace: React.FC<GearSetAndAffixFurnaceProps> = ({
             {/* Route A: S-Relic 3-in-1 (Ascend Core substitutes 1:1) */}
             <JuicyButton
               data-testid="btn-ascend-relic-merge"
-              variant={relicAscendPreview.canRelicMerge ? 'gold' : 'slate'}
+              variant={
+                relicAscendPreview.canRelicMerge
+                  ? 'gold'
+                  : needsLockedConfirm
+                    ? 'purple'
+                    : 'slate'
+              }
               size="sm"
               disabled={hasActiveReforgePreview}
-              onClick={() => onAscendRelic('relic_merge')}
+              onClick={() => {
+                if (!needsLockedConfirm) {
+                  onAscendRelic('relic_merge');
+                  return;
+                }
+                if (!lockedMergeArmed) {
+                  setLockedMergeArmed(true);
+                  return;
+                }
+                setLockedMergeArmed(false);
+                onAscendRelic('relic_merge_locked');
+              }}
               className="min-h-[48px] w-full"
               faceClassName="px-1.5 py-1"
               labelClassName="flex-col gap-0.5 text-[10.5px] leading-tight text-center"
             >
               <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
                 <span className="sc-emoji text-xs">👑</span>
-                <span>神装3合1 (神石可替)</span>
+                <span>
+                  {needsLockedConfirm
+                    ? lockedMergeArmed
+                      ? '再点确认：用锁定神装'
+                      : `用锁定同名神装(${relicAscendPreview.lockedDuplicateCount})`
+                    : '神装3合1 (神石可替)'}
+                </span>
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-1.5 py-0.5 text-[9.5px]">
                 <CoinIcon size={10} />
