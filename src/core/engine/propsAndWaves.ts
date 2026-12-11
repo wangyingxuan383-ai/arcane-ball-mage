@@ -467,7 +467,63 @@ function buildDailyBountyWaveBlueprint(
   }
 }
 
+/** Small deterministic integer hash (no RNG state consumed — keeps runs reproducible). */
+function waveHash(a: number, b: number): number {
+  let h = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul((b | 0) + 0x7f4a7c15, 0x85ebca6b)) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x2c1b3c6d) >>> 0;
+  h ^= h >>> 12;
+  return h >>> 0;
+}
+
+const FORMATION_COUNT = 24;
+const formationOrderCache = new Map<number, number[]>();
+
+/**
+ * v7.1: each chapter walks its own seeded permutation of the 24 formations, so waves inside a
+ * chapter never repeat a formation and chapters c / c+8 no longer share identical wave lists.
+ */
+function getChapterFormation(chId: number, realmId: number, wave: number): number {
+  const key = chId * 16 + realmId;
+  let order = formationOrderCache.get(key);
+  if (!order) {
+    order = Array.from({ length: FORMATION_COUNT }, (_, i) => i);
+    for (let i = order.length - 1; i > 0; i -= 1) {
+      const j = waveHash(key, i) % (i + 1);
+      const tmp = order[i]!;
+      order[i] = order[j]!;
+      order[j] = tmp;
+    }
+    formationOrderCache.set(key, order);
+  }
+  return order[(wave - 1 + FORMATION_COUNT) % FORMATION_COUNT]!;
+}
+
 export function buildDynamicWaveBlueprint(
+  state: CombatRunState,
+  wave: number,
+  chapter: ChapterConfig,
+): WaveSpawnSpec[] {
+  const specs = buildDynamicWaveBlueprintRaw(state, wave, chapter);
+  if (state.mode === 'daily_bounty') return specs;
+  // v7.1: chapter+wave seeded left/right mirror so the fixed opener / mini-boss / pre-boss layouts
+  // don't always sit on the same side (bosses stay centred: 2-wide at col 2 mirrors onto itself)
+  const chKey = state.mode === 'endless_tower' ? 1000 + wave : state.chapterId;
+  let out = specs;
+  // Fixed opener / pre-boss waves (all 1-wide units): chapter-seeded column rotation
+  const isFixedLayoutWave =
+    state.mode === 'campaign' && (wave === 1 || wave === 2 || wave === state.maxWaves - 1);
+  if (isFixedLayoutWave && out.every((sp) => (sp.gridW ?? 1) === 1)) {
+    const shift = waveHash(chKey * 17 + 3, wave) % BOARD.cols;
+    if (shift !== 0) {
+      out = out.map((sp) => ({ ...sp, col: (sp.col + shift) % BOARD.cols }));
+    }
+  }
+  if ((waveHash(chKey * 31 + 7, wave) & 1) === 0) return out;
+  return out.map((sp) => ({ ...sp, col: BOARD.cols - sp.col - (sp.gridW ?? 1) }));
+}
+
+function buildDynamicWaveBlueprintRaw(
   state: CombatRunState,
   wave: number,
   chapter: ChapterConfig,
@@ -624,7 +680,7 @@ export function buildDynamicWaveBlueprint(
         ? 'blood_cultist'
         : 'shaman';
 
-  const pattern = (wave * 5 + chId * 3 + chapter.realmId) % 24;
+  const pattern = getChapterFormation(chId, chapter.realmId, wave);
   const specs: WaveSpawnSpec[] = [];
 
   switch (pattern) {

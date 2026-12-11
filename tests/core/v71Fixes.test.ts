@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { getChapterById } from '../../src/core/catalog';
 import { createCombatRun, stepCombatSimulation } from '../../src/core/combatEngine';
+import { buildDynamicWaveBlueprint } from '../../src/core/engine/propsAndWaves';
 import {
   type GearItemData,
   type MonsterEntity,
@@ -240,5 +241,27 @@ describe('v7.1 audit fixes', () => {
       expect(offers).toHaveLength(3);
       expect(offers.some((s) => s.id === 'emergency_heal')).toBe(false);
     }
+  });
+
+  it('C1/C2: campaign waves are varied (no repeats inside a chapter, many distinct layouts)', () => {
+    const all = new Set<string>();
+    let total = 0;
+    for (let c = 2; c <= 100; c += 1) {
+      const run = createCombatRun(c, createStarterSave(), 'campaign', 1);
+      const ch = getChapterById(c);
+      const inChapter = new Set<string>();
+      for (let w = 1; w <= run.maxWaves; w += 1) {
+        const sig = buildDynamicWaveBlueprint(run, w, ch)
+          .map((x) => `${x.kind}@${x.col},${x.row}`)
+          .sort()
+          .join('|');
+        expect(inChapter.has(sig)).toBe(false);
+        inChapter.add(sig);
+        all.add(sig.replace(/boss_[a-z]+/g, 'BOSS'));
+        total += 1;
+      }
+    }
+    // v7.0 had 390 distinct layouts out of ~1040 waves
+    expect(all.size).toBeGreaterThan(total * 0.5);
   });
 });
