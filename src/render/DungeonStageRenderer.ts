@@ -122,6 +122,8 @@ const HUD_CRYSTAL_TARGET: Vec2 = { x: 475, y: VIEW_CROP_Y + 10 };
 interface BallVisualSlot {
   container: Container;
   rope: MeshRope;
+  /** Canvas-renderer fallback: pixi's canvas renderer has no mesh pipe, so the trail is drawn here. */
+  trailGfx: Graphics | null;
   points: Point[];
   head: Graphics;
   spinRad: number;
@@ -378,6 +380,7 @@ export class DungeonStageRenderer {
     reducedScreenShake: false,
   };
   private lowVfxMode = false;
+  private meshRopeSupported = true;
   private inspectCallback: ((entryId: string) => void) | null = null;
 
   // 零分配持久化每帧临时集合（杜绝 60FPS new Set() GC 抖动）
@@ -529,6 +532,7 @@ export class DungeonStageRenderer {
     // 彻底释放已回收到对象池的 MeshRope 与离屏彗星纹理，杜绝多次进出关卡的 WebGL 显存泄漏
     for (const slot of this.freeBallVisualPool) {
       try {
+        if (slot.trailGfx && !slot.rope.destroyed) slot.rope.destroy();
         slot.container.destroy({ children: true });
       } catch {
         // 忽略重复销毁
@@ -622,6 +626,10 @@ export class DungeonStageRenderer {
     }
 
     this.app = app;
+    // pixi 8.2x falls back to a Canvas2D renderer when neither WebGL nor WebGPU is available
+    // (GPU-blocklisted WebViews, headless browsers). It has no mesh pipe: rendering a MeshRope
+    // throws `validateRenderable` and blacks out the stage on the first shot.
+    this.meshRopeSupported = (app.renderer as { name?: string }).name !== 'canvas';
     this.cometTrailTexture = this.buildCometRibbonTexture(28);
     this.cometTrailSlimTexture = this.buildCometRibbonTexture(13);
 
@@ -3250,11 +3258,18 @@ export class DungeonStageRenderer {
 
       const head = new Graphics();
       const container = new Container();
-      container.addChild(rope, head);
+      let trailGfx: Graphics | null = null;
+      if (this.meshRopeSupported) {
+        container.addChild(rope, head);
+      } else {
+        trailGfx = new Graphics();
+        container.addChild(trailGfx, head);
+      }
 
       slot = {
         container,
         rope,
+        trailGfx,
         points,
         head,
         spinRad: Math.random() * Math.PI * 2,
@@ -3590,6 +3605,26 @@ export class DungeonStageRenderer {
     }
   }
 
+  /** Tapered polyline stand-in for the MeshRope comet trail on the Canvas2D renderer. */
+  private drawCanvasFallbackTrail(slot: BallVisualSlot, slim: boolean): void {
+    const g = slot.trailGfx;
+    if (!g) return;
+    g.clear();
+    const pts = slot.points;
+    const color = slot.rope.tint;
+    const baseWidth = slim ? 12 : 22;
+    const n = pts.length;
+    for (let p = 1; p < n; p++) {
+      const a = pts[p - 1];
+      const c = pts[p];
+      if (!a || !c) continue;
+      const t = 1 - p / n;
+      g.moveTo(a.x, a.y)
+        .lineTo(c.x, c.y)
+        .stroke({ width: Math.max(1, baseWidth * t), color, alpha: slot.rope.alpha * t, cap: 'round' });
+    }
+  }
+
   private updateBallsAndMeshRopes(simDtSec: number): void {
     const state = this.state;
     const seenIds = this.scratchAliveBallIds;
@@ -3654,6 +3689,9 @@ export class DungeonStageRenderer {
           if (headPt) {
             headPt.set(b.x, b.y);
           }
+        }
+        if (slot.trailGfx) {
+          this.drawCanvasFallbackTrail(slot, attenuateDensity && isSecondaryBall);
         }
 
         slot.head.position.set(b.x, b.y);
