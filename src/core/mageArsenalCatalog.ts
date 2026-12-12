@@ -3,6 +3,7 @@
 // 魔宠三阶进化、星界祈愿圣坛、12件局内秘术遗物与12座秘术工坊奇遇数据总表
 // ============================================================================
 
+import { SUMMON_CATEGORY_CHAPTERS } from './contracts';
 import type {
   BallKind,
   ChapterModifierId,
@@ -1168,7 +1169,7 @@ export const SUMMON_BANNERS: readonly SummonBannerDef[] = [
     title: '元素大魔导祈愿',
     subtitle: '100% 纯法师与魂晶池 · 每日轮换 1 位★5大魔导 + ★4法师 UP（绝不歪装备/魔宠）',
     badgeText: '🧙 纯法师池',
-    poolSummary: '★5 仅出大魔导(UP占75%) · ★4 仅出史诗法师 · ★3 仅出升星魂晶',
+    poolSummary: '★5 大魔导 · ★4 史诗法师 · ★3 升星魂晶',
     accentHex: '#38bdf8',
     featuredMages: ['frost_archmage', 'shadow_trickster'],
     featuredRelics: [],
@@ -1177,7 +1178,7 @@ export const SUMMON_BANNERS: readonly SummonBannerDef[] = [
   {
     id: 'banner_mixed',
     title: '星界万象混合池',
-    subtitle: '全系万象池 · 10位法师/18件S神装/7大魔宠/12大套装全收录，每日轮换三线 UP！',
+    subtitle: '法师与套装每日轮换 UP，魔宠与 S 神装随章节进度加入。',
     badgeText: '🌌 万象混合',
     poolSummary: '★5 含大魔导+S神装+圣兽契约 · ★4 法师/魔宠/T3套装 · ★3 魂晶/T2套装',
     accentHex: '#ec4899',
@@ -1189,9 +1190,9 @@ export const SUMMON_BANNERS: readonly SummonBannerDef[] = [
   {
     id: 'banner_sanctuary',
     title: '契约魔宠圣坛',
-    subtitle: '7大元素魔宠专精池（★5/★4 75%出魔宠）· 每日轮换 1 位主打魔宠 UP（第6章解锁）',
+    subtitle: '★4、★5 各有 75% 概率抽取魔宠。若该星级尚无可抽魔宠，改为同星级法师。',
     badgeText: '🐾 魔宠专精',
-    poolSummary: '★5 75%圣兽契约(+2级)/25%法师 · ★4 75%魔宠(+1级) · ★3 晶石/魂晶',
+    poolSummary: '★5 圣兽契约(+2级)或法师 · ★4 魔宠(+1级)或法师 · ★3 魂晶与晶石',
     accentHex: '#a855f7',
     featuredMages: ['void_chronomancer', 'storm_warder'],
     featuredRelics: [],
@@ -1202,7 +1203,7 @@ export const SUMMON_BANNERS: readonly SummonBannerDef[] = [
     title: '传世神装锻造池',
     subtitle: '100% 纯神装与12大套装池 · 18件S神装(T3紫阶起步)，每日轮换双神装+双套装 UP！',
     badgeText: '⚔️ 纯神装池',
-    poolSummary: '★5 仅出S神装(UP占75%) · ★4 仅出T3套装 · ★3 仅出T2套装',
+    poolSummary: '★5 S神装 · ★4 T3套装 · ★3 T2套装',
     accentHex: '#f59e0b',
     featuredMages: [],
     featuredRelics: ['relic_staff_eternal', 'relic_robe_astral'],
@@ -1289,15 +1290,17 @@ const PET_DAILY_UP_ROTATION: readonly {
   pets: PetId[];
   mages: MageHeroId[];
   label: string;
+  /** Matches PET_META[pets[0]].unlockChapter for chapter-aware daily UP filtering without circular imports. */
+  unlockChapter: number;
 }[] = [
-  { pets: ['ice_dragon'], mages: ['frost_archmage', 'storm_warder'], label: '今日 UP：极寒冰龙皇 · 寒霜契约' },
-  { pets: ['flame_fox'], mages: ['ember_pyromancer', 'shadow_trickster'], label: '今日 UP：九尾天狐皇 · 烈焰契约' },
-  { pets: ['thunder_owl'], mages: ['void_chronomancer', 'storm_warder'], label: '今日 UP：苍穹雷帝枭 · 雷鸣契约' },
-  { pets: ['gold_slime'], mages: ['frost_archmage', 'shadow_trickster'], label: '今日 UP：黄金丰饶神灵 · 丰饶契约' },
+  { pets: ['ice_dragon'], mages: ['frost_archmage', 'storm_warder'], label: '今日 UP：极寒冰龙皇 · 寒霜契约', unlockChapter: 6 },
+  { pets: ['flame_fox'], mages: ['ember_pyromancer', 'shadow_trickster'], label: '今日 UP：九尾天狐皇 · 烈焰契约', unlockChapter: 9 },
+  { pets: ['thunder_owl'], mages: ['void_chronomancer', 'storm_warder'], label: '今日 UP：苍穹雷帝枭 · 雷鸣契约', unlockChapter: 12 },
+  { pets: ['gold_slime'], mages: ['frost_archmage', 'shadow_trickster'], label: '今日 UP：黄金丰饶神灵 · 丰饶契约', unlockChapter: 16 },
   // v7.2
-  { pets: ['stone_gargoyle'], mages: ['totem_shaman', 'storm_warder'], label: '今日 UP：不朽石像守卫 · 磐石契约' },
-  { pets: ['ember_bat'], mages: ['frost_witch_mage', 'ember_pyromancer'], label: '今日 UP：炎翼血蝠王 · 炎翼契约' },
-  { pets: ['star_slime'], mages: ['tide_siren', 'bone_necromancer'], label: '今日 UP：星渊史莱姆 · 星渊契约' },
+  { pets: ['stone_gargoyle'], mages: ['totem_shaman', 'storm_warder'], label: '今日 UP：不朽石像守卫 · 磐石契约', unlockChapter: 14 },
+  { pets: ['ember_bat'], mages: ['frost_witch_mage', 'ember_pyromancer'], label: '今日 UP：炎翼血蝠王 · 炎翼契约', unlockChapter: 18 },
+  { pets: ['star_slime'], mages: ['tide_siren', 'bone_necromancer'], label: '今日 UP：星渊史莱姆 · 星渊契约', unlockChapter: 24 },
 ];
 
 export function getDayIndexFromKey(dayKey: string): number {
@@ -1322,12 +1325,28 @@ function positiveMod(val: number, len: number): number {
 export function getDailySummonBanner(
   bannerId: SummonBannerId,
   dayKey: string = getLocalDayKey(),
+  unlockedChapter?: number,
 ): SummonBannerDef {
   const base = SUMMON_BANNERS.find((b) => b.id === bannerId) ?? SUMMON_BANNERS[0]!;
   const dayIdx = getDayIndexFromKey(dayKey);
 
+  const eligibleArchmages =
+    typeof unlockedChapter === 'number'
+      ? ARCHMAGE_DAILY_UP_ROTATION.filter(
+          (entry) => (MAGE_HERO_META[entry.mages[0]!]?.unlockChapter ?? 0) <= unlockedChapter,
+        )
+      : ARCHMAGE_DAILY_UP_ROTATION;
+  const archmagePool =
+    eligibleArchmages.length > 0 ? eligibleArchmages : ARCHMAGE_DAILY_UP_ROTATION;
+
+  const eligiblePets =
+    typeof unlockedChapter === 'number'
+      ? PET_DAILY_UP_ROTATION.filter((entry) => entry.unlockChapter <= unlockedChapter)
+      : PET_DAILY_UP_ROTATION;
+  const petPool = eligiblePets.length > 0 ? eligiblePets : PET_DAILY_UP_ROTATION;
+
   if (base.id === 'banner_archmages') {
-    const rot = ARCHMAGE_DAILY_UP_ROTATION[positiveMod(dayIdx, ARCHMAGE_DAILY_UP_ROTATION.length)]!;
+    const rot = archmagePool[positiveMod(dayIdx, archmagePool.length)]!;
     return {
       ...base,
       featuredMages: [...rot.mages],
@@ -1352,7 +1371,7 @@ export function getDailySummonBanner(
   }
 
   if (base.id === 'banner_sanctuary') {
-    const rot = PET_DAILY_UP_ROTATION[positiveMod(dayIdx, PET_DAILY_UP_ROTATION.length)]!;
+    const rot = petPool[positiveMod(dayIdx, petPool.length)]!;
     return {
       ...base,
       featuredMages: [...rot.mages],
@@ -1364,11 +1383,10 @@ export function getDailySummonBanner(
   }
 
   // banner_mixed: rotates 1 ★5 Mage + 1 ★4 Mage + 2 S-Relics + 1 Pet + 2 Sets daily!
-  const mageRot =
-    ARCHMAGE_DAILY_UP_ROTATION[positiveMod(dayIdx + 1, ARCHMAGE_DAILY_UP_ROTATION.length)]!;
+  const mageRot = archmagePool[positiveMod(dayIdx + 1, archmagePool.length)]!;
   const relicRot =
     RELIC_DAILY_UP_ROTATION[positiveMod(dayIdx + 2, RELIC_DAILY_UP_ROTATION.length)]!;
-  const petRot = PET_DAILY_UP_ROTATION[positiveMod(dayIdx + 1, PET_DAILY_UP_ROTATION.length)]!;
+  const petRot = petPool[positiveMod(dayIdx + 1, petPool.length)]!;
   const leadMage = MAGE_HERO_META[mageRot.mages[0]!]?.shortName ?? '大魔导';
   const leadRelic = RELIC_GEAR_META[relicRot.relics[0]!]?.name.replace(/^S·/, '') ?? 'S神装';
   const petLabels: Record<PetId, string> = {
@@ -1381,20 +1399,34 @@ export function getDailySummonBanner(
     star_slime: '星渊',
   };
   const leadPet = petLabels[petRot.pets[0]!] ?? '魔宠';
+  const includePets = unlockedChapter === undefined || unlockedChapter >= SUMMON_CATEGORY_CHAPTERS.pets;
+  const includeRelics = unlockedChapter === undefined || unlockedChapter >= SUMMON_CATEGORY_CHAPTERS.relics;
+  const leads = [leadMage];
+  if (includeRelics) leads.push(leadRelic);
+  if (includePets) leads.push(leadPet);
 
   return {
     ...base,
+    subtitle: includeRelics
+      ? '法师、套装、魔宠与 S 神装每日轮换 UP。法师和魔宠随章节逐步开放。'
+      : `法师与套装可抽。第 ${SUMMON_CATEGORY_CHAPTERS.pets} 章加入魔宠，第 ${SUMMON_CATEGORY_CHAPTERS.relics} 章加入 S 神装。`,
+    poolSummary: includeRelics ? base.poolSummary : includePets
+      ? '★5 大魔导 · ★4 法师/魔宠/T3套装 · ★3 魂晶/T2套装'
+      : '★5 大魔导 · ★4 法师/T3套装 · ★3 魂晶/T2套装',
     featuredMages: [...mageRot.mages],
-    featuredRelics: [...relicRot.relics],
-    featuredPets: [...petRot.pets],
+    featuredRelics: includeRelics ? [...relicRot.relics] : [],
+    featuredPets: includePets ? [...petRot.pets] : [],
     featuredSets: [...relicRot.sets],
-    dailyUpLabel: `今日三线 UP：${leadMage} · ${leadRelic} · ${leadPet}`,
+    dailyUpLabel: `今日 UP · ${leads.join(' · ')}`,
     dailyRotationDayKey: dayKey,
   };
 }
 
-export function getDailySummonBanners(dayKey: string = getLocalDayKey()): SummonBannerDef[] {
-  return SUMMON_BANNERS.map((b) => getDailySummonBanner(b.id, dayKey));
+export function getDailySummonBanners(
+  dayKey: string = getLocalDayKey(),
+  unlockedChapter?: number,
+): SummonBannerDef[] {
+  return SUMMON_BANNERS.map((b) => getDailySummonBanner(b.id, dayKey, unlockedChapter));
 }
 
 export interface EmberShopItemDef {

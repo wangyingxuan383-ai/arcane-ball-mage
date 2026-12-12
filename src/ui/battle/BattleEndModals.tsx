@@ -25,12 +25,11 @@ import {
   CrystalIcon,
   GemIcon,
   NextIcon,
-  RetryIcon,
   Star3DIcon,
   TicketIcon,
 } from '../GameIcons';
 import { JuicyButton } from '../JuicyButton';
-import { DamageBreakdownPanel } from './BattlePauseAndDrawer';
+import { BattleRetryButton, DamageBreakdownPanel } from './BattlePauseAndDrawer';
 
 const CHAPTER_FIRST_CLEAR_UNLOCK_HINTS: Record<number, string> = {
   1: '✨ 新功能解锁：装备金币强化 · 奥术魔戒槽位 · 每日秘宝金箱！',
@@ -107,7 +106,7 @@ export interface BattleEndModalsProps {
     run: CombatRunState,
   ) => SettlementSummary;
   onStartNextChapter: (nextChapterId: number) => void;
-  onRetryBattle: () => void;
+  onRetryBattle: (maxBountyGemCost?: number) => void;
   onReturnToHome: (
     tab?: 'adventure' | 'mages' | 'summon' | 'gear' | 'talents',
   ) => void;
@@ -224,6 +223,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
   const totalVictoryCrystals =
     settlement?.totalCrystalGain ?? (activeRun.crystalsCollected ?? 0);
   const bonusScrolls = settlement?.bonusScrolls ?? 0;
+  const bonusEmbers = settlement?.bonusEmbers ?? 0;
   const mageShardsGained = settlement?.mageShardsGained ?? 0;
   const overflowEmbersGained = settlement?.overflowEmbersGained ?? 0;
   const ascendCoresGained = settlement?.ascendCoresGained ?? 0;
@@ -240,6 +240,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
   const renderSettlementBonusChips = () => {
     if (
       mageShardsGained <= 0 &&
+      bonusEmbers <= 0 &&
       overflowEmbersGained <= 0 &&
       ascendCoresGained <= 0 &&
       bonusScrolls <= 0 &&
@@ -261,6 +262,14 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
             </span>
           </div>
         )}
+        {bonusEmbers > 0 && (
+          <span
+            data-testid="settlement-bounty-embers"
+            className="sc-pill-stroke rounded-full border border-pink-400/60 bg-[#29173e] px-3 py-0.5 text-[11px]"
+          >
+            悬赏奖励 · 星辉余烬 +{bonusEmbers}
+          </span>
+        )}
         {overflowEmbersGained > 0 && (
           <div
             data-testid="settlement-overflow-embers-pill"
@@ -268,7 +277,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
           >
             <span className="sc-emoji">✨</span>
             <span className="sc-pill-stroke text-fuchsia-200">
-              +{overflowEmbersGained} 星界余烬（魂晶满星转化）
+              +{overflowEmbersGained} 星辉余烬（魂晶满星转化）
             </span>
           </div>
         )}
@@ -546,14 +555,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
 
   // Defeat / Endless Tower / Daily Bounty Settlement Screen
   const endlessClearedFloors = Math.max(0, activeRun.wave - 1);
-  const endlessGoldReward =
-    settlement?.totalGoldGain ?? activeRun.goldCollected + endlessClearedFloors * 35;
-  const endlessGemReward =
-    settlement?.totalGemGain ??
-    (activeRun.gemsCollected ?? 0) + Math.floor(endlessClearedFloors / 3) * 10;
-  const endlessCrystalReward =
-    settlement?.totalCrystalGain ??
-    (activeRun.crystalsCollected ?? 0) + Math.floor(endlessClearedFloors / 5) * 2;
+  const floorsPlayed = Math.max(0, activeRun.wave - (activeRun.endlessStartFloor ?? 1));
   const defeatGoldReward = settlement?.totalGoldGain ?? activeRun.goldCollected;
   const defeatCrystalReward =
     settlement?.totalCrystalGain ?? (activeRun.crystalsCollected ?? 0);
@@ -599,10 +601,10 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
 
         {isEndlessMode ? (
           <div className="mb-2.5 flex w-full flex-col gap-2">
-            <div className="flex items-center justify-center gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
+            <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-3 py-2">
               <span className="sc-emoji text-base">🚩</span>
               <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-200">
-                闯至第 {activeRun.wave} 层 · 通关 {endlessClearedFloors} 层
+                闯至第 {activeRun.wave} 层 · 本次通关 {floorsPlayed} 层
               </span>
               {endlessClearedFloors > prevEndlessBestRef.current &&
                 endlessClearedFloors > 0 && (
@@ -616,19 +618,19 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
               <div className="flex items-center justify-center gap-1 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-2 py-2">
                 <CoinIcon size={17} />
                 <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-300">
-                  +{endlessGoldReward}
+                  {settlement ? `+${settlement.totalGoldGain}` : '…'}
                 </span>
               </div>
               <div className="flex items-center justify-center gap-1 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-2 py-2">
                 <GemIcon size={17} />
                 <span className="sc-pill-stroke whitespace-nowrap text-xs text-sky-300">
-                  +{endlessGemReward}
+                  {settlement ? `+${settlement.totalGemGain}` : '…'}
                 </span>
               </div>
               <div className="flex items-center justify-center gap-1 rounded-2xl border-2 border-[#0e1326] bg-[#11172b] px-2 py-2">
                 <CrystalIcon size={17} />
                 <span className="sc-pill-stroke whitespace-nowrap text-xs text-fuchsia-300">
-                  +{endlessCrystalReward}
+                  {settlement ? `+${settlement.totalCrystalGain}` : '…'}
                 </span>
               </div>
             </div>
@@ -704,17 +706,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
           </p>
         </div>
 
-        <JuicyButton
-          data-testid="defeat-retry-btn"
-          variant="green"
-          size="xl"
-          onClick={onRetryBattle}
-          className="mb-2.5 h-[62px] w-full"
-          faceClassName="h-full"
-        >
-          <RetryIcon size={24} />
-          <span>{isDailyBountyMode ? '再次讨伐' : '再来一局'}</span>
-        </JuicyButton>
+        <BattleRetryButton run={activeRun} save={save} onRetry={onRetryBattle} />
 
         <div className="grid w-full grid-cols-2 gap-2">
           <JuicyButton

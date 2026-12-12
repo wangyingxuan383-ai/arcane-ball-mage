@@ -689,11 +689,27 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
                         </span>
                       )}
 
-                      <span className="inline-flex items-center gap-0.5 rounded-full border border-black/70 bg-[#10172d]/90 px-2 py-0.5 text-[10px]">
+                      <span
+                        className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] ${
+                          isRealmFinale
+                            ? 'border-amber-300/90 bg-gradient-to-r from-rose-800/95 via-amber-700/95 to-rose-800/95 shadow'
+                            : isBossMilestone
+                              ? 'border-rose-400/85 bg-gradient-to-r from-purple-900/95 to-rose-800/95 shadow'
+                              : 'border-black/70 bg-[#10172d]/90'
+                        }`}
+                      >
                         {paceParts.emoji && (
                           <span className="sc-emoji text-[10px]">{paceParts.emoji}</span>
                         )}
-                        <span className="sc-pill-stroke text-amber-200">
+                        <span
+                          className={`sc-pill-stroke ${
+                            isRealmFinale
+                              ? 'text-amber-100'
+                              : isBossMilestone
+                                ? 'text-rose-100'
+                                : 'text-amber-200'
+                          }`}
+                        >
                           {paceParts.label}
                         </span>
                       </span>

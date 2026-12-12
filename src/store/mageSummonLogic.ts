@@ -1,5 +1,6 @@
 import {
   ALL_PET_IDS,
+  type DailyBountyDifficultyProfile,
   GEAR_META,
   PET_META,
   TALENT_META,
@@ -104,6 +105,7 @@ export interface SettlementSummary {
   bonusGems: number;
   bonusCrystals: number;
   bonusScrolls?: number;
+  bonusEmbers?: number;
   mageShardsGained?: number;
   targetShardMageId?: MageHeroId;
   overflowEmbersGained?: number;
@@ -617,13 +619,18 @@ function rollMageShardReward(
   };
 }
 
+/** Pull number starts at 1 after the last ★5 in this banner. */
+export function getSummonMythicChance(pullNumber: number): number {
+  if (pullNumber >= HARD_PITY_CAP) return 1;
+  return 0.045 + Math.max(0, pullNumber - 35) * 0.055;
+}
+
 export function rollSingleSummon(
   ctx: SummonMutableContext,
   forceEpicGuarantee: boolean,
 ): SummonRollItem {
   ctx.pity += 1;
-  const mythicChance =
-    ctx.pity >= HARD_PITY_CAP ? 1.0 : ctx.pity >= 36 ? 0.045 + (ctx.pity - 35) * 0.055 : 0.045;
+  const mythicChance = getSummonMythicChance(ctx.pity);
 
   const u = drawCtxRandom(ctx);
   let rarity: 3 | 4 | 5 = 3;
@@ -735,7 +742,11 @@ export function performSummonPull(
     };
   }
 
-  const banner = getDailySummonBanner(bannerId, dayKey ?? getLocalDayKey());
+  const banner = getDailySummonBanner(
+    bannerId,
+    dayKey ?? getLocalDayKey(),
+    save.unlockedChapter ?? 1,
+  );
   const availScrolls = save.wishScrolls ?? 0;
 
   let scrollsSpent = 0;
@@ -1844,18 +1855,18 @@ export function computeEndlessTowerRewards(
   totalCrystals: number;
   newRecordFloors: number;
 } {
-  const best = Math.max(0, Math.floor(Number.isFinite(prevBest) ? prevBest : 0));
-  const cleared = Math.max(0, Math.floor(clearedFloors));
-  let bonusGold = 0;
-  // v7.2: a skip-ahead run only pays floor gold for floors it actually fought
+  const cleared = Math.max(0, Math.floor(finiteOrZero(clearedFloors)));
   const firstPaidFloor = Math.max(1, Math.floor(finiteOrZero(run.endlessStartFloor) || 1));
-  for (let f = firstPaidFloor; f <= cleared; f++) bonusGold += endlessFloorGold(f);
+  const fought = Math.max(0, cleared - firstPaidFloor + 1);
+  const best = Math.max(firstPaidFloor - 1, Math.floor(finiteOrZero(prevBest)));
+  // The per-floor gold curve is linear. Sum only the floors played, even after a high skip.
+  const bonusGold = fought * (endlessFloorGold(firstPaidFloor) + endlessFloorGold(cleared)) / 2;
   const newRecordFloors = Math.max(0, cleared - best);
   const bonusGems = Math.max(0, Math.floor(cleared / 3) * 10 - Math.floor(best / 3) * 10);
   const bonusCrystals = Math.max(0, Math.floor(cleared / 5) * 2 - Math.floor(best / 5) * 2);
   const bonusScrolls = cleared >= 15 && best < 15 ? 1 : 0;
   // in-run gem/crystal drops scale with the share of floors that were new records
-  const newShare = cleared > 0 ? newRecordFloors / cleared : 0;
+  const newShare = fought > 0 ? newRecordFloors / fought : 0;
   const runGems = Math.max(0, finiteOrZero(run.gemsCollected)) * newShare;
   const runCrystals = Math.max(0, finiteOrZero(run.crystalsCollected)) * newShare;
   return {
@@ -1872,6 +1883,24 @@ export function computeEndlessTowerRewards(
 
 function finiteOrZero(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+function getSafeGuaranteedEventGems(
+  run: Partial<Pick<CombatRunState, 'guaranteedEventGems'>>,
+): number {
+  const v = run.guaranteedEventGems;
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
+}
+
+function resolveEndlessBaselineBest(save: PersistentSave, run: CombatRunState): number {
+  // A stale checkpoint cannot make already-paid record milestones eligible again.
+  return Math.max(finiteOrZero(save.endlessBestWave), finiteOrZero(run.endlessBaselineBestWave));
+}
+
+function getEndlessGuaranteedEventGems(run: CombatRunState): number {
+  const startFloor = Math.max(1, Math.floor(finiteOrZero(run.endlessStartFloor) || 1));
+  // Require reaching at least wave 5 AND progressing beyond any skip-ahead starting floor
+  return run.wave >= 5 && run.wave > startFloor ? getSafeGuaranteedEventGems(run) : 0;
 }
 
 export function salvageUnsettledRunIntoSave(
@@ -1901,16 +1930,20 @@ export function salvageUnsettledRunIntoSave(
 
   if (run.mode === 'endless_tower') {
     const clearedFloors = Math.max(0, run.wave - 1);
-    const er = computeEndlessTowerRewards(save.endlessBestWave, clearedFloors, run);
+    const baselineBest = resolveEndlessBaselineBest(save, run);
+    const er = computeEndlessTowerRewards(baselineBest, clearedFloors, run);
+    const guaranteedGems = getEndlessGuaranteedEventGems(run);
     const goldGain = er.totalGold;
-    const gemGain = er.totalGems;
+    const gemGain = er.totalGems + guaranteedGems;
     const crystalGain = er.totalCrystals;
+    const scrollGain = er.bonusScrolls;
     const nextEndlessBest = Math.max(save.endlessBestWave, clearedFloors);
 
     if (
       goldGain === 0 &&
       gemGain === 0 &&
       crystalGain === 0 &&
+      scrollGain === 0 &&
       nextEndlessBest === save.endlessBestWave
     ) {
       return save;
@@ -1921,6 +1954,7 @@ export function salvageUnsettledRunIntoSave(
       gold: save.gold + goldGain,
       gems: save.gems + gemGain,
       crystals: save.crystals + crystalGain,
+      wishScrolls: (save.wishScrolls ?? 0) + scrollGain,
       endlessBestWave: nextEndlessBest,
       discoveredCodexIds: collectDiscoveredIdsFromRun(save, run),
     };
@@ -1948,6 +1982,22 @@ export function salvageUnsettledRunIntoSave(
       [run.chapterId]: nextBest,
     },
     discoveredCodexIds: collectDiscoveredIdsFromRun(save, run),
+  };
+}
+
+export function getBountyClearRewards(
+  rewards: DailyBountyDifficultyProfile['scaledRewards'],
+  firstClear: boolean,
+): DailyBountyDifficultyProfile['scaledRewards'] {
+  if (firstClear) return rewards;
+  const rate = DAILY_BOUNTY_REPEAT_REWARD_RATE;
+  return {
+    gold: Math.round(rewards.gold * rate),
+    crystals: Math.floor(rewards.crystals * rate),
+    astralEmbers: Math.floor(rewards.astralEmbers * rate),
+    mageShards: Math.max(1, Math.floor(rewards.mageShards * rate)),
+    gems: 0,
+    ascendCores: 0,
   };
 }
 
@@ -2009,22 +2059,21 @@ export function computeBattleSettlement(
 
     if (outcome === 'victory') {
       // Repeat clears of a tier already cleared today pay a reduced share (anti gem→ticket→ember loop)
-      const repeatRate = isFirstClearOfTier ? 1 : DAILY_BOUNTY_REPEAT_REWARD_RATE;
+      const rewards = getBountyClearRewards(tierReward, isFirstClearOfTier);
       const shardRes = grantMageShardsWithOverflow(
         baseMages,
         featuredMageId,
-        Math.max(1, Math.floor(tierReward.mageShards * repeatRate)),
+        rewards.mageShards,
       );
       nextMages = shardRes.nextMages;
       mageShardsGained = shardRes.shardsAdded;
       overflowEmbersGained = shardRes.overflowEmbers;
 
-      bonusGold = Math.round(tierReward.gold * repeatRate);
-      bonusCrystals = Math.floor(tierReward.crystals * repeatRate);
-      bonusEmbers = Math.floor(tierReward.astralEmbers * repeatRate);
-      // Gate gem & ascend-core bonus to first daily clear of each tier on the run's dayKey
-      bonusGems = isFirstClearOfTier ? tierReward.gems : 0;
-      ascendCoresGained = isFirstClearOfTier ? tierReward.ascendCores : 0;
+      bonusGold = rewards.gold;
+      bonusCrystals = rewards.crystals;
+      bonusEmbers = rewards.astralEmbers;
+      bonusGems = rewards.gems;
+      ascendCoresGained = rewards.ascendCores;
 
       if (!isCrossMidnightRun && !todayClearedTiers.includes(tier)) {
         nextClearedTiers = [...todayClearedTiers, tier].sort(
@@ -2038,11 +2087,15 @@ export function computeBattleSettlement(
       outcome === 'victory' ? (hpRatio >= 0.65 ? 3 : hpRatio >= 0.35 ? 2 : 1) : 1;
 
     const bountyRunGems = settleBountyRunGems(run, outcome === 'victory');
+    const bountyGuaranteedGems = outcome === 'victory' ? getSafeGuaranteedEventGems(run) : 0;
     const totalGoldGain = Math.max(
       0,
       Math.round((run.goldCollected ?? 0) + bonusGold + bountyRunGems.gold),
     );
-    const totalGemGain = Math.max(0, Math.round(bountyRunGems.gems + bonusGems));
+    const totalGemGain = Math.max(
+      0,
+      Math.round(bountyRunGems.gems + bonusGems + bountyGuaranteedGems),
+    );
     const totalCrystalGain = Math.max(
       0,
       Math.round((run.crystalsCollected ?? 0) + bonusCrystals),
@@ -2078,6 +2131,7 @@ export function computeBattleSettlement(
       bonusGold,
       bonusGems,
       bonusCrystals,
+      bonusEmbers,
       mageShardsGained,
       targetShardMageId: featuredMageId,
       ...(overflowEmbersGained > 0 ? { overflowEmbersGained } : {}),
@@ -2113,11 +2167,13 @@ export function computeBattleSettlement(
   // --------------------------------------------------------------------------
   if (run.mode === 'endless_tower') {
     const clearedFloors = Math.max(0, run.wave - (outcome === 'defeat' ? 1 : 0));
+    const baselineBest = resolveEndlessBaselineBest(save, run);
     const nextEndlessBest = Math.max(save.endlessBestWave, clearedFloors);
-    const er = computeEndlessTowerRewards(save.endlessBestWave, clearedFloors, run);
+    const er = computeEndlessTowerRewards(baselineBest, clearedFloors, run);
+    const guaranteedGems = getEndlessGuaranteedEventGems(run);
     const { bonusGold, bonusGems, bonusCrystals, bonusScrolls } = er;
     const totalGoldGain = er.totalGold;
-    const totalGemGain = er.totalGems;
+    const totalGemGain = er.totalGems + guaranteedGems;
     const totalCrystalGain = er.totalCrystals;
     const earnedStars: 1 | 2 | 3 =
       clearedFloors >= 20 ? 3 : clearedFloors >= 10 ? 2 : 1;
@@ -2281,11 +2337,12 @@ export function computeBattleSettlement(
   }
 
   const chestLoot = settleCampaignChestGems(save, run, outcome === 'victory');
+  const guaranteedEventGems = outcome === 'victory' ? getSafeGuaranteedEventGems(run) : 0;
   const totalGoldGain = Math.max(
     0,
     Math.round(run.goldCollected + bonusGold + repeatDropSmeltGold + chestLoot.gold),
   );
-  const totalGemGain = Math.max(0, Math.round(chestLoot.gems + bonusGems));
+  const totalGemGain = Math.max(0, Math.round(chestLoot.gems + bonusGems + guaranteedEventGems));
   const totalCrystalGain = Math.max(
     0,
     Math.round((run.crystalsCollected ?? 0) + bonusCrystals + repeatDropSmeltCrystals),

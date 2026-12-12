@@ -1,6 +1,7 @@
 import { Preferences } from '@capacitor/preferences';
 import { ALL_PET_IDS, getChapterById } from '../core/catalog';
 import { snapshotTurnCounters } from '../core/engine/engineTypesAndState';
+import { TOTAL_CAMPAIGN_CHAPTERS } from '../core/contracts';
 import type {
   BattleMode,
   CombatRunState,
@@ -27,6 +28,14 @@ import {
 export const AUTOSAVE_RUN_KEY = 'arcane_ball_mage_autosave_run_v1';
 /** v7.1: bumped when the checkpoint layout changes incompatibly; newer-than-known is discarded. */
 export const CHECKPOINT_VERSION = 2;
+export const CHECKPOINT_SAFE_PHASES: ReadonlySet<CombatRunState['phase']> = new Set([
+  'aiming',
+  'skill_picker',
+  'shooting',
+  'hero_catch_move',
+  'enemy_attack',
+  'enemy_march',
+]);
 const CHECKPOINT_CRASH_KEY = 'arcane_ball_mage_checkpoint_crash_v1';
 /** A checkpoint that crashed the battle this many times in a row is discarded on the next load. */
 export const MAX_CHECKPOINT_CRASHES = 2;
@@ -152,18 +161,22 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
     if (
       !parsed ||
       typeof parsed.chapterId !== 'number' ||
+      !Number.isInteger(parsed.chapterId) ||
+      parsed.chapterId < 0 ||
+      parsed.chapterId > TOTAL_CAMPAIGN_CHAPTERS ||
       typeof parsed.wave !== 'number' ||
+      !Number.isSafeInteger(parsed.wave) ||
+      parsed.wave < 1 ||
       typeof parsed.heroHp !== 'number' ||
+      !Number.isFinite(parsed.heroHp) ||
       parsed.heroHp <= 0 ||
       (typeof parsed.checkpointVersion === 'number' &&
         parsed.checkpointVersion > CHECKPOINT_VERSION) ||
       !Array.isArray(parsed.monsters) ||
       !Array.isArray(parsed.ballDeck) ||
       parsed.ballDeck.length === 0 ||
-      parsed.phase === 'victory_ceremony' ||
-      parsed.phase === 'defeat_screen' ||
-      parsed.phase === 'defeat_climax' ||
-      parsed.phase === 'boss_death_climax' ||
+      !parsed.phase ||
+      !CHECKPOINT_SAFE_PHASES.has(parsed.phase) ||
       (parsed.phase === 'skill_picker' &&
         (!Array.isArray(parsed.skillChoices) || parsed.skillChoices.length === 0))
     ) {
@@ -330,6 +343,7 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
           ? parsed.rngState
           : (parsed.seed ?? 1) >>> 0,
       goldCollected: finiteNonNeg(parsed.goldCollected),
+      gemsCollected: finiteNonNeg(parsed.gemsCollected),
       turnsPlayed: finiteNonNeg(parsed.turnsPlayed),
       monstersKilled: finiteNonNeg(parsed.monstersKilled),
       ownedSkills:
@@ -413,7 +427,9 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
       activeSetCounts,
       activeRelicGearIds,
       activeKeystoneIds,
-      runRelics: Array.isArray(parsed.runRelics) ? parsed.runRelics : [],
+      runRelics: Array.isArray(parsed.runRelics)
+        ? parsed.runRelics.filter((id) => ALL_RUN_RELIC_IDS.includes(id))
+        : [],
       freezeChanceBonus:
         typeof parsed.freezeChanceBonus === 'number' && Number.isFinite(parsed.freezeChanceBonus)
           ? parsed.freezeChanceBonus
@@ -451,8 +467,7 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
       activePetId: resolvedActivePetId,
       petLevel: typeof parsed.petLevel === 'number' ? parsed.petLevel : 1,
       petCastCd: typeof parsed.petCastCd === 'number' ? parsed.petCastCd : 2,
-      crystalsCollected:
-        typeof parsed.crystalsCollected === 'number' ? parsed.crystalsCollected : 0,
+      crystalsCollected: finiteNonNeg(parsed.crystalsCollected),
       evadeCharges: typeof parsed.evadeCharges === 'number' ? parsed.evadeCharges : 0,
       overchargeTempLightning: Boolean(parsed.overchargeTempLightning),
       overchargePierceCrit: Boolean(parsed.overchargePierceCrit),
@@ -505,6 +520,27 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
             .map((o) => o.filter((id) => ALL_RUN_RELIC_IDS.includes(id)))
             .filter((o) => o.length > 0)
         : [],
+      endlessStartFloor:
+        typeof parsed.endlessStartFloor === 'number' &&
+        Number.isFinite(parsed.endlessStartFloor) &&
+        parsed.endlessStartFloor >= 1
+          ? Math.floor(parsed.endlessStartFloor)
+          : undefined,
+      endlessBaselineBestWave:
+        typeof parsed.endlessBaselineBestWave === 'number' &&
+        Number.isFinite(parsed.endlessBaselineBestWave)
+          ? Math.max(0, Math.floor(parsed.endlessBaselineBestWave))
+          : undefined,
+      guaranteedEventGems:
+        typeof parsed.guaranteedEventGems === 'number' &&
+        Number.isFinite(parsed.guaranteedEventGems) &&
+        parsed.guaranteedEventGems > 0
+          ? Math.round(parsed.guaranteedEventGems)
+          : undefined,
+      lastArcaneEventToast:
+        typeof parsed.lastArcaneEventToast === 'string' && parsed.lastArcaneEventToast.length > 0
+          ? parsed.lastArcaneEventToast
+          : undefined,
       lastDamageCause: parsed.lastDamageCause,
       tacticalStepsLeft,
       damageBreakdown,
@@ -594,6 +630,23 @@ export function persistAutoSavedRun(run: CombatRunState | null): void {
       dailyBountyId: run.dailyBountyId,
       dailyBountyTier: run.dailyBountyTier,
       dailyBountyDayKey: run.dailyBountyDayKey,
+      endlessStartFloor:
+        typeof run.endlessStartFloor === 'number' &&
+        Number.isFinite(run.endlessStartFloor) &&
+        run.endlessStartFloor >= 1
+          ? Math.floor(run.endlessStartFloor)
+          : undefined,
+      endlessBaselineBestWave:
+        typeof run.endlessBaselineBestWave === 'number' &&
+        Number.isFinite(run.endlessBaselineBestWave)
+          ? Math.max(0, Math.floor(run.endlessBaselineBestWave))
+          : undefined,
+      guaranteedEventGems:
+        typeof run.guaranteedEventGems === 'number' &&
+        Number.isFinite(run.guaranteedEventGems) &&
+        run.guaranteedEventGems > 0
+          ? Math.round(run.guaranteedEventGems)
+          : undefined,
       tacticalStepsLeft:
         typeof run.tacticalStepsLeft === 'number' && Number.isFinite(run.tacticalStepsLeft)
           ? Math.max(0, Math.floor(run.tacticalStepsLeft))

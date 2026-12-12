@@ -83,6 +83,22 @@ html.native-cutout-padded .safe-shell {
   padding-bottom: max(var(--safe-inset-bottom), 16px);
 }
 
+/* Keep all three amounts readable when the action buttons take half the header. */
+.hud-resources > button {
+  padding-inline: 3px;
+  gap: 2px;
+}
+
+@media (max-width: 379px) {
+  .hud-resources > button {
+    flex-direction: column;
+    min-height: 42px;
+    padding-inline: 1px;
+    gap: 0;
+    line-height: 1.2;
+  }
+}
+
 html.native-cutout-padded .safe-modal-overlay {
   padding-top: 10px;
 }
@@ -254,6 +270,19 @@ html.native-cutout-padded .safe-top-offset {
     transform 430ms var(--spring-juicy),
     filter 120ms ease;
   will-change: transform;
+}
+
+/* Compact 44x44px icon button variant for dense mobile headers & battle bars */
+.sc-btn-icon-44 {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.sc-btn-icon-44 > .sc-btn__face {
+  min-width: 44px;
+  min-height: 39px;
+  padding: 4px 6px;
+  gap: 2px;
 }
 
 /* Top Glossy Specular Pill Highlight */
@@ -753,12 +782,12 @@ html.native-cutout-padded .safe-top-offset {
   }
   100% {
     opacity: 1;
-    transform: scale(1);
+    transform: none;
   }
 }
 
 .animate-screen-enter {
-  animation: screen-curtain-enter 220ms var(--ease-out-expo) forwards;
+  animation: screen-curtain-enter 220ms var(--ease-out-expo);
 }
 
 @keyframes chapter-card-pop {

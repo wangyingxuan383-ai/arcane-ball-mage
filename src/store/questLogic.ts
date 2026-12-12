@@ -402,7 +402,8 @@ export function countClaimableProgress(save: PersistentSave, dayKey: string): nu
   for (const w of WEEKLY_QUESTS) if (!q.claimedWeekly.includes(w.id) && (q.weekly[w.metric] ?? 0) >= w.target) n += 1;
   const act = getDailyActivity(q);
   for (const c of ACTIVITY_CHESTS) if (!q.claimedChests.includes(c.at) && act >= c.at) n += 1;
-  for (const a of ACHIEVEMENTS) if (isAchievementClaimable(save, a.id)) n += 1;
+  const claimed = new Set(save.claimedAchievementIds);
+  for (const a of ACHIEVEMENTS) if (!claimed.has(a.id) && a.progress(save) >= a.target) n += 1;
   if (canClaimLogin(save, dayKey)) n += 1;
   return n;
 }

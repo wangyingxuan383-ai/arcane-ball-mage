@@ -40,9 +40,9 @@ export const BattleRelicPickerModal: React.FC<BattleRelicPickerModalProps> = ({
   return (
     <div
       data-testid="modal-relic-picker"
-      className="safe-shell fixed inset-0 z-46 flex flex-col items-center justify-center bg-[#060814]/88 px-4"
+      className="safe-modal-overlay fixed inset-0 z-46 mx-auto flex h-full w-full max-w-[480px] flex-col items-center justify-center bg-[#060814]/88 px-4"
     >
-      <div className="sc-card flex w-full max-w-[388px] flex-col gap-2.5 overflow-hidden p-3.5">
+      <div className="sc-card flex max-h-[min(90dvh,100%)] w-full max-w-[388px] flex-col gap-2.5 overflow-y-auto overscroll-contain p-3.5">
         <div className="text-center">
           <h3 className="sc-title-stroke text-xl text-amber-200">秘宝三选一</h3>
           <p className="sc-pill-stroke mt-0.5 text-[11px] text-slate-300">

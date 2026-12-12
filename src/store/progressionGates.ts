@@ -1,3 +1,4 @@
+import { SUMMON_CATEGORY_CHAPTERS } from '../core/contracts';
 import type {
   DailyBountyTier,
   GearSlotId,
@@ -22,10 +23,10 @@ export const UNLOCK_CHAPTER = {
   slotBracer: 4,
   talents: 5,
   slotBoots: 5,
-  pets: 6,
+  pets: SUMMON_CATEGORY_CHAPTERS.pets,
   dailyBounty: 6,
-  summonSanctuary: 6,
-  summonRelics: 8,
+  summonSanctuary: SUMMON_CATEGORY_CHAPTERS.pets,
+  summonRelics: SUMMON_CATEGORY_CHAPTERS.relics,
   dailyBountyTier3: 8,
   forgeReforge: 10,
   endlessTower: 10,

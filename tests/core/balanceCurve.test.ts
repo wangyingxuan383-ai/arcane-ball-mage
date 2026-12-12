@@ -15,6 +15,12 @@ import {
   resolveArcaneEventChoice,
   stepCombatSimulation,
 } from '../../src/core/combatEngine';
+import { applyFreezeToMonster } from '../../src/core/engine/damageAndMonsters';
+import { enterEnemyMarchPhase } from '../../src/core/engine/enemyPhaseAndThreat';
+import {
+  computeMonsterStats,
+  getCampaignBossMilestoneBoost,
+} from '../../src/core/engine/propsAndWaves';
 import {
   BOARD,
   CHAPTERS_PER_REALM,
@@ -45,6 +51,10 @@ function makeTestMonster(
     name: overrides.name ?? MONSTER_META[overrides.kind].name,
     isBoss: Boolean(overrides.isBoss),
     isMiniBoss: Boolean(overrides.isMiniBoss),
+    isElite: overrides.isElite,
+    breakMax: overrides.breakMax,
+    breakGauge: overrides.breakGauge,
+    bossFreezeResistTurns: overrides.bossFreezeResistTurns,
     col: overrides.col,
     row: overrides.row,
     gridW: overrides.gridW ?? 1,
@@ -482,4 +492,114 @@ describe('v5 Balance Curve, Tier Caps, Ten-Realm Monsters/Props/Workshop & Bot S
       expect(end.rand).toBeLessThan(end.look);
     }, 180_000);
   }
+
+  it('applies 5-chapter (💀守关首领) and 10-chapter (👑终章首领) campaign boss milestone boosts without affecting non-campaign modes', () => {
+    const normal = getCampaignBossMilestoneBoost(39, true);
+    const midBoss = getCampaignBossMilestoneBoost(35, true);
+    const finale = getCampaignBossMilestoneBoost(40, true);
+    const nonCampaign = getCampaignBossMilestoneBoost(40, false);
+
+    expect(normal).toEqual({
+      tier: 'normal',
+      waveHpMult: 1,
+      waveAtkMult: 1,
+      bossHpMult: 1,
+      bossBreakMult: 1,
+    });
+    expect(nonCampaign.tier).toBe('normal');
+    expect(nonCampaign.waveHpMult).toBe(1);
+
+    expect(midBoss.tier).toBe('mid_boss');
+    expect(midBoss.waveHpMult).toBeGreaterThan(1);
+    expect(midBoss.waveAtkMult).toBeGreaterThan(1);
+    expect(midBoss.bossHpMult).toBeGreaterThan(1);
+    expect(midBoss.bossBreakMult).toBeGreaterThan(1);
+
+    expect(finale.tier).toBe('realm_finale');
+    expect(finale.waveHpMult).toBeGreaterThan(midBoss.waveHpMult);
+    expect(finale.waveAtkMult).toBeGreaterThan(midBoss.waveAtkMult);
+    expect(finale.bossHpMult).toBeGreaterThan(midBoss.bossHpMult);
+    expect(finale.bossBreakMult).toBeGreaterThan(midBoss.bossBreakMult);
+
+    // Every 5th chapter has 💀守关首领 & every 10th has 👑终章首领; Boss stats scale above non-campaign baseline
+    for (let ch = 5; ch <= 100; ch += 5) {
+      const cfg = getChapterById(ch);
+      if (ch % 10 === 0) {
+        expect(cfg.paceTag).toBe('👑15波终章首领');
+      } else {
+        expect(cfg.paceTag).toBe('💀12波守关首领');
+      }
+      const bossSpec = { kind: cfg.bossKind, col: 2, row: 1, gridW: 2 as const, gridH: 2 as const, isBoss: true };
+      const campBoss = computeMonsterStats(bossSpec, cfg.maxWaves, cfg, false, true);
+      const bountyBoss = computeMonsterStats(bossSpec, cfg.maxWaves, cfg, false, false);
+      expect(campBoss.maxHp).toBeGreaterThan(bountyBoss.maxHp);
+      expect(campBoss.atk).toBeGreaterThan(bountyBoss.atk);
+    }
+  });
+
+  it('grants post-thaw freeze resilience with shatter bonus damage to Mini-Bosses and Elites (preventing infinite chain-freeze)', () => {
+    const save = buildExpectedSaveAtChapter(20, 'frost_archmage');
+    const run = createCombatRun(20, save, 'campaign', 9191);
+    run.props = [];
+
+    const miniBoss = makeTestMonster({
+      id: 'mb_freeze',
+      kind: 'boss_minotaur',
+      col: 2,
+      row: 1,
+      gridW: 2,
+      gridH: 2,
+      isMiniBoss: true,
+      hp: 200_000,
+      maxHp: 200_000,
+      breakMax: 200,
+      breakGauge: 200,
+    });
+    const elite = makeTestMonster({
+      id: 'el_freeze',
+      kind: 'orc_shield',
+      col: 0,
+      row: 2,
+      isElite: true,
+      hp: 80_000,
+      maxHp: 80_000,
+    });
+    run.monsters = [miniBoss, elite];
+
+    // 1. First freeze succeeds on both Mini-Boss and Elite and arms post-thaw resist
+    expect(applyFreezeToMonster(run, miniBoss, 1)).toBe(true);
+    expect(miniBoss.frozenTurns).toBe(1);
+    expect(miniBoss.bossFreezeResistTurns).toBe(2);
+
+    expect(applyFreezeToMonster(run, elite, 1)).toBe(true);
+    expect(elite.frozenTurns).toBe(1);
+    expect(elite.bossFreezeResistTurns).toBe(1);
+
+    // 2. Thaw during enemy march; resist remains armed for 1 unfrozen turn
+    enterEnemyMarchPhase(run);
+    expect(miniBoss.frozenTurns).toBe(0);
+    expect(miniBoss.bossFreezeResistTurns).toBe(1);
+    expect(elite.frozenTurns).toBe(0);
+    expect(elite.bossFreezeResistTurns).toBe(1);
+
+    // 3. Immediate follow-up normal freeze is resisted, dealing shatter bonus damage (+ break shred on Mini-Boss)
+    const mbHpBefore = miniBoss.hp;
+    const mbBreakBefore = miniBoss.breakGauge!;
+    const elHpBefore = elite.hp;
+    expect(applyFreezeToMonster(run, miniBoss, 1)).toBe(false);
+    expect(miniBoss.frozenTurns).toBe(0);
+    expect(miniBoss.hp).toBeLessThan(mbHpBefore);
+    expect(miniBoss.breakGauge!).toBeLessThan(mbBreakBefore);
+
+    expect(applyFreezeToMonster(run, elite, 1)).toBe(false);
+    expect(elite.frozenTurns).toBe(0);
+    expect(elite.hp).toBeLessThan(elHpBefore);
+
+    // 4. After taking one unfrozen march turn, resistance clears and both can be frozen again
+    enterEnemyMarchPhase(run);
+    expect(miniBoss.bossFreezeResistTurns).toBe(0);
+    expect(elite.bossFreezeResistTurns).toBe(0);
+    expect(applyFreezeToMonster(run, miniBoss, 1)).toBe(true);
+    expect(applyFreezeToMonster(run, elite, 1)).toBe(true);
+  });
 });

@@ -104,14 +104,14 @@ test.describe('Arcane Ball Mage v7.2 — Full Mobile UX, Dedicated Artwork, Ques
     await page.waitForSelector('[data-testid="quest-hub-modal"]');
     const questModal = page.getByTestId('quest-hub-modal');
     await expect(questModal).toBeVisible();
-    await questModal.getByRole('button', { name: '每周' }).click();
-    await questModal.getByRole('button', { name: '成就' }).click();
-    await questModal.getByRole('button', { name: '签到' }).click();
-    const claimLoginBtn = questModal.getByRole('button', { name: /领取|签到/ }).first();
-    if (await claimLoginBtn.isEnabled()) {
-      await claimLoginBtn.click();
-    }
-    await questModal.getByRole('button', { name: /关闭|✕/ }).first().click();
+    await questModal.getByRole('button', { name: '每周', exact: true }).click();
+    await questModal.getByRole('button', { name: '成就', exact: true }).click();
+    await questModal.getByRole('button', { name: '签到', exact: true }).click();
+    const claimLoginBtn = questModal.getByTestId('btn-claim-login');
+    await claimLoginBtn.click();
+    await expect(claimLoginBtn).toBeDisabled();
+    await expect(claimLoginBtn).toContainText('今日已签到');
+    await questModal.getByTestId('btn-close-quest-hub').click();
     await expect(page.getByTestId('quest-hub-modal')).toHaveCount(0);
 
     // 4. Open Settings modal & confirm v7.2 in-app updater card & backup/reset controls render
@@ -175,6 +175,40 @@ test.describe('Arcane Ball Mage v7.2 — Full Mobile UX, Dedicated Artwork, Ques
     await page.waitForSelector('[data-testid="equipment-sheet"]');
     const gearText = await page.getByTestId('equipment-sheet').innerText();
     expect(gearText).not.toContain('8大套装');
+
+    // Short displays must fit multiple full rows below the sticky toolbar even with all 80 slots used.
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.evaluate(() => {
+      const { store } = (window as unknown as { __ARCANE_DEBUG__: ArcaneDebugGlobal }).__ARCANE_DEBUG__;
+      store.setState(({ save }) => ({
+        save: {
+          ...save,
+          wishScrolls: 25,
+          astralEmbers: 300,
+          inventory: Array.from({ length: 80 }, (_, i) => ({
+            uid: `short-screen-${i}`, slot: 'staff' as const, tier: 1 as const, level: 1,
+          })),
+        },
+      }));
+    });
+    await page.getByTestId('btn-jump-to-bag').click();
+    const bag = page.getByTestId('equipment-scroll-body');
+    await expect.poll(() => bag.evaluate((el) => {
+      const top = el.querySelector('[data-testid="bag-capacity-badge"]')!.closest('.sticky')!.getBoundingClientRect().bottom;
+      const bottom = el.getBoundingClientRect().bottom;
+      return Array.from(el.querySelectorAll('[data-testid^="bag-item-"]')).filter((item) => {
+        const r = item.getBoundingClientRect();
+        return r.top >= top && r.bottom <= bottom;
+      }).length;
+    })).toBeGreaterThanOrEqual(15);
+    await bag.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+    await expect(page.getByTestId('bag-item-79')).toBeInViewport({ ratio: 1 });
+    await page.getByTestId('bag-item-79').click();
+    await expect(page.getByTestId('modal-bag-compare')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('modal-bag-compare')).toHaveCount(0);
+    await expect(page.getByTestId('tab-summon').locator('.animate-badge-pip')).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
 
     // Verify Mage Roster renders all 10 mages with live decoded images
     await page.getByTestId('tab-mages').click();

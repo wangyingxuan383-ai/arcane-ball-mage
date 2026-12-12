@@ -28,6 +28,7 @@ import {
   useGameStore,
 } from '../store/useGameStore';
 import { getBannerPity } from '../store/storeSelectorsAndBadges';
+import { getSummonablePetIds, getSummonMythicChance } from '../store/mageSummonLogic';
 import {
   AstralEmberIcon,
   CrystalIcon,
@@ -414,6 +415,8 @@ export const SummonAltarSheet: React.FC = () => {
   useEffect(() => {
     if (ceremonyPhase === 'idle' && !shopOpen && !ratesOpen) return;
     const onBack = (ev: Event) => {
+      const st = useGameStore.getState();
+      if (ev.defaultPrevented || st.codexOpen || st.quickInspectEntryId || st.settingsOpen) return;
       ev.preventDefault();
       if (ceremonyPhase !== 'idle') {
         if (ceremonyPhase !== 'results') {
@@ -429,12 +432,22 @@ export const SummonAltarSheet: React.FC = () => {
       if (shopOpen) setShopOpen(false);
       if (ratesOpen) setRatesOpen(false);
     };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !ev.repeat) onBack(ev);
+    };
     window.addEventListener('arcane-back-press', onBack);
-    return () => window.removeEventListener('arcane-back-press', onBack);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('arcane-back-press', onBack);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [ceremonyPhase, shopOpen, ratesOpen]);
 
   const todayKey = getLocalDayKey();
-  const dailyBanners = useMemo(() => getDailySummonBanners(todayKey), [todayKey]);
+  const dailyBanners = useMemo(
+    () => getDailySummonBanners(todayKey, save.unlockedChapter),
+    [todayKey, save.unlockedChapter],
+  );
   const banner = useMemo(
     () => dailyBanners.find((b) => b.id === selectedBannerId) ?? dailyBanners[0]!,
     [dailyBanners, selectedBannerId],
@@ -455,6 +468,8 @@ export const SummonAltarSheet: React.FC = () => {
   const astralEmbers = save.astralEmbers ?? 0;
   const pity = getBannerPity(save, selectedBannerId);
   const pullsToHardPity = Math.max(1, HARD_PITY_CAP - pity);
+  const hasMythicPet = ratesOpen && banner.featuredPets.length > 0 &&
+    getSummonablePetIds(save.unlockedChapter, save.unlockedPets, 5).length > 0;
 
   const canSummonOne = bannerUnlocked && (wishScrolls >= 1 || save.gems >= SINGLE_SUMMON_GEM_COST);
   const tenNeededGems = Math.max(0, 10 - wishScrolls) * SINGLE_SUMMON_GEM_COST;
@@ -648,7 +663,7 @@ export const SummonAltarSheet: React.FC = () => {
           1. TOP BAR: 📜 秘术祈愿券 + ✨ 星辉余烬 (兑换所) + 📊 概率与保底公示 + 50抽★5硬保底条
          ==================================================================== */}
       <div className="relative z-10 flex shrink-0 flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-1">
+        <div className="grid grid-cols-3 gap-1 [&>*]:justify-center [&>*]:px-1">
           {/* 📜 秘术祈愿券 */}
           <div
             data-testid="hud-wish-scrolls"
@@ -674,10 +689,10 @@ export const SummonAltarSheet: React.FC = () => {
             className="relative flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border-2 border-[#120c22] bg-gradient-to-b from-[#ec4899] to-[#9d174d] px-2.5 py-1 text-[10.5px] shadow-[0_3px_0_#4a0823] active:translate-y-0.5"
           >
             <AstralEmberIcon size={16} />
-            <span className="sc-pill-stroke text-white">星辉余烬 {astralEmbers}</span>
-            {astralEmbers >= 12 && (
-              <span className="animate-badge-pip absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-black bg-amber-300" />
-            )}
+            <span className="sc-pill-stroke flex flex-col text-white">
+              <span>星辉余烬</span>
+              <span>{astralEmbers}</span>
+            </span>
           </button>
 
           {/* 📊 概率与保底公示 */}
@@ -691,7 +706,7 @@ export const SummonAltarSheet: React.FC = () => {
             className="relative flex min-h-[44px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border-2 border-[#120c22] bg-gradient-to-b from-[#3b4b6b] to-[#1e293b] px-2.5 py-1 text-[10px] shadow-[0_3px_0_#0b0f1c] active:translate-y-0.5"
           >
             <span className="sc-emoji text-xs">📊</span>
-            <span className="sc-pill-stroke text-slate-100">概率与保底公示</span>
+            <span className="sc-pill-stroke text-slate-100">概率与保底</span>
           </button>
         </div>
 
@@ -786,7 +801,7 @@ export const SummonAltarSheet: React.FC = () => {
       {/* ====================================================================
           3. UP SANCTUARY SHOWCASE STAGE (Daily Rotating UP: Mages + S-Relics + Pets + Sets)
          ==================================================================== */}
-      <section className="relative z-10 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-2xl border-2 border-amber-300/55 bg-[#0c1228]/86 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+      <section key={banner.id} className="relative z-10 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-2xl border-2 border-amber-300/55 bg-[#0c1228]/86 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
         {/* Banner Title & Daily Rotating UP Headline */}
         <div
           style={{
@@ -799,18 +814,18 @@ export const SummonAltarSheet: React.FC = () => {
               <span className="sc-pill-stroke shrink-0 rounded-full border border-black bg-amber-500 px-2 py-0.5 text-[9.5px] leading-none text-white">
                 {renderEmojiSafeText(banner.badgeText)}
               </span>
-              <h2 className="sc-text-stroke truncate text-xs text-amber-200">{banner.title}</h2>
+              <h2 className="sc-text-stroke text-xs text-amber-200">{banner.title}</h2>
             </div>
             <span
               data-testid="banner-daily-up-badge"
               className="sc-pill-stroke shrink-0 whitespace-nowrap rounded-lg border border-amber-300/50 bg-black/55 px-1.5 py-0.5 text-[9px] text-amber-200"
             >
-              <span className="sc-emoji">🗓️</span> 每日轮换UP
+              每日轮换
             </span>
           </div>
           {banner.dailyUpLabel && (
             <div className="mt-1 flex items-center justify-between gap-1 rounded-lg bg-black/45 px-2 py-0.5 text-[9.5px]">
-              <span className="sc-pill-stroke truncate text-cyan-200">
+              <span className="sc-pill-stroke text-cyan-200">
                 {renderEmojiSafeText(banner.dailyUpLabel)}
               </span>
               <span className="shrink-0 font-bold text-slate-300">{todayKey}</span>
@@ -837,7 +852,7 @@ export const SummonAltarSheet: React.FC = () => {
           <div className="shrink-0">
             <div className="mb-1 flex items-center justify-between px-0.5 text-[10px]">
               <span className="sc-pill-stroke text-amber-200">
-                <span className="sc-emoji">🧙</span> 今日概率UP (75%) · 可操控秘术法师
+                <span className="sc-emoji">🧙</span> 今日法师 UP
               </span>
               <span className="text-[9.5px] font-bold text-sky-200/90">重复自动转魂晶</span>
             </div>
@@ -851,6 +866,9 @@ export const SummonAltarSheet: React.FC = () => {
                 const mMeta = MAGE_HERO_META[mageId];
                 const mState = magesMap[mageId];
                 const isMythic = mMeta.rarity === 5;
+                const isOwned = Boolean(mState?.unlocked);
+                const unlockCh = mMeta.unlockChapter ?? 0;
+                const isChapterLockedUp = unlockCh > save.unlockedChapter && !isOwned;
 
                 return (
                   <button
@@ -894,16 +912,25 @@ export const SummonAltarSheet: React.FC = () => {
                       />
                     </div>
 
-                    {/* Name & School / Owned Status */}
+                    {/* Name & School / Owned / Chapter-Lock Status */}
                     <div className="flex w-full flex-col items-center gap-0.5 leading-tight">
                       <span className="sc-pill-stroke text-[10.5px] text-white">
                         {mMeta.shortName} · {mMeta.schoolLabel}
                       </span>
-                      <span className="rounded bg-black/60 px-1.5 py-0.5 text-[8.5px] font-extrabold text-cyan-200">
-                        {mState?.unlocked
-                          ? `已入队 ★${mState.stars}`
-                          : `魂晶 ${mState?.shards ?? 0}/${mMeta.unlockShards}`}
-                      </span>
+                      {isChapterLockedUp ? (
+                        <span
+                          data-testid={`featured-mage-lock-${mageId}`}
+                          className="sc-pill-stroke whitespace-nowrap rounded-full border border-rose-400/70 bg-rose-950/90 px-1.5 py-0.5 text-[8.5px] leading-none text-rose-100"
+                        >
+                          🔒 第{unlockCh}章开放
+                        </span>
+                      ) : (
+                        <span className="rounded bg-black/60 px-1.5 py-0.5 text-[8.5px] font-extrabold text-cyan-200">
+                          {isOwned
+                            ? `已入队 ★${mState?.stars ?? 1}`
+                            : `魂晶 ${mState?.shards ?? 0}/${mMeta.unlockShards}`}
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -921,8 +948,8 @@ export const SummonAltarSheet: React.FC = () => {
                 {banner.featuredRelics.length > 0 && banner.featuredPets.length > 0
                   ? '今日 UP · S级传世神装 & 契约魔宠'
                   : banner.featuredRelics.length > 0
-                    ? '今日 UP (75%) · S级传世神装法器 (T3紫阶起步)'
-                    : '今日 UP (75%) · 契约圣兽魔宠'}
+                    ? '今日 UP · S级传世神装 (T3紫阶起步)'
+                    : '今日 UP · 契约魔宠'}
               </span>
               <span className="text-[9.5px] font-bold text-amber-300/90">点 [?] 检视详情</span>
             </div>
@@ -985,6 +1012,9 @@ export const SummonAltarSheet: React.FC = () => {
               {banner.featuredPets.map((petId) => {
                 const pMeta = PET_META[petId];
                 const petLv = save.unlockedPets?.[petId] ?? 0;
+                const isOwned = petLv > 0;
+                const unlockCh = pMeta.unlockChapter ?? 0;
+                const isChapterLockedUp = unlockCh > save.unlockedChapter && !isOwned;
 
                 return (
                   <button
@@ -1010,9 +1040,18 @@ export const SummonAltarSheet: React.FC = () => {
                         {pMeta.name}
                       </div>
                       <div className="mt-1 flex items-center justify-between gap-1">
-                        <span className="truncate whitespace-nowrap text-[9px] font-bold text-slate-200">
-                          {petLv > 0 ? `已契约 Lv.${petLv}` : pMeta.skillTitle}
-                        </span>
+                        {isChapterLockedUp ? (
+                          <span
+                            data-testid={`featured-pet-lock-${petId}`}
+                            className="sc-pill-stroke truncate whitespace-nowrap rounded-full border border-rose-400/70 bg-rose-950/90 px-1.5 py-0.5 text-[8px] leading-none text-rose-100"
+                          >
+                            🔒 第{unlockCh}章开放
+                          </span>
+                        ) : (
+                          <span className="truncate whitespace-nowrap text-[9px] font-bold text-slate-200">
+                            {isOwned ? `已契约 Lv.${petLv}` : pMeta.skillTitle}
+                          </span>
+                        )}
                         <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border border-sky-300/70 bg-black/70 text-[9.5px] font-black text-sky-200">
                           ?
                         </span>
@@ -1084,7 +1123,7 @@ export const SummonAltarSheet: React.FC = () => {
           disabled={!bannerUnlocked || !canSummonOne}
           onClick={() => handleSummonTrigger(1)}
           className="min-h-[56px] w-full"
-          faceClassName="min-h-[50px] px-2 py-1"
+          faceClassName="min-h-[50px] px-1! py-1"
           labelClassName="flex-col !gap-0.5"
         >
           <span className="inline-flex items-center gap-1 text-xs">
@@ -1114,7 +1153,7 @@ export const SummonAltarSheet: React.FC = () => {
           disabled={!bannerUnlocked || !canSummonTen}
           onClick={() => handleSummonTrigger(10)}
           className="min-h-[56px] w-full"
-          faceClassName="min-h-[50px] px-2 py-1"
+          faceClassName="min-h-[50px] px-1! py-1"
           labelClassName="flex-col !gap-0.5"
         >
           <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11.5px] leading-tight">
@@ -1558,11 +1597,11 @@ export const SummonAltarSheet: React.FC = () => {
         <div
           data-testid="modal-ember-shop"
           onClick={() => setShopOpen(false)}
-          className="safe-shell fixed inset-0 z-[70] flex items-center justify-center bg-black/80 px-3 backdrop-blur-xs"
+          className="safe-modal-overlay fixed inset-0 z-[70] flex items-center justify-center bg-black/80 px-3 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="sc-card flex max-h-[86dvh] w-full max-w-[400px] flex-col gap-2 overflow-hidden p-3"
+            className="sc-card flex max-h-full w-full max-w-[400px] flex-col gap-2 overflow-hidden p-3"
           >
             {/* Header */}
             <div className="flex items-center justify-between gap-2">
@@ -1714,11 +1753,11 @@ export const SummonAltarSheet: React.FC = () => {
         <div
           data-testid="modal-summon-rates"
           onClick={() => setRatesOpen(false)}
-          className="safe-shell fixed inset-0 z-[70] flex items-center justify-center bg-black/80 px-3 backdrop-blur-xs"
+          className="safe-modal-overlay fixed inset-0 z-[70] flex items-center justify-center bg-black/80 px-3 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="sc-card flex max-h-[85dvh] w-full max-w-[400px] flex-col gap-2.5 overflow-y-auto p-3.5"
+            className="sc-card flex max-h-full w-full max-w-[400px] flex-col gap-2.5 overflow-y-auto p-3.5"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
@@ -1741,24 +1780,38 @@ export const SummonAltarSheet: React.FC = () => {
             </div>
 
             {/* Rate Breakdown */}
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1.5 text-xs">
+              <p data-testid="summon-next-mythic-rate" className="font-bold text-amber-200">
+                {BANNER_SHORT_TITLE[banner.id]} · 下一抽 ★5 概率 {(getSummonMythicChance(pity + 1) * 100).toFixed(1)}%
+              </p>
+              <p className="text-slate-300">基础概率（未计入保底）</p>
               <div className="flex items-center justify-between rounded-xl border border-amber-400/65 bg-amber-950/45 px-2.5 py-1.5">
                 <span className="sc-pill-stroke text-xs text-amber-300">
-                  ★5 传世大魔导 / S级传世神装
+                  ★5 {[
+                    banner.id !== 'banner_relics' && '大魔导',
+                    banner.featuredRelics.length > 0 && 'S 神装',
+                    hasMythicPet && '圣兽契约',
+                  ].filter(Boolean).join(' / ')}
                 </span>
-                <span className="sc-pill-stroke text-xs text-white">4.5% (UP占 75%)</span>
+                <span className="sc-pill-stroke text-xs text-white">4.5%</span>
               </div>
 
               <div className="flex items-center justify-between rounded-xl border border-purple-400/55 bg-purple-950/45 px-2.5 py-1.5">
                 <span className="sc-pill-stroke text-xs text-purple-200">
-                  ★4 史诗魔导 / 魔宠 / 史诗套装
+                  ★4 {[
+                    banner.id !== 'banner_relics' && '法师',
+                    banner.featuredPets.length > 0 && '魔宠',
+                    banner.featuredSets?.length && 'T3 套装',
+                  ].filter(Boolean).join(' / ')}
                 </span>
-                <span className="sc-pill-stroke text-xs text-white">20.0% (十连必得★4+)</span>
+                <span className="sc-pill-stroke text-xs text-white">20.0%</span>
               </div>
 
               <div className="flex items-center justify-between rounded-xl border border-sky-400/50 bg-sky-950/45 px-2.5 py-1.5">
                 <span className="sc-pill-stroke text-xs text-sky-200">
-                  ★3 法师升星魂晶 / 稀有套装
+                  ★3 {banner.id === 'banner_relics' ? 'T2 套装'
+                    : banner.id === 'banner_mixed' ? '魂晶 / T2 套装'
+                    : banner.id === 'banner_sanctuary' ? '魂晶与晶石' : '魂晶'}
                 </span>
                 <span className="sc-pill-stroke text-xs text-slate-200">75.5%</span>
               </div>
@@ -1769,22 +1822,22 @@ export const SummonAltarSheet: React.FC = () => {
               <div className="flex items-start gap-1.5">
                 <span className="sc-emoji">🌟</span>
                 <span>
-                  <strong className="text-amber-300">50抽★5传世硬保底</strong>
-                  ：第 36 抽起★5概率逐抽递增，第 50 抽 100% 必得★5传世大魔导或 S级传世神装（每个卡池独立计算保底，互不影响）。
+                  <strong className="text-amber-300">每池独立保底。</strong>
+                  第 36 抽起，★5 概率每抽增加 5.5 个百分点，第 {HARD_PITY_CAP} 抽必得 ★5。抽到 ★5 后重新计数。每次十连至少获得一件 ★4 或以上奖励。
                 </span>
               </div>
               <div className="flex items-start gap-1.5">
                 <span className="sc-emoji">⚡</span>
                 <span>
-                  <strong className="text-amber-300">星轨异变·秘银化金</strong>
-                  ：共鸣期间有概率触发星轨异变，秘银阵牌当场碎裂晋升为高阶金光秘宝！
+                  <strong className="text-amber-300">每日 UP。</strong>
+                  先确定星级和类别。有符合条件的 UP 目标时，法师、魔宠和 S 神装有 75% 的机会从 UP 中抽取，魂晶和套装为 65%。其余情况从包含 UP 的完整可用范围抽取。
                 </span>
               </div>
               <div className="flex items-start gap-1.5">
                 <span className="sc-emoji">✨</span>
                 <span>
-                  <strong className="text-pink-300">魂晶转化与星辉余烬</strong>
-                  ：重复抽到已入队★5 / ★4法师自动转化为 30 / 18 枚专属升星魂晶；每次祈愿均赠星辉余烬，可在圣殿直换 S神装圣匣与大魔导魂晶。
+                  <strong className="text-pink-300">重复奖励。</strong>
+                  重复的 ★5 / ★4 法师转化为 30 / 18 枚专属魂晶。每次祈愿均赠星辉余烬，可兑换随机 S 神装圣匣、进阶材料或指定法师魂晶。
                 </span>
               </div>
             </div>

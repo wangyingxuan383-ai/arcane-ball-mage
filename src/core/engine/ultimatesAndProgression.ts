@@ -944,8 +944,12 @@ function castV72MageUltimate(
   switch (mageId) {
     case 'tide_siren': {
       ultHitAll(state, ((isOvercharged ? 4.8 : 3.4) + star) * unitAtk);
-      // tidal push: non-boss monsters washed back one row (toward the top)
+      // tidal push: non-boss monsters washed back one row (toward the top); 200% overcharge freezes ALL living foes
       for (const m of [...state.monsters].sort((a, b) => a.row - b.row)) {
+        if (m.hp <= 0) continue;
+        if (isOvercharged) {
+          applyFreezeToMonster(state, m, 1, true, false, true, 'mage_ultimate');
+        }
         if (m.hp <= 0 || m.isBoss || m.isMiniBoss || m.row <= 0) continue;
         if (canOccupyGrid(state.monsters, m.col, m.row - 1, m.gridW, m.gridH, m.id)) {
           m.prevCol = m.col;
@@ -953,7 +957,6 @@ function castV72MageUltimate(
           m.row -= 1;
           resolveMonsterFootprintProps(state, m.col, m.row, m.gridW, m.gridH, m);
         }
-        if (isOvercharged && m.hp > 0) applyFreezeToMonster(state, m, 1, true, false, false, 'mage_ultimate');
       }
       healHeroAndShieldFromEvent(state, 0, isOvercharged ? 0.25 : 0.15);
       break;
@@ -1029,6 +1032,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
   if (!matched) {
     return false;
   }
+  state.lastArcaneEventToast = undefined;
 
   switch (choiceId) {
     case 'cull_normal_boost': {
@@ -1401,17 +1405,27 @@ function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean
       return true;
     }
     case 'gamble_power': {
-      if (coin) state.atkMultiplier = Number((state.atkMultiplier + 0.3).toFixed(4));
-      else state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.12));
+      if (coin) {
+        state.atkMultiplier = Number((state.atkMultiplier + 0.3).toFixed(4));
+        state.lastArcaneEventToast = '🎲 命运眷顾！攻击 +30%';
+      } else {
+        state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.12));
+        state.lastArcaneEventToast = '🎲 赌局失利！承受反噬伤害';
+      }
       return true;
     }
     case 'gamble_relic': {
-      if (coin && offerRunRelicChoice(state, 719, true)) return true;
-      if (!coin) {
+      if (coin) {
+        if (offerRunRelicChoice(state, 719, true)) {
+          state.lastArcaneEventToast = '🎲 命运眷顾！获得传说秘宝三选一';
+        } else {
+          state.atkMultiplier = Number((state.atkMultiplier + 0.2).toFixed(4));
+          state.lastArcaneEventToast = '🎲 命运眷顾！秘宝已满，转为攻击 +20%';
+        }
+      } else {
         state.heroShield = 0;
         state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.1));
-      } else {
-        state.atkMultiplier = Number((state.atkMultiplier + 0.2).toFixed(4));
+        state.lastArcaneEventToast = '🎲 赌局失利！承受反噬伤害';
       }
       return true;
     }
@@ -1448,7 +1462,9 @@ function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean
       const relic: RunRelicId = choiceId === 'vault_blood' ? 'relic_blood_contract' : 'relic_hunger_blade';
       const already = state.runRelics.includes(relic);
       applyRunRelicGrant(state, relic);
-      state.gemsCollected += Math.round((25 + Math.min(50, ch / 2)) * (already ? 0.5 : 1));
+      const rewardGems = Math.round((25 + Math.min(50, ch / 2)) * (already ? 0.5 : 1));
+      state.guaranteedEventGems =
+        Math.max(0, Math.round(state.guaranteedEventGems ?? 0)) + rewardGems;
       return true;
     }
     case 'vault_leave': {

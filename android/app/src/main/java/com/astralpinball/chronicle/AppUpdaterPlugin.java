@@ -65,14 +65,12 @@ public class AppUpdaterPlugin extends Plugin {
     @PluginMethod
     public void openInstallPermissionSettings(PluginCall call) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Intent intent = new Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getContext().getPackageName())
-                );
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(intent);
-            }
+            Intent intent = new Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + getContext().getPackageName())
+            );
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
             JSObject ret = new JSObject();
             ret.put("opened", true);
             call.resolve(ret);
@@ -276,9 +274,6 @@ public class AppUpdaterPlugin extends Plugin {
     }
 
     private boolean canRequestPackageInstallsCompat() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return true;
-        }
         return getContext().getPackageManager().canRequestPackageInstalls();
     }
 

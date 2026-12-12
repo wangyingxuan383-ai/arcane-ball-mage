@@ -210,6 +210,9 @@ export function createCombatRun(
     boardBgPath: chapter.boardBgPath,
     wave: 1,
     maxWaves: mode === 'endless_tower' ? 999 : mode === 'daily_bounty' ? 5 : chapter.maxWaves,
+    ...(mode === 'endless_tower'
+      ? { endlessBaselineBestWave: Math.max(0, Math.floor(save.endlessBestWave ?? 0)) }
+      : {}),
     phase: 'aiming',
     phaseElapsedMs: 0,
     phaseDurationMs: 0,

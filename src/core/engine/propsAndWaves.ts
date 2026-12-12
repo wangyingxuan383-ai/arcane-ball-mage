@@ -1063,51 +1063,61 @@ export function buildWaveBlueprint(
  */
 const ENEMY_HP_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [1, 0.68],
-  [2, 1.05],
-  [4, 1.12],
-  // v7.1: with the lookahead bot's ±1° aim jitter, Ch.5 (8%) / Ch.8 (17%) were walls for a
-  // skilled player; ease the Ch.5 guardian and the Ch.6–9 run-up
-  [5, 1.04],
-  [6, 1.18],
-  [8, 1.26],
-  [10, 1.25],
-  [15, 1.25],
-  [20, 1.05],
-  [25, 0.8],
-  [30, 0.78],
-  // v7.1: Ch.35–55 enemy HP used to stall (~1–3%/chapter) while expected hero ATK tripled
+  [2, 0.86],
+  [3, 0.78],
+  [4, 0.96],
+  // Base anchors sit below the 5th/10th campaign Boss milestone boost so normal chapters ramp smoothly
+  // while every 5th (💀守关首领) and 10th (👑终章首领) chapter delivers a clear difficulty step-up.
+  [5, 0.98],
+  [6, 1.14],
+  [8, 1.2],
+  [10, 1.12],
+  [15, 1.24],
+  [20, 0.98],
+  [25, 0.85],
+  [30, 0.84],
+  [35, 0.82],
   [40, 0.82],
-  [50, 0.84],
-  [60, 0.76],
-  [65, 0.64],
+  [50, 0.71],
+  [53, 0.75],
+  [60, 0.72],
+  [65, 0.66],
+  [66, 0.78],
   [70, 0.72],
-  [75, 0.72],
-  [90, 0.74],
-  [100, 0.7],
+  [74, 0.73],
+  [75, 0.67],
+  [90, 0.67],
+  [100, 0.59],
 ];
 // Derived so a typical enemy hit is the same share of the expected hero HP as in Ch.2 (no one-shots
 // mid-game); challenge comes from tankier enemies and sustained attrition instead.
 const ENEMY_ATK_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [1, 0.72],
-  [2, 0.85],
-  [3, 0.78],
-  [4, 0.72],
-  [5, 0.66],
+  [2, 0.74],
+  [3, 0.65],
+  [4, 0.69],
+  [5, 0.64],
   [6, 0.65],
-  [8, 0.7],
-  [10, 0.61],
-  [12, 0.64],
-  [15, 0.7],
-  [20, 0.61],
-  [25, 0.54],
-  [30, 0.52],
+  [8, 0.69],
+  [10, 0.58],
+  [12, 0.63],
+  [15, 0.68],
+  [20, 0.58],
+  [25, 0.58],
+  [30, 0.56],
+  [35, 0.58],
   [40, 0.62],
-  [50, 0.65],
-  [60, 0.74],
-  [65, 0.78],
-  [75, 0.84],
-  [85, 0.88],
-  [100, 0.87],
+  [50, 0.59],
+  [53, 0.64],
+  [60, 0.7],
+  [65, 0.72],
+  [66, 0.8],
+  [70, 0.78],
+  [74, 0.82],
+  [75, 0.79],
+  [85, 0.83],
+  [90, 0.82],
+  [100, 0.78],
 ];
 
 /** v7.2: campaign enemy boost from Ch.15 on (ramped in over Ch.12–15). */
@@ -1117,6 +1127,50 @@ const LATE_ENEMY_ATK_BOOST = 1.12;
 const ENDGAME_ENEMY_HP_BOOST = 1.2;
 /** v7.2: endgame enemy ATK (same ramp) answering the collection bonus. */
 const ENDGAME_ENEMY_ATK_BOOST = 1.18;
+
+export type CampaignBossMilestoneTier = 'normal' | 'mid_boss' | 'realm_finale';
+
+export interface CampaignBossMilestoneBoost {
+  tier: CampaignBossMilestoneTier;
+  waveHpMult: number;
+  waveAtkMult: number;
+  bossHpMult: number;
+  bossBreakMult: number;
+}
+
+/**
+ * Every 5th campaign chapter (💀12波守关首领) and every 10th campaign chapter (👑15波终章首领)
+ * receives a dedicated Boss-chapter difficulty step-up so milestone Boss chapters genuinely feel
+ * tougher than adjacent normal chapters (compensating for longer wave counts, extra workshop & relic).
+ */
+export function getCampaignBossMilestoneBoost(
+  chapterId: number,
+  isCampaign = true,
+): CampaignBossMilestoneBoost {
+  const ch = Math.max(1, Math.floor(chapterId));
+  if (!isCampaign || ch < 5) {
+    return { tier: 'normal', waveHpMult: 1, waveAtkMult: 1, bossHpMult: 1, bossBreakMult: 1 };
+  }
+  if (ch % 10 === 0) {
+    return {
+      tier: 'realm_finale',
+      waveHpMult: 1.22,
+      waveAtkMult: 1.13,
+      bossHpMult: 1.26,
+      bossBreakMult: 1.25,
+    };
+  }
+  if (ch % 5 === 0) {
+    return {
+      tier: 'mid_boss',
+      waveHpMult: 1.12,
+      waveAtkMult: 1.07,
+      bossHpMult: 1.16,
+      bossBreakMult: 1.15,
+    };
+  }
+  return { tier: 'normal', waveHpMult: 1, waveAtkMult: 1, bossHpMult: 1, bossBreakMult: 1 };
+}
 
 function samplePiecewise(anchors: ReadonlyArray<readonly [number, number]>, x: number): number {
   if (x <= anchors[0]![0]) return anchors[0]![1];
@@ -1131,6 +1185,7 @@ function samplePiecewise(anchors: ReadonlyArray<readonly [number, number]>, x: n
 export function getEnemyDifficultyScales(
   chapterId: number,
   isEndless = false,
+  isCampaign = !isEndless,
 ): { hp: number; atk: number } {
   // Endless tower scales by floor in getEffectiveChapterConfig; these anchors are per-chapter
   // corrections for the campaign curve, so endless uses the neutral Ch.2 correction on purpose.
@@ -1139,15 +1194,18 @@ export function getEnemyDifficultyScales(
   // matching extra toughness on the enemy side (never by trimming player stats)
   const lateRamp = isEndless ? 0 : Math.max(0, Math.min(1, (ch - 12) / 3));
   const endRamp = isEndless ? 0 : Math.max(0, Math.min(1, (ch - 45) / 30));
+  const milestone = getCampaignBossMilestoneBoost(ch, isCampaign && !isEndless);
   return {
     hp:
       samplePiecewise(ENEMY_HP_SCALE_ANCHORS, isEndless ? Math.max(2, ch) : ch) *
       (1 + (LATE_ENEMY_HP_BOOST - 1) * lateRamp) *
-      (1 + (ENDGAME_ENEMY_HP_BOOST - 1) * endRamp),
+      (1 + (ENDGAME_ENEMY_HP_BOOST - 1) * endRamp) *
+      milestone.waveHpMult,
     atk:
       samplePiecewise(ENEMY_ATK_SCALE_ANCHORS, isEndless ? Math.max(2, ch) : ch) *
       (1 + (LATE_ENEMY_ATK_BOOST - 1) * lateRamp) *
-      (1 + (ENDGAME_ENEMY_ATK_BOOST - 1) * Math.min(1, endRamp * 1.5)),
+      (1 + (ENDGAME_ENEMY_ATK_BOOST - 1) * Math.min(1, endRamp * 1.5)) *
+      milestone.waveAtkMult,
   };
 }
 
@@ -1156,13 +1214,16 @@ export function computeMonsterStats(
   wave: number,
   chapter: ChapterConfig,
   isEndless = false,
+  isCampaign = !isEndless,
 ): { maxHp: number; atk: number; actionPeriod: number; defaultActionCd: number } {
   const raw = computeMonsterStatsBase(spec, wave, chapter, isEndless);
-  const scales = getEnemyDifficultyScales(chapter.id, isEndless);
+  const scales = getEnemyDifficultyScales(chapter.id, isEndless, isCampaign);
+  const milestone = getCampaignBossMilestoneBoost(chapter.id, isCampaign && !isEndless);
+  const bossEntityHpMult = spec.isBoss || spec.isMiniBoss ? milestone.bossHpMult : 1;
   const curse = isEndless ? summarizeEndlessCurses(wave) : null;
   return {
     ...raw,
-    maxHp: Math.max(1, Math.round(raw.maxHp * scales.hp * (curse?.hpMult ?? 1))),
+    maxHp: Math.max(1, Math.round(raw.maxHp * scales.hp * bossEntityHpMult * (curse?.hpMult ?? 1))),
     atk: Math.max(1, Math.round(raw.atk * scales.atk * (curse?.atkMult ?? 1))),
   };
 }
@@ -1400,7 +1461,8 @@ export function createMonsterFromSpec(
 
   const counters = getCounters(state);
   const seq = counters.nextMonsterSeq++;
-  const stats = computeMonsterStats(spec, wave, chapter, state.mode === 'endless_tower');
+  const isCampaign = state.mode === 'campaign';
+  const stats = computeMonsterStats(spec, wave, chapter, state.mode === 'endless_tower', isCampaign);
   const isElite = Boolean(spec.isElite);
   const finalMaxHp = isElite ? Math.round(stats.maxHp * 1.45) : stats.maxHp;
   const finalAtk = isElite ? Math.round(stats.atk * 1.18) : stats.atk;
@@ -1413,7 +1475,10 @@ export function createMonsterFromSpec(
       : state.mode === 'endless_tower'
         ? Math.max(4, Math.ceil(wave / 2))
         : Math.max(1, state.chapterId);
-  const scaledBossBreakMax = 100 + Math.floor(Math.max(0, breakAnchorChapter - 1) * 18);
+  const milestone = getCampaignBossMilestoneBoost(chapter.id, isCampaign);
+  const scaledBossBreakMax = Math.round(
+    (100 + Math.floor(Math.max(0, breakAnchorChapter - 1) * 18)) * milestone.bossBreakMult,
+  );
   const finalBreakMax = isMiniBoss
     ? Math.max(65, Math.round(scaledBossBreakMax * 0.65))
     : scaledBossBreakMax;
@@ -1655,8 +1720,10 @@ export function spawnWave(state: CombatRunState, wave: number, marchDropIn: bool
         frontmost.frostArmorActive = false;
       } else {
         frontmost.frozenTurns = Math.max(frontmost.frozenTurns, 1);
-        if (frontmost.isBoss) {
+        if (frontmost.isBoss || frontmost.isMiniBoss) {
           frontmost.bossFreezeResistTurns = 2;
+        } else if (frontmost.isElite) {
+          frontmost.bossFreezeResistTurns = 1;
         }
         const fc = gridCellCenter(frontmost.col, frontmost.row, frontmost.gridW, frontmost.gridH);
         state.events.push({

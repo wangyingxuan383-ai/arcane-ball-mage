@@ -21,6 +21,7 @@ import {
   computeEquippedSetCounts,
 } from '../../core/mageArsenalCatalog';
 import { flushPendingSave } from '../../store/savePersistence';
+import { getBountyEntry } from '../../store/storeSelectorsAndBadges';
 import { useGameStore } from '../../store/useGameStore';
 import { renderEmojiSafeText } from '../emojiText';
 import { CodexBookIcon, RetryIcon, SettingsGearIcon } from '../GameIcons';
@@ -153,6 +154,65 @@ const COMBO_RECIPES: ReadonlyArray<{
   { result: 'magma_drill', reqA: 'drill', reqB: 'fire', skillTitle: '熔芯破城' },
 ];
 
+export function BattleRetryButton({
+  run, save, onRetry, paused = false,
+}: {
+  run: CombatRunState;
+  save: PersistentSave;
+  onRetry: (maxBountyGemCost?: number) => void;
+  paused?: boolean;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const bounty = run.mode === 'daily_bounty' ? getBountyEntry(save) : null;
+  const cost = bounty?.costGems ?? 0;
+  const blocked = bounty?.exhausted || save.gems < cost;
+  const testId = paused ? 'pause-retry-btn' : 'defeat-retry-btn';
+  const label = bounty
+    ? bounty.exhausted
+      ? '今日讨伐次数已用完'
+      : blocked
+        ? `宝石不足 · 需 ${cost} 宝石`
+        : `再次讨伐 · ${cost ? `${cost} 宝石` : '免费'}`
+    : run.mode === 'endless_tower'
+      ? `从第 ${run.endlessStartFloor ?? 1} 层再战`
+      : paused ? '重新挑战第1波' : '再来一局';
+
+  if (confirming && cost > 0 && !blocked) {
+    return (
+      <div className="mb-2 flex w-full gap-2">
+        <JuicyButton size="sm" variant="slate" onClick={() => setConfirming(false)}>
+          取消
+        </JuicyButton>
+        <JuicyButton
+          data-testid="confirm-bounty-retry"
+          size="sm"
+          variant="gold"
+          className="flex-1"
+          onClick={() => onRetry(cost)}
+        >
+          确认花费 {cost} 宝石
+        </JuicyButton>
+      </div>
+    );
+  }
+
+  return (
+    <JuicyButton
+      data-testid={testId}
+      disabled={blocked}
+      variant={blocked ? 'slate' : paused ? 'gold' : 'green'}
+      size={paused ? 'md' : 'xl'}
+      className={paused ? 'w-full' : 'mb-2.5 h-[62px] w-full'}
+      faceClassName={paused ? '' : 'h-full'}
+      labelClassName={bounty || run.mode === 'endless_tower' ? 'text-base' : ''}
+      onClick={() => cost > 0 ? setConfirming(true) : onRetry(0)}
+    >
+      {!blocked && <RetryIcon size={paused ? 20 : 24} />}
+      <span>{label}</span>
+    </JuicyButton>
+  );
+}
+
 export interface BattlePauseAndDrawerProps {
   activeRun: CombatRunState;
   save: PersistentSave;
@@ -164,7 +224,7 @@ export interface BattlePauseAndDrawerProps {
   onOpenCodex: (category?: CodexCategoryId) => void;
   onOpenSettings: () => void;
   onOpenQuickInspect: (entryId: string) => void;
-  onRetryBattle: () => void;
+  onRetryBattle: (maxBountyGemCost?: number) => void;
   onToggleMute: () => void;
   onSaveCheckpoint: (run: CombatRunState) => void;
   onReturnToHome: (
@@ -351,7 +411,6 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
     return null;
   }
 
-  const isEndlessMode = activeRun.mode === 'endless_tower';
   const isDailyBountyMode = activeRun.mode === 'daily_bounty';
   const mageMeta = MAGE_HERO_META[activeMageId] ?? MAGE_HERO_META.arcane_apprentice;
   const runRelics = activeRun.runRelics ?? [];
@@ -767,25 +826,7 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
               </JuicyButton>
             </div>
 
-            <JuicyButton
-              data-testid="pause-retry-btn"
-              variant="gold"
-              size="md"
-              onClick={() => {
-                setIsPaused(false);
-                onRetryBattle();
-              }}
-              className="w-full"
-            >
-              <RetryIcon size={20} />
-              <span>
-                {isEndlessMode
-                  ? '重新挑战第1层'
-                  : isDailyBountyMode
-                    ? '重新讨伐第1波'
-                    : '重新挑战第1波'}
-              </span>
-            </JuicyButton>
+            <BattleRetryButton run={activeRun} save={save} onRetry={onRetryBattle} paused />
 
             <JuicyButton
               data-testid="pause-mute-btn"

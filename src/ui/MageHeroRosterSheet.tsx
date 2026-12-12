@@ -326,12 +326,12 @@ export const MageHeroRosterSheet: React.FC = () => {
       )}
 
       {/* ====================================================================
-          1. TOP 6-MAGE HORIZONTAL AVATAR SELECTOR STRIP
+          1. TOP 10-MAGE 5×2 AVATAR SELECTOR STRIP
          ==================================================================== */}
       <div
         role="tablist"
         aria-label="可操控秘术法师名册"
-        className="grid shrink-0 grid-cols-6 gap-1"
+        className="grid shrink-0 grid-cols-5 gap-1 p-0.5"
       >
         {ALL_MAGE_IDS.map((id) => {
           const mMeta = MAGE_HERO_META[id];
@@ -354,7 +354,7 @@ export const MageHeroRosterSheet: React.FC = () => {
               aria-selected={isSelected}
               data-testid={`mage-tab-${id}`}
               onClick={() => handleSelectAvatar(id)}
-              className={`relative flex min-h-[82px] cursor-pointer flex-col items-center justify-between rounded-xl border-2 px-0.5 py-1 transition-all active:scale-95 ${
+              className={`relative flex min-h-[66px] cursor-pointer flex-col items-center justify-between rounded-xl border-2 px-0.5 py-1 transition-all active:scale-95 ${
                 isSelected
                   ? 'border-[#fde047] bg-gradient-to-b from-[#2b3968] to-[#162040] shadow-[0_3px_0_#0b0f20,0_0_12px_rgba(250,204,21,0.45)]'
                   : mState.unlocked
@@ -372,12 +372,12 @@ export const MageHeroRosterSheet: React.FC = () => {
 
               {/* Active Tag or Rarity Tag */}
               {isActiveHero ? (
-                <span className="sc-pill-stroke rounded-full border border-black/80 bg-gradient-to-r from-emerald-500 to-teal-600 px-1 py-0.5 text-[8px] leading-none text-amber-100">
+                <span className="sc-pill-stroke rounded-full border border-black/80 bg-gradient-to-r from-emerald-500 to-teal-600 px-1 py-0.5 text-[7.5px] leading-none text-amber-100">
                   出战中
                 </span>
               ) : (
                 <span
-                  className={`sc-pill-stroke rounded-full px-1.5 py-0.5 text-[8px] leading-none ${
+                  className={`sc-pill-stroke rounded-full px-1 py-0.5 text-[7.5px] leading-none ${
                     mMeta.rarity === 5
                       ? 'bg-amber-500/25 text-amber-300'
                       : 'bg-purple-500/25 text-purple-200'
@@ -391,23 +391,23 @@ export const MageHeroRosterSheet: React.FC = () => {
               <img
                 src={mMeta.spritePath}
                 alt={mMeta.shortName}
-                className={`h-9 w-9 object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.75)] ${
+                className={`h-7 w-7 object-contain drop-shadow-[0_3px_4px_rgba(0,0,0,0.75)] ${
                   mState.unlocked ? '' : 'brightness-75 saturate-60'
                 }`}
               />
 
               {/* Short Name + Star / Lock Shard Badge */}
               <div className="flex w-full flex-col items-center leading-none">
-                <span className="sc-pill-stroke text-[10px] leading-tight text-white">
+                <span className="sc-pill-stroke text-[9.5px] leading-tight text-white">
                   {mMeta.shortName}
                 </span>
                 {mState.unlocked ? (
-                  <span className="mt-0.5 whitespace-nowrap rounded bg-black/55 px-1 py-0.5 text-[8.5px] font-black text-amber-300">
+                  <span className="mt-0.5 whitespace-nowrap rounded bg-black/55 px-1 py-0.5 text-[8px] leading-none font-black text-amber-300">
                     ★{mState.stars}
                   </span>
                 ) : (
-                  <span className="mt-0.5 inline-flex items-center justify-center gap-0.5 whitespace-nowrap text-center text-[8px] leading-none font-extrabold text-sky-200/95">
-                    <span className="sc-emoji text-[8px]">🔒</span>
+                  <span className="mt-0.5 inline-flex items-center justify-center gap-0.5 whitespace-nowrap text-center text-[7.5px] leading-none font-extrabold text-sky-200/95">
+                    <span className="sc-emoji text-[7.5px]">🔒</span>
                     <span>
                       {mState.shards}/{mMeta.unlockShards}
                     </span>
@@ -629,7 +629,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                       soundDirector.unlock();
                       if (!isSummonUnlocked) {
                         soundDirector.playButtonDown();
-                        showToast('通关第 2 章解锁【星界祈愿】');
+                        showToast('通关第 4 章解锁【星界祈愿】');
                         return;
                       }
                       soundDirector.playButtonUp();

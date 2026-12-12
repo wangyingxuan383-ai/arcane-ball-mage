@@ -62,13 +62,18 @@ export function applyMonsterAilmentAtkMultiplier(
 }
 
 /**
- * Per-chapter enemy ATK curve applied to boss slams & breaches, normalised to Ch.2 so the tuned
- * prologue/early chapters keep their values (Ch.1 exempt).
+ * Per-chapter enemy ATK curve applied to boss slams & breaches, normalised to the historical
+ * Ch.2 baseline (0.85) so early onboarding tweaks don't distort mid/late boss slams.
  */
-function bossAtkCurveFactor(chapterId: number, isEndless: boolean): number {
+const BOSS_ATK_CURVE_REF = 0.85;
+
+function bossAtkCurveFactor(
+  chapterId: number,
+  isEndless: boolean,
+  isCampaign = !isEndless,
+): number {
   if (!isEndless && chapterId <= 1) return 1;
-  const ref = getEnemyDifficultyScales(2, false).atk;
-  return getEnemyDifficultyScales(chapterId, isEndless).atk / ref;
+  return getEnemyDifficultyScales(chapterId, isEndless, isCampaign).atk / BOSS_ATK_CURVE_REF;
 }
 
 /**
@@ -96,6 +101,7 @@ export function computeBossBoulderDamage(
   upcomingTurnCounter: number,
   isEndless = false,
   heroMaxHp?: number,
+  isCampaign = !isEndless,
 ): number {
   const isCh1Prologue = !isEndless && chapter.id === 1;
   // v7.0: Boss acts every turn (alternating 3-col slam w/ 25% splash + signature active skill),
@@ -103,7 +109,9 @@ export function computeBossBoulderDamage(
   // v7.1: boss slams follow the same per-chapter enemy ATK curve as regular attacks (they used to
   // skip it and hit ~1.5–2× harder than intended mid-game → one-shot spikes instead of pressure)
   const effAtkMult =
-    chapter.atkMult * (isCh1Prologue ? 1.18 : 1) * bossAtkCurveFactor(chapter.id, isEndless);
+    chapter.atkMult *
+    (isCh1Prologue ? 1.18 : 1) *
+    bossAtkCurveFactor(chapter.id, isEndless, isCampaign);
   const berserkMult = m.berserkTriggered ? 1.35 : 1;
   // v7.1: berserk (e.g. Minotaur phase-2 rage) replaces the generic phase-2 bonus instead of stacking
   const phase2Mult = m.phase2Triggered && !m.berserkTriggered ? 1.15 : 1;
@@ -130,6 +138,7 @@ export function computeBreachDamage(
   m: MonsterEntity,
   chapter: ChapterConfig,
   isEndless = false,
+  isCampaign = !isEndless,
 ): number {
   if (m.kind === 'mimic_chest') {
     return 0;
@@ -137,7 +146,9 @@ export function computeBreachDamage(
   const isCh1Prologue = !isEndless && chapter.id === 1;
   // v7.1: breaches follow the per-chapter enemy ATK curve too (see computeBossBoulderDamage)
   const effAtkMult =
-    chapter.atkMult * (isCh1Prologue ? 1.86 : 1) * bossAtkCurveFactor(chapter.id, isEndless);
+    chapter.atkMult *
+    (isCh1Prologue ? 1.86 : 1) *
+    bossAtkCurveFactor(chapter.id, isEndless, isCampaign);
   const berserkMult = m.berserkTriggered ? 1.35 : 1;
   const ch2Scale = isCh1Prologue ? 1 : 1.06;
 
@@ -673,7 +684,14 @@ function enterEnemyAttackPhaseInner(state: CombatRunState): boolean {
             BOARD.left +
             ((lockedCols[0]! + lockedCols[lockedCols.length - 1]! + 1) * 0.5) * BOARD.tileSize;
           const fullSlamDmg = applyMonsterAilmentAtkMultiplier(
-            computeBossBoulderDamage(m, chapter, m.bossTurnCounter, isEndless, state.heroMaxHp),
+            computeBossBoulderDamage(
+              m,
+              chapter,
+              m.bossTurnCounter,
+              isEndless,
+              state.heroMaxHp,
+              state.mode === 'campaign',
+            ),
             isBurned,
             isParalyzed,
           );
@@ -713,7 +731,14 @@ function enterEnemyAttackPhaseInner(state: CombatRunState): boolean {
         } else {
           // Turn B: Boss Signature Active Skill + lock NEXT turn's 3-column slam
           const baseBossHit = applyMonsterAilmentAtkMultiplier(
-            computeBossBoulderDamage(m, chapter, m.bossTurnCounter, isEndless, state.heroMaxHp),
+            computeBossBoulderDamage(
+              m,
+              chapter,
+              m.bossTurnCounter,
+              isEndless,
+              state.heroMaxHp,
+              state.mode === 'campaign',
+            ),
             isBurned,
             isParalyzed,
           );
@@ -1125,14 +1150,18 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
 
     if (m.frozenTurns > 0) {
       m.frozenTurns = Math.max(0, m.frozenTurns - 1);
-      if (m.frozenTurns === 0 && m.isBoss) {
+      if (m.frozenTurns === 0 && (m.isBoss || m.isMiniBoss || m.isElite)) {
         m.bossFreezeResistTurns = Math.max(1, (m.bossFreezeResistTurns ?? 2) - 1);
       }
       continue;
     }
 
-    // Boss got its unfrozen action turn: tick down post-thaw freeze resistance
-    if (!state.isFreeWaveAdvance && m.isBoss && (m.bossFreezeResistTurns ?? 0) > 0) {
+    // Boss/Mini-Boss/Elite got its unfrozen action turn: tick down post-thaw freeze resistance
+    if (
+      !state.isFreeWaveAdvance &&
+      (m.isBoss || m.isMiniBoss || m.isElite) &&
+      (m.bossFreezeResistTurns ?? 0) > 0
+    ) {
       m.bossFreezeResistTurns = Math.max(0, (m.bossFreezeResistTurns ?? 0) - 1);
     }
 
@@ -1168,7 +1197,12 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
 
     const nextBottomRow = m.row + 1 + m.gridH - 1;
     if (nextBottomRow >= 7) {
-      const rawBreachDmg = computeBreachDamage(m, chapter, isEndless);
+      const rawBreachDmg = computeBreachDamage(
+        m,
+        chapter,
+        isEndless,
+        state.mode === 'campaign',
+      );
       const breachDmg = applyMonsterAilmentAtkMultiplier(rawBreachDmg, wasBurned, wasParalyzed);
       const feet = gridCellFeetPos(m.col, m.row, m.gridW, m.gridH);
       if (m.explodesOnDeath || m.isBoss || m.isMiniBoss) {
@@ -1472,7 +1506,14 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
           Math.min(BOARD.cols - 1, Math.floor((state.heroX - BOARD.left) / BOARD.tileSize)),
         );
         const fullSlam = applyMonsterAilmentAtkMultiplier(
-          computeBossBoulderDamage(simMonster, chapter, m.bossTurnCounter + 1, isEndless, state.heroMaxHp),
+          computeBossBoulderDamage(
+            simMonster,
+            chapter,
+            m.bossTurnCounter + 1,
+            isEndless,
+            state.heroMaxHp,
+            state.mode === 'campaign',
+          ),
           isBurned,
           isParalyzed,
         );
@@ -1508,7 +1549,12 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
 
     if (m.kind !== 'mimic_chest' && m.row + m.gridH >= 7) {
       imminentBreachIds.push(m.id);
-      const rawBreach = computeBreachDamage(simMonster, chapter, isEndless);
+      const rawBreach = computeBreachDamage(
+        simMonster,
+        chapter,
+        isEndless,
+        state.mode === 'campaign',
+      );
       breachHits.push(mitigate(applyMonsterAilmentAtkMultiplier(rawBreach, isBurned, isParalyzed)));
     }
   }

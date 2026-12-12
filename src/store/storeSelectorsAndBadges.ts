@@ -14,10 +14,7 @@ import {
   GEAR_TIER_MAX_LEVEL,
   type GearItemData,
   type GearSlotId,
-  type GearTier,
   MAX_INVENTORY_CAPACITY,
-  MAX_PARAGON_LEVEL,
-  MAX_PET_LEVEL,
   type PersistentSave,
   type SummonBannerId,
   TOTAL_CAMPAIGN_CHAPTERS,
@@ -27,13 +24,11 @@ import {
   ALL_MAGE_IDS,
   MAGE_HERO_META,
   MAGE_STAR_SHARD_COSTS,
-  TALENT_BRANCH_META,
-  computeMageLevelUpCost,
   getLocalDayKey,
 } from '../core/mageArsenalCatalog';
 import {
+  isGearSlotUnlocked,
   isGearUpgradeUnlocked,
-  isKeystonesUnlocked,
   isPetsUnlocked,
 } from './progressionGates';
 import { buildDefaultMagesRecord } from './savePersistence';
@@ -104,6 +99,22 @@ export const DAILY_BOUNTY_EXTRA_GEM_COST = 40;
 export const DAILY_BOUNTY_MAX_EXTRA_TICKETS = 2;
 /** Repeat (non-first) clears of a tier on the same day pay this share of gold/crystals/embers/shards. */
 export const DAILY_BOUNTY_REPEAT_REWARD_RATE = 0.5;
+
+export function getBountyEntry(save: PersistentSave, dayKey = getLocalDayKey()) {
+  const today = save.dailyBountyState?.dayKey === dayKey ? save.dailyBountyState : undefined;
+  const ticketsUsed = Math.max(0, today?.ticketsUsed ?? 0);
+  const freeLeft = Math.max(0, DAILY_BOUNTY_FREE_TICKETS - ticketsUsed);
+  const extraUsed = Math.max(0, ticketsUsed - DAILY_BOUNTY_FREE_TICKETS);
+  const extraLeft = Math.max(0, DAILY_BOUNTY_MAX_EXTRA_TICKETS - extraUsed);
+  return {
+    ticketsUsed,
+    clearedTiers: today?.clearedTiers ?? [],
+    freeLeft,
+    extraLeft,
+    exhausted: freeLeft + extraLeft === 0,
+    costGems: freeLeft > 0 ? 0 : DAILY_BOUNTY_EXTRA_GEM_COST,
+  };
+}
 
 export const ALL_GEAR_SLOTS: readonly GearSlotId[] = [
   'staff',
@@ -351,34 +362,38 @@ export function getBatchSmeltableItems(
   });
 }
 
-/**
- * Triplets the one-tap batch merge can actually forge (T1→T2 … T3→T4). T4→T5 is a deliberate manual
- * merge (T4 normals are also relic Route-B fodder), so it no longer lights the badge / batch button.
- */
-export function countMergeableTriplets(save: PersistentSave): number {
-  let triplets = 0;
-  const pendingReforgeUid = save.pendingReforgePreview?.targetUid;
-  const tiers: readonly GearTier[] = [1, 2, 3];
+/** Count each usable piece once. Smart batch merges can reuse a newly forged item at the next tier. */
+export function getGearMergeSummary(save: PersistentSave) {
+  const pending = save.pendingReforgePreview?.targetUid;
+  const bag = new Map<string, number>();
+  for (const item of save.inventory) {
+    if (item.locked || item.relicId || item.uid === pending || item.tier >= 5) continue;
+    const key = `${item.slot}_${item.tier}`;
+    bag.set(key, (bag.get(key) ?? 0) + 1);
+  }
+
+  let mergeCount = 0;
+  let smartBagMergeCount = 0;
+  const mergeableKeys = new Set<string>();
   for (const slot of ALL_GEAR_SLOTS) {
     const eq = save.equipped[slot];
-    for (const tier of tiers) {
-      let count =
-        eq && eq.tier === tier && eq.uid !== pendingReforgeUid && !eq.relicId ? 1 : 0;
-      for (const inv of save.inventory) {
-        if (
-          !inv.locked &&
-          !inv.relicId &&
-          inv.uid !== pendingReforgeUid &&
-          inv.slot === slot &&
-          inv.tier === tier
-        ) {
-          count += 1;
-        }
-      }
-      triplets += Math.floor(count / 3);
+    let carry = 0;
+    for (const tier of [1, 2, 3, 4] as const) {
+      const key = `${slot}_${tier}`;
+      const inBag = bag.get(key) ?? 0;
+      const count = inBag + (eq && eq.tier === tier && eq.uid !== pending && !eq.relicId ? 1 : 0);
+      if (count >= 3) mergeableKeys.add(key);
+      if (tier === 4) break; // T4 → T5 consumes valuable ascension materials. Manual selection only.
+      mergeCount += Math.floor(count / 3);
+      carry = Math.floor((inBag + carry) / 3);
+      smartBagMergeCount += carry;
     }
   }
-  return triplets;
+  return { mergeCount, smartBagMergeCount, mergeableKeys };
+}
+
+export function countMergeableTriplets(save: PersistentSave): number {
+  return getGearMergeSummary(save).mergeCount;
 }
 
 export function countAffordableUpgrades(save: PersistentSave): number {
@@ -399,76 +414,45 @@ export function canAffordAnyGearUpgrade(save: PersistentSave): boolean {
   return countAffordableUpgrades(save) > 0;
 }
 
+/**
+ * Red-dot discipline: ONLY alert for free/critical actionable items (bag full or empty unlocked slot
+ * that can be equipped for free). Never nag the player to spend gold on upgrades or optional merges.
+ */
 export function getGearNotificationCount(save: PersistentSave): number {
-  const merges = countMergeableTriplets(save);
-  const upgrades = countAffordableUpgrades(save);
   const fullAlert = save.inventory.length >= MAX_INVENTORY_CAPACITY ? 1 : 0;
   const hasEmptySlotFill = ALL_GEAR_SLOTS.some(
-    (slot) => !save.equipped[slot] && save.inventory.some((it) => it.slot === slot),
+    (slot) =>
+      !save.equipped[slot] &&
+      isGearSlotUnlocked(save, slot) &&
+      save.inventory.some((it) => it.slot === slot),
   )
     ? 1
     : 0;
-  return merges + (upgrades > 0 ? 1 : 0) + fullAlert + hasEmptySlotFill;
+  return fullAlert + hasEmptySlotFill;
 }
 
+/**
+ * Red-dot discipline: ONLY alert for 100% free pet unlocks (reached chapter threshold, 0 currency).
+ * Never nag the player to spend gold/crystals on upgrading pets, talents, keystones, or paragon.
+ */
 export function getTalentAndPetNotificationCount(save: PersistentSave): number {
-  let petActions = 0;
+  let freePetUnlocks = 0;
   if (isPetsUnlocked(save)) {
     for (const pid of ALL_PET_IDS) {
       const lv = save.unlockedPets?.[pid] ?? 0;
       const meta = PET_META[pid];
-      if (lv <= 0) {
-        if (save.unlockedChapter >= meta.unlockChapter) {
-          petActions += 1;
-        }
-      } else if (lv < MAX_PET_LEVEL) {
-        const { costGold, costCrystals } = getPetUpgradeCost(lv);
-        if (save.gold >= costGold && save.crystals >= costCrystals) {
-          petActions += 1;
-        }
+      if (lv <= 0 && save.unlockedChapter >= meta.unlockChapter) {
+        freePetUnlocks += 1;
       }
     }
   }
-
-  let hasAffordableTalent = false;
-  for (const meta of TALENT_META) {
-    const lv = save.talents?.[meta.id] ?? 0;
-    if (lv >= meta.maxLevel) continue;
-    const { costGold, costCrystals } = getTalentUpgradeCost(meta, lv);
-    if (save.gold >= costGold && save.crystals >= costCrystals) {
-      hasAffordableTalent = true;
-      break;
-    }
-  }
-
-  let hasAffordableParagon = false;
-  if (isParagonUnlocked(save)) {
-    const paragonLv = Math.max(0, Math.floor(save.paragonLevel ?? 0));
-    if (paragonLv < MAX_PARAGON_LEVEL) {
-      const { costGold, costCrystals } = getParagonUpgradeCost(paragonLv);
-      if (save.gold >= costGold && save.crystals >= costCrystals) {
-        hasAffordableParagon = true;
-      }
-    }
-  }
-
-  let unlockableKeystones = 0;
-  if (isKeystonesUnlocked(save)) {
-    const unlockedKs = save.unlockedKeystones ?? [];
-    for (const br of TALENT_BRANCH_META) {
-      if (unlockedKs.includes(br.keystoneId)) continue;
-      if (
-        getBranchTotalLevels(save, br.nodeIds) >= br.unlockTotalLevels &&
-        save.crystals >= br.unlockCrystals
-      ) {
-        unlockableKeystones += 1;
-      }
-    }
-  }
-
-  return petActions + (hasAffordableTalent || hasAffordableParagon ? 1 : 0) + unlockableKeystones;
+  return freePetUnlocks;
 }
 
+/**
+ * Red-dot discipline: ONLY alert for dedicated shard unlocks or zero-currency shard star-ups.
+ * Never nag the player to spend gold/crystals on leveling up a mage.
+ */
 export function getMageNotificationCount(save: PersistentSave): number {
   let count = 0;
   const mages = save.mages ?? buildDefaultMagesRecord();
@@ -487,21 +471,15 @@ export function getMageNotificationCount(save: PersistentSave): number {
       }
     }
   }
-  const activeId = save.activeMageId ?? 'arcane_apprentice';
-  const activeState = mages[activeId];
-  if (activeState?.unlocked && activeState.level < 60) {
-    const cost = computeMageLevelUpCost(activeState.level);
-    if (save.gold >= cost.gold && save.crystals >= cost.crystals) {
-      count += 1;
-    }
-  }
   return count;
 }
 
-export function getSummonNotificationCount(save: PersistentSave): number {
-  const scrolls = save.wishScrolls ?? 0;
-  if (scrolls > 0) return Math.min(99, scrolls);
-  return save.gems >= TEN_SUMMON_GEM_COST ? 1 : 0;
+/**
+ * Red-dot discipline: NEVER nag players to spend Wish Scrolls, Gems, or Astral Embers in the
+ * Summon Altar (players intentionally hoard scrolls/gems for preferred Daily UP banners).
+ */
+export function getSummonNotificationCount(_save: PersistentSave): number {
+  return 0;
 }
 
 export function getCodexNotificationCount(save: PersistentSave): number {

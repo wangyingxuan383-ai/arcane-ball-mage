@@ -501,10 +501,18 @@ export const TalentAndPetSheet: React.FC = () => {
                       : 'border-[#161c33] from-[#192038] to-[#101526] opacity-90'
                 } ${isBouncing ? 'scale-104 brightness-120' : ''}`}
               >
-                {/* Pet Sprite + Evolution Stage Title + [?] Quick Inspect (>=44x44px hit target) */}
+                {/* The portrait is the inspect button, leaving the full adjacent column for the name. */}
                 <div className="flex items-center gap-1.5">
-                  <div
-                    className={`relative flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-xl border bg-[#0d1326]/90 p-0.5 ${
+                  <button
+                    type="button"
+                    data-testid={`btn-pet-inspect-${petId}`}
+                    aria-label={`查看${meta.name}详情`}
+                    onClick={() => {
+                      soundDirector.unlock();
+                      soundDirector.playButtonUp();
+                      openQuickInspect(`pet:${petId}`);
+                    }}
+                    className={`relative flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border bg-[#0d1326]/90 p-0.5 active:scale-95 ${
                       isUnlocked && stageIdx === 2
                         ? 'border-amber-300 ring-1 ring-amber-400/60'
                         : isUnlocked && stageIdx === 1
@@ -519,37 +527,18 @@ export const TalentAndPetSheet: React.FC = () => {
                         isActive ? 'animate-mage-breathe' : ''
                       } ${!isUnlocked ? 'grayscale-40' : ''}`}
                     />
+                    <span aria-hidden="true" className="sc-pill-stroke absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border border-[#120c22] bg-purple-700 text-[10px]">?</span>
                     {isUnlocked && (
                       <span className="sc-pill-stroke absolute -bottom-1 whitespace-nowrap rounded bg-black/85 px-1 text-[8px] leading-none text-amber-200">
                         Lv.{lv}/{MAX_PET_LEVEL}
                       </span>
                     )}
-                  </div>
+                  </button>
 
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <div className="flex items-center justify-between gap-0.5">
-                      <span className="sc-pill-stroke truncate whitespace-nowrap text-[11px] leading-tight text-white">
-                        {displayTitle}
-                      </span>
-
-                      {/* [?] Quick Inspect Button (>=44×44px DOM touch box) */}
-                      <button
-                        type="button"
-                        data-testid={`btn-pet-inspect-${petId}`}
-                        aria-label={`查看${meta.name}详情`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          soundDirector.unlock();
-                          soundDirector.playButtonUp();
-                          openQuickInspect(`pet:${petId}`);
-                        }}
-                        className="-my-2.5 -mr-1.5 flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center active:scale-90"
-                      >
-                        <span className="sc-pill-stroke flex h-6 w-6 items-center justify-center whitespace-nowrap rounded-full border border-[#120c22] bg-gradient-to-b from-[#6d28d9] to-[#4c1d95] text-[11px] leading-none text-amber-200 shadow">
-                          ?
-                        </span>
-                      </button>
-                    </div>
+                    <span className="sc-pill-stroke text-[11px] leading-snug text-white">
+                      {isUnlocked ? displayTitle.split('·').at(-1) : displayTitle}
+                    </span>
 
                     <div className="flex flex-wrap items-center gap-1">
                       {isUnlocked ? (
@@ -590,13 +579,13 @@ export const TalentAndPetSheet: React.FC = () => {
                 <div className="flex flex-col gap-0.5">
                   <span
                     data-testid={`pet-passive-chip-${petId}`}
-                    className="sc-pill-stroke w-full truncate whitespace-nowrap rounded-md border border-emerald-400/35 bg-black/45 px-1.5 py-0.5 text-[9px] leading-tight text-emerald-300"
+                    className="w-full rounded-md border border-emerald-400/35 bg-black/45 px-1.5 py-1 text-[10px] leading-snug font-bold text-emerald-200"
                   >
                     {renderEmojiSafeText(`${meta.passiveChip} · 每级+3%`)}
                   </span>
                   <span
                     data-testid={`pet-growth-chip-${petId}`}
-                    className={`min-h-[23px] w-full rounded-md border px-1.5 py-0.5 text-[8.5px] leading-[1.2] font-bold ${
+                    className={`min-h-[23px] w-full rounded-md border px-1.5 py-1 text-[10px] leading-snug font-bold ${
                       isUnlocked && stageIdx === 2
                         ? 'border-amber-400/60 bg-[#2a1a08]/90 text-amber-200'
                         : 'border-cyan-400/30 bg-[#0e162e]/95 text-sky-200'
@@ -642,7 +631,7 @@ export const TalentAndPetSheet: React.FC = () => {
                       data-testid={`btn-pet-upgrade-${petId}`}
                       disabled={isPetMax}
                       onClick={() => handleUnlockOrUpgradePet(petId)}
-                      className={`relative flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 px-1.5 py-1 text-[10px] shadow-[0_2px_0_#090d1a] transition-transform ${
+                      className={`relative flex min-h-[44px] min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border-2 px-0.5 py-1 text-[10px] shadow-[0_2px_0_#090d1a] transition-transform ${
                         isPetMax
                           ? 'cursor-default border-[#ffe066] bg-gradient-to-r from-[#b45309] via-[#d97706] to-[#92400e]'
                           : canUpgrade
@@ -653,9 +642,7 @@ export const TalentAndPetSheet: React.FC = () => {
                       {isPetMax ? (
                         <>
                           <span className="sc-emoji text-[10px]">👑</span>
-                          <span className="sc-pill-stroke text-amber-100">
-                            Lv.{MAX_PET_LEVEL}/{MAX_PET_LEVEL} 满级圣兽
-                          </span>
+                          <span className="sc-pill-stroke text-amber-100">满级圣兽</span>
                         </>
                       ) : (
                         <>
@@ -669,8 +656,6 @@ export const TalentAndPetSheet: React.FC = () => {
                             >
                               {costGold}
                             </span>
-                          </span>
-                          <span className="inline-flex items-center gap-0.5">
                             <CrystalIcon size={11} />
                             <span
                               className={`sc-pill-stroke ${
@@ -723,7 +708,7 @@ export const TalentAndPetSheet: React.FC = () => {
           BOTTOM CARD: 3-BRANCH CONNECTED ARCANE TALENT TREE & ULTIMATE KEYSTONES
          ==================================================================== */}
       <section className="sc-card flex shrink-0 flex-col gap-1.5 p-1.5">
-        <div className="flex items-center justify-between gap-1 px-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-1 px-0.5">
           <div className="inline-flex items-center gap-1 whitespace-nowrap">
             <span className="sc-emoji text-xs">🌟</span>
             <h2 className="sc-pill-stroke text-xs text-amber-200">
@@ -811,7 +796,7 @@ export const TalentAndPetSheet: React.FC = () => {
                             Lv.{lv}/{meta.maxLevel}
                           </span>
                           {canAfford && (
-                            <span className="animate-badge-pip flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#120c22] bg-[#28d73c] text-[8px] font-black text-white">
+                            <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#120c22] bg-[#28d73c] text-[8px] font-black text-white">
                               ▲
                             </span>
                           )}
@@ -831,7 +816,7 @@ export const TalentAndPetSheet: React.FC = () => {
 
                         {/* Lv.0 Preview Chip vs Lv.1+ Active Emerald Chip */}
                         <span
-                          className={`sc-pill-stroke max-w-full truncate whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[8.5px] leading-none ${
+                          className={`max-w-full rounded-lg border px-1 py-0.5 text-center text-[10px] leading-snug font-bold ${
                             lv > 0
                               ? 'border-emerald-950 bg-gradient-to-b from-[#34d399] to-[#059669] text-white'
                               : 'border-amber-400/45 bg-[#12182d] text-amber-200'
@@ -841,7 +826,7 @@ export const TalentAndPetSheet: React.FC = () => {
                         </span>
 
                         {/* Single-Line Cost Bar (<CoinIcon /> / <CrystalIcon />) */}
-                        <div className="flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-md bg-black/55 px-1 py-0.5 text-[8.5px] leading-none">
+                        <div className="flex w-full flex-wrap items-center justify-center gap-1 rounded-md bg-black/55 px-1 py-0.5 text-[9px] leading-tight">
                           {isMax ? (
                             <span className="sc-pill-stroke text-amber-300">已满级</span>
                           ) : (
@@ -906,7 +891,7 @@ export const TalentAndPetSheet: React.FC = () => {
                   {/* Top Row: Branch Level Progress + [?] Quick Inspect (>=44x44px hit box) */}
                   <div className="flex items-center justify-between gap-0.5">
                     <span
-                      className={`sc-pill-stroke whitespace-nowrap rounded-full px-1.5 py-0.5 text-[8.5px] leading-none ${
+                      className={`sc-pill-stroke min-w-0 flex-1 rounded-lg px-0.5 py-0.5 text-center text-[9px] leading-snug ${
                         isKeystoneUnlocked || (keystonesUnlocked && meetsLevelReq)
                           ? 'bg-emerald-600 text-white'
                           : 'bg-black/55 text-slate-300'
@@ -915,7 +900,7 @@ export const TalentAndPetSheet: React.FC = () => {
                       {isKeystoneUnlocked
                         ? '法则觉醒'
                         : !keystonesUnlocked
-                          ? '🔒 第10章解锁'
+                          ? '第10章'
                           : `感悟 ${branchLv}/${branch.unlockTotalLevels}`}
                     </span>
 
@@ -945,7 +930,7 @@ export const TalentAndPetSheet: React.FC = () => {
                         {branch.keystoneName}
                       </span>
                     </div>
-                    <p className="text-[8.5px] leading-[1.25] font-bold text-slate-200/95">
+                    <p className="text-[10px] leading-snug font-bold text-slate-200/95">
                       {renderEmojiSafeText(branch.keystoneDesc)}
                     </p>
                   </div>

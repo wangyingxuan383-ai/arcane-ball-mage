@@ -1,7 +1,7 @@
 /**
  * v7.2 任务 / 成就 / 签到 —— 简单列表弹窗（刻意保持朴素，不做额外美化）。
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { getLocalDayKey } from '../core/mageArsenalCatalog';
 import { computeCollectionBonus } from '../core/catalog';
 import {
@@ -14,7 +14,6 @@ import {
   formatQuestReward,
   getDailyActivity,
   getNextLoginDay,
-  isAchievementClaimable,
   rollQuestState,
 } from '../store/questLogic';
 import { useGameStore } from '../store/useGameStore';
@@ -53,7 +52,7 @@ const Row: React.FC<{
         data-testid={testId}
         disabled={claimed || !done}
         onClick={onClaim}
-        className={`min-h-[36px] min-w-[56px] rounded-lg px-2 text-[11px] ${
+        className={`min-h-[44px] min-w-[56px] rounded-lg px-2 text-[11px] ${
           claimed
             ? 'bg-slate-700 text-slate-400'
             : done
@@ -78,19 +77,31 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const dayKey = getLocalDayKey();
   const q = rollQuestState(save.questState, dayKey);
   const activity = getDailyActivity(q);
-  const claimedAch = save.claimedAchievementIds ?? [];
+  const achievements = useMemo(() => {
+    if (tab !== 'achieve') return [];
+    const claimedIds = new Set(save.claimedAchievementIds);
+    return ACHIEVEMENTS.map((a) => {
+      const progress = a.progress(save);
+      const claimed = claimedIds.has(a.id);
+      return { a, progress, claimed, rank: claimed ? 2 : progress >= a.target ? 0 : 1 };
+    }).sort((x, y) => x.rank - y.rank);
+  }, [tab, save]);
   const nextLoginDay = getNextLoginDay(save);
   const loginReady = canClaimLogin(save, dayKey);
-  const collection = computeCollectionBonus(save);
+  const justCompletedWeek =
+    !loginReady &&
+    save.loginState?.cycleDay === 6 &&
+    save.loginState?.lastClaimDayKey === dayKey;
+  const collection = useMemo(() => computeCollectionBonus(save), [save]);
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-3"
+      className="safe-modal-overlay fixed inset-0 z-[80] mx-auto flex h-full w-full max-w-[480px] items-center justify-center bg-black/75 px-3"
       data-testid="quest-hub-modal"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[86vh] w-full max-w-[420px] flex-col rounded-2xl border-2 border-[#2a3558] bg-[#121a30] p-3"
+        className="flex max-h-full w-full max-w-[420px] flex-col rounded-2xl border-2 border-[#2a3558] bg-[#121a30] p-3"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-2 flex items-center justify-between">
@@ -98,8 +109,9 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           <button
             type="button"
             data-testid="btn-close-quest-hub"
+            aria-label="关闭任务与成就"
             onClick={onClose}
-            className="min-h-[36px] min-w-[36px] rounded-lg bg-slate-700 text-white"
+            className="min-h-[44px] min-w-[44px] rounded-lg bg-slate-700 text-white"
           >
             ✕
           </button>
@@ -111,7 +123,7 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               type="button"
               data-testid={`quest-tab-${t.id}`}
               onClick={() => setTab(t.id)}
-              className={`min-h-[34px] flex-1 rounded-lg text-[12px] ${
+              className={`min-h-[40px] flex-1 rounded-lg text-[12px] ${
                 tab === t.id ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-300'
               }`}
             >
@@ -120,7 +132,7 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           ))}
         </div>
 
-        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+        <div key={tab} className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
           {tab === 'daily' && (
             <>
               <div className="rounded-xl bg-white/5 p-2">
@@ -193,25 +205,19 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   {collection.sRelics}
                 </div>
               </div>
-              {[...ACHIEVEMENTS]
-                .sort((a, b) => {
-                  const rank = (id: string) =>
-                    isAchievementClaimable(save, id) ? 0 : claimedAch.includes(id) ? 2 : 1;
-                  return rank(a.id) - rank(b.id);
-                })
-                .map((a) => (
-                  <Row
-                    key={a.id}
-                    icon={a.icon}
-                    title={a.title}
-                    progress={a.progress(save)}
-                    target={a.target}
-                    rewardText={formatQuestReward(a.reward)}
-                    claimed={claimedAch.includes(a.id)}
-                    testId={`btn-claim-${a.id}`}
-                    onClaim={() => claimAchievementReward(a.id)}
-                  />
-                ))}
+              {achievements.map(({ a, progress, claimed }) => (
+                <Row
+                  key={a.id}
+                  icon={a.icon}
+                  title={a.title}
+                  progress={progress}
+                  target={a.target}
+                  rewardText={formatQuestReward(a.reward)}
+                  claimed={claimed}
+                  testId={`btn-claim-${a.id}`}
+                  onClaim={() => claimAchievementReward(a.id)}
+                />
+              ))}
             </>
           )}
 
@@ -219,7 +225,7 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             <>
               <div className="grid grid-cols-4 gap-1.5">
                 {LOGIN_CALENDAR_REWARDS.map((r, i) => {
-                  const past = i < nextLoginDay;
+                  const past = justCompletedWeek || i < nextLoginDay;
                   const today = loginReady && i === nextLoginDay;
                   return (
                     <div
@@ -235,6 +241,12 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                       第 {i + 1} 天
                       <br />
                       {formatQuestReward(r)}
+                      {past && (
+                        <>
+                          <br />
+                          <span className="text-[9px] text-emerald-300">已领</span>
+                        </>
+                      )}
                     </div>
                   );
                 })}

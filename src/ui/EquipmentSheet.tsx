@@ -36,7 +36,6 @@ import {
   SET_CONVERT_CRYSTAL_COST,
   SET_CONVERT_GOLD_COST,
   buildDefaultMagesRecord,
-  countMergeableTriplets,
   enrichGearItemIfNeeded,
   getBatchSmeltableItems,
   getGearSlotUnlockChapter,
@@ -51,6 +50,7 @@ import {
   isTreasureChestUnlocked,
   useGameStore,
 } from '../store/useGameStore';
+import { getGearMergeSummary } from '../store/storeSelectorsAndBadges';
 import { CodexBookIcon, CoinIcon, CrystalIcon, GemIcon } from './GameIcons';
 import { JuicyButton } from './JuicyButton';
 import { renderEmojiSafeText } from './emojiText';
@@ -1500,7 +1500,7 @@ const BatchSmeltModal: React.FC<BatchSmeltModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-modal-pop sc-card relative flex w-full max-w-[374px] flex-col gap-2.5 p-4"
+        className="animate-modal-pop sc-card relative flex max-h-full w-full max-w-[374px] flex-col gap-2.5 overflow-y-auto p-4"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-2">
@@ -1734,8 +1734,10 @@ export const EquipmentSheet: React.FC = () => {
   const [fullBagBlockedAlert, setFullBagBlockedAlert] = useState(false);
   const [vaultToast, setVaultToast] = useState<VaultToast | null>(null);
   const [forgeFlashTick, setForgeFlashTick] = useState(0);
+  const [setsExpanded, setSetsExpanded] = useState(false);
 
   const timersRef = useRef<number[]>([]);
+  const bagRef = useRef<HTMLDivElement>(null);
 
   const clearAllTimers = useCallback(() => {
     for (const id of timersRef.current) {
@@ -1878,59 +1880,24 @@ export const EquipmentSheet: React.FC = () => {
 
   const heroStats = useMemo(() => computeHeroTotalStats(save), [save]);
   const setCounts = useMemo(() => computeEquippedSetCounts(save.equipped), [save.equipped]);
-  const mergeCount = useMemo(() => countMergeableTriplets(save), [save]);
+  const orderedSetIds = useMemo(
+    () =>
+      [...ALL_GEAR_SET_IDS].sort((a, b) => {
+        const diff = (setCounts[b] ?? 0) - (setCounts[a] ?? 0);
+        return diff !== 0 ? diff : ALL_GEAR_SET_IDS.indexOf(a) - ALL_GEAR_SET_IDS.indexOf(b);
+      }),
+    [setCounts],
+  );
+  const { mergeCount, smartBagMergeCount, mergeableKeys } = useMemo(
+    () => getGearMergeSummary(save),
+    [save],
+  );
 
   const awakenedSlots = useMemo(
     () => ALL_GEAR_SLOTS.filter((slot) => (save.equipped[slot]?.tier ?? 0) >= 3),
     [save.equipped],
   );
 
-  // Precompute which unlocked (slot, tier) pairs form a mergeable triplet
-  const mergeableKeys = useMemo(() => {
-    const pendingUid = save.pendingReforgePreview?.targetUid;
-    const keys = new Set<string>();
-    const counts = new Map<string, number>();
-    for (const piece of Object.values(save.equipped)) {
-      if (
-        piece &&
-        piece.uid !== pendingUid &&
-        piece.tier < 5 &&
-        !piece.relicId
-      ) {
-        const k = `${piece.slot}_${piece.tier}`;
-        counts.set(k, (counts.get(k) ?? 0) + 1);
-      }
-    }
-    for (const inv of save.inventory) {
-      if (!inv.locked && !inv.relicId && inv.uid !== pendingUid && inv.tier < 5) {
-        const k = `${inv.slot}_${inv.tier}`;
-        counts.set(k, (counts.get(k) ?? 0) + 1);
-      }
-    }
-    counts.forEach((cnt, k) => {
-      if (cnt >= 3) keys.add(k);
-    });
-    return keys;
-  }, [save.equipped, save.inventory, save.pendingReforgePreview?.targetUid]);
-
-  const smartBagMergeCount = useMemo(() => {
-    const pendingUid = save.pendingReforgePreview?.targetUid;
-    let total = 0;
-    for (const tier of [1, 2, 3] as const) {
-      for (const slot of ALL_GEAR_SLOTS) {
-        const cnt = save.inventory.filter(
-          (it) =>
-            !it.locked &&
-            !it.relicId &&
-            it.uid !== pendingUid &&
-            it.slot === slot &&
-            it.tier === tier,
-        ).length;
-        total += Math.floor(cnt / 3);
-      }
-    }
-    return total;
-  }, [save.inventory, save.pendingReforgePreview?.targetUid]);
 
   const selectedBagItem = useMemo(
     () =>
@@ -2258,11 +2225,8 @@ export const EquipmentSheet: React.FC = () => {
       soundDirector.playWarningSiren();
       setFullBagBlockedAlert(true);
       setBatchSmeltOpen(true);
-      showToast(
-        'rose',
-        '🎒',
-        `战利品背包已满 (${MAX_INVENTORY_CAPACITY}/${MAX_INVENTORY_CAPACITY})！未扣宝石，请先清理`,
-      );
+      // The cleanup dialog already explains the blocked chest and the unchanged balance.
+      setVaultToast(null);
       return;
     }
     if (!res.ok || !res.item) return;
@@ -2429,7 +2393,7 @@ export const EquipmentSheet: React.FC = () => {
                 S神装
               </span>
             ) : canUpgrade ? (
-              <span className="animate-badge-pip flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border border-[#120c22] bg-[#28d73c] text-[8px] font-black text-white">
+              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border border-[#120c22] bg-[#28d73c] text-[8px] font-black text-white">
                 ▲
               </span>
             ) : item.tier >= 5 ? (
@@ -2487,7 +2451,7 @@ export const EquipmentSheet: React.FC = () => {
         </span>
 
         {item.relicId && canUpgrade && (
-          <span className="animate-badge-pip pointer-events-none absolute -top-1.5 -right-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#120c22] bg-[#28d73c] text-[8px] font-black text-white">
+          <span className="pointer-events-none absolute -top-1.5 -right-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#120c22] bg-[#28d73c] text-[8px] font-black text-white">
             ▲
           </span>
         )}
@@ -2531,7 +2495,7 @@ export const EquipmentSheet: React.FC = () => {
   return (
     <div
       data-testid="equipment-sheet"
-      className="relative flex h-full min-h-0 w-full flex-col justify-between gap-1.5 py-0.5"
+      className="relative h-full min-h-0 w-full"
     >
       {/* Floating Juicy Feedback Toast (Visible Above Open Modals Too via z-[75]!) */}
       {vaultToast && (
@@ -2569,13 +2533,18 @@ export const EquipmentSheet: React.FC = () => {
         </div>
       )}
 
+      {/* Full-Page Smooth Scrollable Equipment Sheet (Paperdoll + Sets + Controls + Full 80-Slot Bag) */}
+      <div
+        data-testid="equipment-scroll-body"
+        className="flex h-full min-h-0 w-full flex-col gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain scroll-smooth px-0.5 py-0.5 pb-4 motion-reduce:scroll-auto"
+      >
       {/* Top Half: Visual Paperdoll (Left 3 Slots + Active Playable Mage + Right 3 Slots) */}
       <div className="sc-card relative flex shrink-0 items-center justify-between px-2 py-2">
         <div className="flex flex-col gap-1.5">{LEFT_SLOTS.map(renderPaperdollSlot)}</div>
 
         {/* Center Playable Mage Stage */}
         <div className="flex min-w-0 flex-1 flex-col items-center justify-center px-1">
-          <div className="mb-1 flex items-center gap-1">
+          <div className="mb-1 flex flex-wrap items-center justify-center gap-1">
             <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-black/75 bg-gradient-to-b from-[#ff7a45] to-[#c93b14] px-2 py-0.5 text-[11px]">
               <span className="sc-emoji text-[11px]">⚔️</span>
               <span className="sc-pill-stroke">{heroStats.atk}</span>
@@ -2629,10 +2598,10 @@ export const EquipmentSheet: React.FC = () => {
               soundDirector.playButtonUp();
               setActiveTab('mages');
             }}
-            className="group flex cursor-pointer flex-col items-center focus:outline-none active:scale-95"
+            className="group flex w-full cursor-pointer flex-col items-center active:scale-95"
           >
             <div
-              className={`relative flex w-26 items-end justify-center ${
+              className={`relative flex w-26 max-w-full items-end justify-center ${
                 awakenedSlots.length > 0 ? 'h-24' : 'h-29'
               }`}
             >
@@ -2698,37 +2667,134 @@ export const EquipmentSheet: React.FC = () => {
         )}
       </div>
 
-      {/* Set Resonance Bar (8 Gear Sets in 4×2 Grid!) + Shortcut to Summon S-Relics */}
+      {/* Center CTA Bar: 1-Tap 3-in-1 Merge + Daily Free / 25 Gem Treasure Chest */}
+      <div className="grid shrink-0 grid-cols-[1fr_1.1fr_auto] gap-1.5">
+        <JuicyButton
+          data-testid="btn-merge-three"
+          variant={mergeCount > 0 ? 'purple' : 'slate'}
+          size="sm"
+          disabled={mergeCount === 0}
+          onClick={handleMergeClick}
+          className={`min-h-[46px] w-full ${
+            mergeCount > 0 ? 'rounded-2xl ring-2 ring-amber-300/80' : ''
+          }`}
+          faceClassName="px-1! py-1.5 whitespace-nowrap"
+          labelClassName="text-xs whitespace-nowrap"
+        >
+          <span className="sc-emoji">✨</span>
+          <span>{mergeCount > 0 ? `三合一 (${mergeCount})` : '一键三合一'}</span>
+        </JuicyButton>
+
+        <JuicyButton
+          data-testid="btn-open-chest"
+          variant={
+            !chestUnlocked
+              ? 'slate'
+              : isFreeChestNow
+                ? 'green'
+                : canAffordChest
+                  ? 'gold'
+                  : 'slate'
+          }
+          size="sm"
+          badgeDot={isFreeChestNow && save.unlockedChapter >= 2}
+          disabled={chestUnlocked && !canAffordChest}
+          onClick={handleOpenChestClick}
+          className="min-h-[46px] w-full"
+          faceClassName="px-1! py-1.5 whitespace-nowrap"
+          labelClassName="text-xs whitespace-nowrap gap-1"
+        >
+          {!chestUnlocked ? (
+            <>
+              <span className="sc-emoji text-sm">🔒</span>
+              <span>第2章开箱</span>
+            </>
+          ) : isFreeChestNow ? (
+            <>
+              <span className="sc-emoji text-sm">🎁</span>
+              <span>免费开箱</span>
+            </>
+          ) : (
+            <>
+              <img
+                src="/assets/sprites/icon_chest_gold.png"
+                alt=""
+                aria-hidden="true"
+                className="h-5 w-5 shrink-0 object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)]"
+              />
+              <span>开箱</span>
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5 text-xs">
+                <GemIcon size={12} />
+                <span className="sc-pill-stroke text-sky-200">{chestGemCostNow}</span>
+              </span>
+            </>
+          )}
+        </JuicyButton>
+        <JuicyButton
+          data-testid="btn-jump-to-bag"
+          aria-label={`查看背包，已使用 ${bagCount} 格`}
+          variant="blue"
+          size="sm"
+          onClick={() => bagRef.current?.scrollIntoView({ block: 'start' })}
+          faceClassName="px-2!"
+          labelClassName="text-xs whitespace-nowrap"
+        >
+          背包 ↓
+        </JuicyButton>
+      </div>
+
+      {/* Set Resonance Bar (12 Gear Sets — Sleek Collapsible Strip by Default, Expandable to 4×3 Grid) */}
       <div
         data-testid="gear-set-resonance-bar"
         className="sc-card flex shrink-0 flex-col gap-1 px-2 py-1.5"
       >
-        <div className="flex items-center justify-between gap-2 px-0.5">
-          <span className="sc-pill-stroke whitespace-nowrap text-[10.5px] text-slate-200">
-            {renderEmojiSafeText('✨ 12大套装共鸣（2件 / 4件激活加成）')}
+        <div className="flex items-center justify-between gap-1 px-0.5">
+          <span className="sc-pill-stroke min-w-0 truncate whitespace-nowrap text-[10px] text-slate-200">
+            {renderEmojiSafeText('✨ 12大套装共鸣')}
           </span>
-          <button
-            type="button"
-            data-testid="btn-goto-summon-relics"
-            onClick={() => {
-              soundDirector.unlock();
-              if (!isSummonUnlocked) {
-                soundDirector.playButtonDown();
-                showToast('amber', '🔒', '通关第 3 章解锁【星界祈愿】');
-                return;
-              }
-              soundDirector.playButtonUp();
-              setActiveTab('summon');
-            }}
-            className="sc-pill-stroke relative inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/80 bg-gradient-to-r from-[#6d28d9] via-[#9333ea] to-[#b45309] px-2.5 py-0.5 text-[10px] text-amber-100 shadow-xs after:absolute after:-inset-x-1 after:-inset-y-3 after:content-[''] active:scale-95"
-          >
-            <span className="sc-emoji text-[10px]">🔮</span>
-            <span>前往神装祈愿 ›</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="btn-toggle-all-sets"
+              aria-expanded={setsExpanded}
+              onClick={() => {
+                soundDirector.unlock();
+                soundDirector.playButtonUp();
+                setSetsExpanded((prev) => !prev);
+              }}
+              className="sc-pill-stroke relative inline-flex cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-full border border-sky-300/60 bg-[#162140] px-2 py-0.5 text-[9.5px] text-sky-200 shadow-xs after:absolute after:-inset-x-0.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
+            >
+              <span>{setsExpanded ? '收起 ▴' : '展开全部12套 ▾'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="btn-goto-summon-relics"
+              onClick={() => {
+                soundDirector.unlock();
+                if (!isSummonUnlocked) {
+                  soundDirector.playButtonDown();
+                  showToast('amber', '🔒', '通关第 3 章解锁【星界祈愿】');
+                  return;
+                }
+                soundDirector.playButtonUp();
+                setActiveTab('summon');
+              }}
+              className="sc-pill-stroke relative inline-flex cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-full border border-amber-300/80 bg-gradient-to-r from-[#6d28d9] via-[#9333ea] to-[#b45309] px-2 py-0.5 text-[9.5px] text-amber-100 shadow-xs after:absolute after:-inset-x-0.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
+            >
+              <span className="sc-emoji text-[9.5px]">🔮</span>
+              <span>神装祈愿 ›</span>
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-1">
-          {ALL_GEAR_SET_IDS.map((setId) => {
+        <div
+          className={
+            setsExpanded
+              ? 'grid grid-cols-4 gap-1'
+              : 'flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+          }
+        >
+          {orderedSetIds.map((setId) => {
             const setMeta = GEAR_SET_META[setId];
             const cnt = setCounts[setId] ?? 0;
             const is4Pc = cnt >= 4;
@@ -2744,7 +2810,9 @@ export const EquipmentSheet: React.FC = () => {
                   soundDirector.playButtonUp();
                   openQuickInspect(`gear_set:${setId}`);
                 }}
-                className={`relative flex min-h-[42px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-0.5 transition-transform active:scale-95 ${
+                className={`relative flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border px-1.5 py-0.5 transition-transform active:scale-95 ${
+                  setsExpanded ? 'min-h-[40px]' : 'min-h-[38px] min-w-[82px] shrink-0'
+                } ${
                   is4Pc
                     ? 'border-[#ffe066] bg-gradient-to-b from-[#78350f] to-[#451a03] shadow-[0_0_10px_rgba(251,191,36,0.45)]'
                     : is2Pc
@@ -2775,76 +2843,10 @@ export const EquipmentSheet: React.FC = () => {
         </div>
       </div>
 
-      {/* Center CTA Bar: 1-Tap 3-in-1 Merge + Daily Free / 25 Gem Treasure Chest */}
-      <div className="grid shrink-0 grid-cols-2 gap-2">
-        <JuicyButton
-          data-testid="btn-merge-three"
-          variant={mergeCount > 0 ? 'purple' : 'slate'}
-          size="sm"
-          badgeCount={mergeCount}
-          disabled={mergeCount === 0}
-          onClick={handleMergeClick}
-          className={`min-h-[46px] w-full ${
-            mergeCount > 0 ? 'rounded-2xl ring-2 ring-amber-300/80' : ''
-          }`}
-          faceClassName="px-2.5 py-1.5 whitespace-nowrap"
-          labelClassName="text-sm whitespace-nowrap"
-        >
-          <span className="sc-emoji">✨</span>
-          <span>一键三合一</span>
-        </JuicyButton>
-
-        <JuicyButton
-          data-testid="btn-open-chest"
-          variant={
-            !chestUnlocked
-              ? 'slate'
-              : isFreeChestNow
-                ? 'green'
-                : canAffordChest
-                  ? 'gold'
-                  : 'slate'
-          }
-          size="sm"
-          badgeDot={isFreeChestNow && save.unlockedChapter >= 2}
-          disabled={chestUnlocked && !canAffordChest}
-          onClick={handleOpenChestClick}
-          className="min-h-[46px] w-full"
-          faceClassName="px-2 py-1.5 whitespace-nowrap"
-          labelClassName="text-xs whitespace-nowrap gap-1"
-        >
-          {!chestUnlocked ? (
-            <>
-              <span className="sc-emoji text-sm">🔒</span>
-              <span>秘宝金箱 (第2章)</span>
-            </>
-          ) : isFreeChestNow ? (
-            <>
-              <span className="sc-emoji text-sm">🎁</span>
-              <span>每日免费开箱</span>
-            </>
-          ) : (
-            <>
-              <img
-                src="/assets/sprites/icon_chest_gold.png"
-                alt=""
-                aria-hidden="true"
-                className="h-5 w-5 shrink-0 object-contain drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)]"
-              />
-              <span>秘宝金箱</span>
-              <span className="inline-flex items-center gap-0.5 rounded-full bg-black/45 px-1.5 py-0.5 text-xs">
-                <GemIcon size={12} />
-                <span className="sc-pill-stroke text-sky-200">{chestGemCostNow}</span>
-              </span>
-            </>
-          )}
-        </JuicyButton>
-      </div>
-
-      {/* Bottom 80-Slot Vault Bag Grid with Capacity Bar & Smart Merge / Batch Smelt / Sort Controls */}
-      <div className="sc-card flex min-h-0 flex-1 flex-col p-2">
-        {/* Top Row: Explicit 80-Slot Capacity Pill + Progress Bar */}
-        <div className="mb-1.5 flex flex-col gap-1.5">
+      {/* Bottom 80-Slot Vault Bag Grid with Sticky Controls & Full-Height Flow */}
+      <div ref={bagRef} className="sc-card flex shrink-0 flex-col p-2">
+        {/* Top Row: Sticky 80-Slot Capacity Pill + Quick Vault Actions */}
+        <div className="sticky top-0 z-10 -mx-2 -mt-2 mb-1.5 flex flex-col gap-1.5 rounded-t-[18px] border-b border-white/10 bg-[#151d38]/95 px-2 pt-2 pb-1.5 backdrop-blur-xs">
           <div className="flex items-center justify-between gap-2">
             <span
               data-testid="bag-capacity-badge"
@@ -2882,7 +2884,7 @@ export const EquipmentSheet: React.FC = () => {
           </div>
 
           {/* Quick Vault Actions Row: [✨ 一键智能合成] + [🧹 一键熔炼] + [↕️ 整理] (All >= 44px!) */}
-          <div className="grid grid-cols-[1.3fr_1fr_auto] gap-1.5">
+          <div className="grid grid-cols-[1.3fr_1fr_auto] gap-1.5 max-[360px]:[&>button]:min-w-0 max-[360px]:[&>button]:gap-0.5 max-[360px]:[&>button]:px-1">
             <button
               type="button"
               data-testid="btn-smart-batch-merge"
@@ -2895,7 +2897,7 @@ export const EquipmentSheet: React.FC = () => {
               }`}
             >
               <span className="sc-emoji text-xs">✨</span>
-              <span className="sc-pill-stroke text-white">一键智能合成</span>
+              <span className="sc-pill-stroke text-white"><span className="max-[360px]:hidden">一键</span>智能合成</span>
               {smartBagMergeCount > 0 && (
                 <span className="sc-pill-stroke rounded-full bg-amber-500 px-1.5 py-0.5 text-[9.5px] leading-none text-white">
                   {smartBagMergeCount}
@@ -2934,8 +2936,11 @@ export const EquipmentSheet: React.FC = () => {
           </div>
         </div>
 
-        {/* 5-Column Bag Grid */}
-        <div className="grid flex-1 grid-cols-5 content-start gap-1.5 overflow-y-auto pr-0.5">
+        {/* 5-Column Bag Grid (Expands naturally inside full-page Equipment scroller) */}
+        <div
+          data-testid="equipment-bag-grid"
+          className="grid grid-cols-5 content-start gap-1.5"
+        >
           {Array.from({ length: bagDisplaySlots }).map((_, idx) => {
             const item = save.inventory[idx];
             if (!item) {
@@ -3010,7 +3015,7 @@ export const EquipmentSheet: React.FC = () => {
                     S神装
                   </span>
                 ) : highlightMerge ? (
-                  <span className="animate-badge-pip absolute -top-1 -right-1 h-3 w-3 rounded-full border border-black bg-amber-300" />
+                  <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-black bg-amber-300" />
                 ) : null}
 
                 {/* Bottom-Left: Set Icon or Locked Level */}
@@ -3037,6 +3042,7 @@ export const EquipmentSheet: React.FC = () => {
             );
           })}
         </div>
+      </div>
       </div>
 
       {/* Sub-Modal 1: Equipped Slot Detail, Safe Reforge / Set Picker / Dual-Route Relic Ascend & +1 / +5 Upgrade */}

@@ -52,6 +52,7 @@ import {
 } from '../core/mageArsenalCatalog';
 import {
   AUTOSAVE_RUN_KEY,
+  CHECKPOINT_SAFE_PHASES,
   type SerializedBall,
   type SerializedRunState,
   hydrateCheckpointFromNativePreferences,
@@ -157,6 +158,7 @@ import {
 } from './savePersistence';
 import {
   ALL_GEAR_SLOTS,
+  getBountyEntry,
   CHEST_GEM_COST,
   DAILY_BOUNTY_EXTRA_GEM_COST,
   DAILY_BOUNTY_FREE_TICKETS,
@@ -359,8 +361,16 @@ function recordRunQuestProgress(
   }
   if (run.mode === 'endless_tower') {
     const start = Math.max(1, run.endlessStartFloor ?? 1);
-    const cleared = Math.max(0, run.wave - (outcome === 'defeat' ? 1 : 0) - (start - 1));
+    const clearedFloors = Math.max(0, run.wave - (outcome === 'defeat' ? 1 : 0));
+    const cleared = Math.max(0, clearedFloors - (start - 1));
     next = recordQuestProgress(next, 'endless_floors', cleared, day);
+    const endlessBossesDefeated = Math.max(
+      0,
+      Math.floor(clearedFloors / 5) - Math.floor((start - 1) / 5),
+    );
+    if (endlessBossesDefeated > 0) {
+      next = recordQuestProgress(next, 'bosses_defeated', endlessBossesDefeated, day);
+    }
   }
   return bumpLifetimeStat(next, 'relicsObtained', run.runRelics?.length ?? 0);
 }
@@ -400,13 +410,13 @@ export interface GameStoreState {
   startBattle: (chapterId?: number) => void;
   /** v7.2: optional skip-ahead start floor (clamped to best record − 5) */
   startEndlessTower: (startFloor?: number) => void;
-  startDailyBountyBattle: (tier: DailyBountyTier) => {
+  startDailyBountyBattle: (tier: DailyBountyTier, maxGemCost?: number) => {
     ok: boolean;
     costGems: number;
     error?: string;
   };
   resumeSavedBattle: () => void;
-  retryCurrentBattle: () => void;
+  retryCurrentBattle: (maxBountyGemCost?: number) => void;
   returnToHome: (targetTab?: LobbyTabId) => void;
   saveMidRunCheckpoint: (run: CombatRunState) => void;
   persistVolleyLaunchCheckpoint: (run: CombatRunState) => void;
@@ -606,15 +616,6 @@ const initialSave = loadSaveSyncFromLocalStorage();
 syncAudioDirectorWithSave(initialSave);
 const initialAutoSavedRun = loadAutoSavedRun();
 
-const CHECKPOINT_SAFE_PHASES = new Set<CombatRunState['phase']>([
-  'aiming',
-  'skill_picker',
-  'shooting',
-  'hero_catch_move',
-  'enemy_attack',
-  'enemy_march',
-]);
-
 export const useGameStore = create<GameStoreState>((set, get) => {
   /** v7.2: add quest/lifetime progress to a save that is about to be committed */
   const withQuest = (s: PersistentSave, metric: QuestMetric, amount: number): PersistentSave =>
@@ -793,27 +794,19 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
     },
 
-    startDailyBountyBattle: (tier) => {
+    startDailyBountyBattle: (tier, maxGemCost = DAILY_BOUNTY_EXTRA_GEM_COST) => {
       if (tier !== 1 && tier !== 2 && tier !== 3 && tier !== 4) {
         return { ok: false, costGems: 0, error: '悬赏难度阶位无效' };
       }
       const { save, activeRun, autoSavedRun, runInstanceId, settledRunInstanceId } = get();
-      const unsettled =
-        activeRun && settledRunInstanceId !== runInstanceId
-          ? activeRun
-          : !activeRun
-            ? autoSavedRun
-            : null;
-      const salvagedSave = salvageUnsettledRunIntoSave(save, unsettled);
-
-      if (!isDailyBountyUnlocked(salvagedSave)) {
+      if (!isDailyBountyUnlocked(save)) {
         return {
           ok: false,
           costGems: 0,
           error: `每日元素霸主悬赏将于第 ${UNLOCK_CHAPTER.dailyBounty} 章解锁`,
         };
       }
-      if (!isDailyBountyTierUnlocked(salvagedSave, tier)) {
+      if (!isDailyBountyTierUnlocked(save, tier)) {
         const reqCh = getDailyBountyTierUnlockChapter(tier);
         return {
           ok: false,
@@ -823,31 +816,22 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
 
       const todayKey = getLocalDayKey();
-      const prevBountyState = salvagedSave.dailyBountyState;
-      const sameDay = prevBountyState?.dayKey === todayKey;
-      const ticketsUsed = sameDay ? Math.max(0, prevBountyState?.ticketsUsed ?? 0) : 0;
-      const clearedTiers = sameDay ? [...(prevBountyState?.clearedTiers ?? [])] : [];
-      const costGems =
-        ticketsUsed < DAILY_BOUNTY_FREE_TICKETS ? 0 : DAILY_BOUNTY_EXTRA_GEM_COST;
-
-      if (ticketsUsed >= DAILY_BOUNTY_FREE_TICKETS + DAILY_BOUNTY_MAX_EXTRA_TICKETS) {
-        if (salvagedSave !== save) {
-          persistSaveDualLayer(salvagedSave);
-          flushPendingSave();
-          set({ save: salvagedSave });
-        }
+      const { ticketsUsed, clearedTiers, costGems, exhausted } = getBountyEntry(save, todayKey);
+      if (exhausted) {
         return { ok: false, costGems: 0, error: '今日悬赏讨伐次数已用完，明天再来' };
       }
-
-      if (salvagedSave.gems < costGems) {
-        if (salvagedSave !== save) {
-          persistSaveDualLayer(salvagedSave);
-          flushPendingSave();
-          set({ save: salvagedSave });
-        }
+      if (costGems > 0 && maxGemCost !== costGems) {
+        return { ok: false, costGems, error: '免费次数已用完，请确认宝石花费' };
+      }
+      if (save.gems < costGems) {
         return { ok: false, costGems, error: '钻石不足以购买额外悬赏讨伐令' };
       }
 
+      // Only cash out a checkpoint when it will actually be replaced by the new battle.
+      const unsettled = activeRun
+        ? settledRunInstanceId === runInstanceId ? null : activeRun
+        : autoSavedRun;
+      const salvagedSave = salvageUnsettledRunIntoSave(save, unsettled);
       const nextSave: PersistentSave = {
         ...salvagedSave,
         gems: salvagedSave.gems - costGems,
@@ -909,13 +893,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
     },
 
-    retryCurrentBattle: () => {
+    retryCurrentBattle: (maxBountyGemCost = 0) => {
       const { activeRun, save, runInstanceId, settledRunInstanceId } = get();
       if (activeRun?.mode === 'daily_bounty') {
-        const retryRes = get().startDailyBountyBattle(activeRun.dailyBountyTier ?? 1);
-        if (!retryRes.ok) {
-          get().returnToHome('adventure');
-        }
+        get().startDailyBountyBattle(activeRun.dailyBountyTier ?? 1, maxBountyGemCost);
         return;
       }
 
@@ -931,6 +912,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const freshRun = isEndless
         ? createCombatRun(0, nextSave, 'endless_tower')
         : createCombatRun(targetChapter, nextSave, 'campaign');
+      if (isEndless && (activeRun?.endlessStartFloor ?? 1) > 1) {
+        applyEndlessStartFloor(freshRun, activeRun!.endlessStartFloor!);
+      }
 
       soundDirector.unlock();
       playBattleMusicForRun(freshRun);
@@ -984,25 +968,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
       const hasNewDiscovery = nextDiscovered.length > (save.discoveredCodexIds?.length ?? 0);
 
-      if (run.mode === 'daily_bounty') {
+      if (run.mode === 'daily_bounty' || run.mode === 'endless_tower') {
+        // Record the tower best only when the corresponding rewards are paid.
         if (hasNewDiscovery) {
           const nextSave: PersistentSave = {
             ...save,
-            discoveredCodexIds: nextDiscovered,
-          };
-          persistSaveDualLayer(nextSave);
-          set({ save: nextSave, autoSavedRun: run, hasSavedRun: true });
-        } else {
-          set({ autoSavedRun: run, hasSavedRun: true });
-        }
-        return;
-      }
-
-      if (run.mode === 'endless_tower') {
-        if (clearedWave > save.endlessBestWave || hasNewDiscovery) {
-          const nextSave: PersistentSave = {
-            ...save,
-            endlessBestWave: Math.max(save.endlessBestWave, clearedWave),
             discoveredCodexIds: nextDiscovered,
           };
           persistSaveDualLayer(nextSave);

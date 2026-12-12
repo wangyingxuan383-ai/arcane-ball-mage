@@ -204,7 +204,8 @@ describe('6 Playable Mages, 50-Pull Sanctuary, Ember Shop, 3-Stage Lv.15 Pets, 3
         wishScrolls: 10,
       },
     }));
-    expect(getSummonNotificationCount(useGameStore.getState().save)).toBe(10);
+    // Red-dot discipline: holding Wish Scrolls or Gems never forces a nagging summon badge
+    expect(getSummonNotificationCount(useGameStore.getState().save)).toBe(0);
 
     // 10-pull with 10 starter Wish Scrolls spends 0 gems and guarantees >= 1 ★4+ item
     const gemsBefore = useGameStore.getState().save.gems;

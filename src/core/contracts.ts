@@ -12,6 +12,7 @@ export const CURRENT_SAVE_VERSION = 6;
 export const TOTAL_CAMPAIGN_CHAPTERS = 100;
 export const CHAPTERS_PER_REALM = 10;
 export const TOTAL_REALMS = 10;
+export const SUMMON_CATEGORY_CHAPTERS = { pets: 6, relics: 8 } as const;
 export const MAX_PET_LEVEL = 15;
 export const MAX_PARAGON_LEVEL = 100;
 
@@ -775,6 +776,12 @@ export interface CombatRunState {
   secondWindUsed?: boolean;
   /** v7.2: endless run that skipped ahead starts on this floor (floors below it pay no gold) */
   endlessStartFloor?: number;
+  /** v7.2.1: snapshot of save.endlessBestWave when this Endless run began (immune to mid-run checkpointing) */
+  endlessBaselineBestWave?: number;
+  /** v7.2.1: gems promised by risk-reward events (e.g. cursed_vault) paid on eligible settlement */
+  guaranteedEventGems?: number;
+  /** v7.2.1: accurate outcome toast set by resolveArcaneEventChoice (e.g. gambler_altar result) */
+  lastArcaneEventToast?: string;
   lastDamageCause?: 'ranged' | 'breach' | 'boss_slam' | 'frost';
   tacticalStepsLeft?: number;
   damageBreakdown?: Partial<Record<DamageSourceKey, number>>;

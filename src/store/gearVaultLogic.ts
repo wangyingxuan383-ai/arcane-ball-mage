@@ -660,7 +660,8 @@ function planSingleThreeInOneMerge(
     };
   }
 
-  const tiers: readonly GearTier[] = [1, 2, 3, 4];
+  // Untargeted merges must respect the same T4 material protection as the batch action.
+  const tiers: readonly GearTier[] = [1, 2, 3];
 
   // Pass 1: Equipped anchor + 2 bag fodders
   for (const slot of ALL_GEAR_SLOTS) {
@@ -1555,7 +1556,7 @@ export function ascendRelicGearState(
   const relicName = RELIC_GEAR_META[piece.relicId]?.name ?? '传世神装';
   const tierLabel =
     preview.toTier === 4
-      ? '传说阶 T4（解锁全部3条高阶副词条！）'
+      ? '传说阶 T4（解锁 T4 高阶属性与额外机制词条位）'
       : '神话阶 T5（等级上限解锁至 Lv.80！）';
 
   return {

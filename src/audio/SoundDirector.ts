@@ -1946,6 +1946,8 @@ export class SoundDirector {
 
   private ensureSuitePlayback(suiteId: MusicSuiteId): void {
     if (typeof window === 'undefined') return;
+    // On the web the persistent pointer handler starts the selected suite on first interaction.
+    if (!this.ctx && window.navigator?.userActivation?.hasBeenActive === false && !this.isNativePlatformSafe()) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.bgmMasterGain) return;
 

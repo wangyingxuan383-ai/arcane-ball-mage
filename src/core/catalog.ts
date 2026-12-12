@@ -930,8 +930,9 @@ const CHAPTER_CURVE_ANCHORS: ReadonlyArray<{
   { ch: 20, hp: 480.0, atk: 31.3 },
   { ch: 25, hp: 860.0, atk: 44.2 },
   { ch: 35, hp: 1540.0, atk: 62.2 },
-  { ch: 50, hp: 2540.0, atk: 82.8 },
-  { ch: 60, hp: 3960.0, atk: 95.0 },
+  { ch: 40, hp: 2220.0, atk: 72.0 },
+  { ch: 50, hp: 3180.0, atk: 85.0 },
+  { ch: 60, hp: 4680.0, atk: 98.0 },
   { ch: 75, hp: 8200.0, atk: 118.0 },
   { ch: 100, hp: 11200.0, atk: 135.5 },
 ];
@@ -994,10 +995,10 @@ function buildSingleChapterConfig(id: number): ChapterConfig {
     paceTag = '🎓实战教学';
   } else if (stageIdx === 10) {
     maxWaves = 15;
-    paceTag = '👑15波终章';
+    paceTag = '👑15波终章首领';
   } else if (stageIdx === 5) {
     maxWaves = 12;
-    paceTag = '💀12波守关';
+    paceTag = '💀12波守关首领';
   } else if (stageIdx === 3 || stageIdx === 7) {
     maxWaves = 6;
     paceTag = '⚡6波突袭';

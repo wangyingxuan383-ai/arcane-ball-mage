@@ -79,9 +79,12 @@ export function applyFreezeToMonster(
     return false;
   }
   const c = gridCellCenter(target.col, target.row, target.gridW, target.gridH);
-  if (target.isBoss && (target.bossFreezeResistTurns ?? 0) > 0) {
+  const isFreezeResistantClass = Boolean(target.isBoss || target.isMiniBoss || target.isElite);
+  if (isFreezeResistantClass && (target.bossFreezeResistTurns ?? 0) > 0) {
     if (!pierceBossResist || (target.bossFreezeResistTurns ?? 0) >= 2) {
-      shredBossBreakGauge(state, target, 8, 1);
+      if (target.isBoss || target.isMiniBoss) {
+        shredBossBreakGauge(state, target, 8, 1);
+      }
       const shatterBonusDmg = Math.max(
         1,
         Math.round(0.42 * state.baseBallAtk * state.atkMultiplier),
@@ -95,7 +98,7 @@ export function applyFreezeToMonster(
       return false;
     }
     target.frozenTurns = Math.max(target.frozenTurns, 1);
-    target.bossFreezeResistTurns = 3;
+    target.bossFreezeResistTurns = target.isElite && !target.isBoss && !target.isMiniBoss ? 2 : 3;
     state.events.push({
       type: 'monster_frozen',
       monsterId: target.id,
@@ -105,8 +108,10 @@ export function applyFreezeToMonster(
     return true;
   }
   target.frozenTurns = Math.max(target.frozenTurns, turns);
-  if (target.isBoss) {
+  if (target.isBoss || target.isMiniBoss) {
     target.bossFreezeResistTurns = 2;
+  } else if (target.isElite) {
+    target.bossFreezeResistTurns = 1;
   }
   state.events.push({
     type: 'monster_frozen',
@@ -751,9 +756,11 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
       const shieldAmt = Math.max(1, Math.round(state.heroMaxHp * (petLv >= 10 ? 0.18 : 0.12)));
       state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldAmt);
       state.events.push({ type: 'hero_healed', amount: 0, shieldGained: shieldAmt });
-      // Lv.5: block the next enemy hit completely (stacks up to 1, 2 at Lv.10)
+      // Lv.5: block the next enemy hit completely (stacks up to 1, 2 at Lv.10; never lowers higher stacks)
       if (petLv >= 5) {
-        state.evadeCharges = Math.min(petLv >= 10 ? 2 : 1, (state.evadeCharges ?? 0) + 1);
+        const prevEvade = state.evadeCharges ?? 0;
+        const petCap = petLv >= 10 ? 2 : 1;
+        state.evadeCharges = Math.max(prevEvade, Math.min(petCap, prevEvade + 1));
       }
       damageMonster(state, front, Math.max(1, Math.round(1.2 * unitAtk)), {
         hitX: fc.x,

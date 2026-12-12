@@ -650,8 +650,13 @@ export const BattleScreen: React.FC = () => {
   const specialBallIcons = allSpecialBallIcons.slice(0, maxVisibleSpecialIcons);
   const extraSpecialBallCount = Math.max(0, allSpecialBallIcons.length - specialBallIcons.length);
   const isUserFastSpeed = (activeRun.userSpeedScale ?? 1) >= 2;
+  const endlessCurses = isEndlessMode ? getEndlessCurses(activeRun.wave) : [];
   const hasTopTacticalChips =
-    runRelics.length > 0 || showSchoolAffinity || modifierId !== 'none' || evadeCharges > 0;
+    runRelics.length > 0 ||
+    showSchoolAffinity ||
+    modifierId !== 'none' ||
+    evadeCharges > 0 ||
+    endlessCurses.length > 0;
 
   const handleTacticalStep = (dir: -1 | 1) => {
     if (hasBlockingChoice(activeRun) || isPausedRef.current) return;
@@ -721,7 +726,10 @@ export const BattleScreen: React.FC = () => {
     const ok = resolveArcaneEventChoice(activeRun, choiceId);
     if (!ok) return;
     soundDirector.playStarStamp(2);
-    showBattleToast(`⚒️ 奇遇生效：${rewardText}`);
+    const runWithToast = activeRun as CombatRunState & { lastArcaneEventToast?: string };
+    const customToast = runWithToast.lastArcaneEventToast;
+    runWithToast.lastArcaneEventToast = undefined;
+    showBattleToast(customToast || `⚒️ 奇遇生效：${rewardText}`);
     saveMidRunCheckpoint(activeRun);
     setHudTick((n) => n + 1);
   };
@@ -777,11 +785,11 @@ export const BattleScreen: React.FC = () => {
           TOP SAFE-AREA HUD (Wave + Gold + >=48px Controls | XP + Tactical Relics Bar)
          ==================================================================== */}
       <header className="z-20 flex shrink-0 flex-col gap-0.5">
-        <div className="flex items-center justify-between gap-1.5">
+        <div className="flex items-center justify-between gap-1">
           {/* Wave Bar: Endless Tower, Daily Bounty, OR Campaign Mode */}
           <div
             data-testid="battle-wave-card"
-            className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden rounded-2xl border-2 border-[#100c20] bg-[#161d34]/95 px-2 py-1 shadow-[0_3px_0_#0a0d1a]"
+            className="flex min-w-[100px] flex-1 flex-col justify-center overflow-hidden rounded-2xl border-2 border-[#100c20] bg-[#161d34]/95 px-2 py-1 shadow-[0_3px_0_#0a0d1a]"
           >
             <div className="mb-0.5 flex min-w-0 items-center justify-between gap-1 text-[11px]">
               {isEndlessMode ? (
@@ -800,22 +808,22 @@ export const BattleScreen: React.FC = () => {
                 <>
                   <span
                     data-testid="hud-daily-bounty-badge"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/70 bg-gradient-to-r from-[#78350f]/85 to-[#4c1d95]/85 px-1.5 py-0 text-[10.5px]"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/70 bg-gradient-to-r from-[#78350f]/85 to-[#4c1d95]/85 px-1.5 py-0 text-[10.5px]"
                   >
                     <span className="sc-pill-stroke text-amber-200">
                       {renderEmojiSafeText(`👑 悬赏 W${activeRun.wave}/${activeRun.maxWaves}`)}
                     </span>
                   </span>
-                  <span className="sc-pill-stroke truncate whitespace-nowrap text-[10px] text-amber-100">
+                  <span className="sc-pill-stroke min-w-0 truncate whitespace-nowrap text-[10px] text-amber-100">
                     {activeRun.chapterName}
                   </span>
                 </>
               ) : (
                 <>
-                  <span className="sc-pill-stroke whitespace-nowrap text-amber-200">
+                  <span className="sc-pill-stroke shrink-0 whitespace-nowrap text-amber-200">
                     波次 {activeRun.wave}/{activeRun.maxWaves}
                   </span>
-                  <span className="sc-pill-stroke truncate whitespace-nowrap text-[10px] text-slate-300">
+                  <span className="sc-pill-stroke min-w-0 truncate whitespace-nowrap text-[10px] text-slate-300">
                     {activeRun.chapterName}
                   </span>
                 </>
@@ -855,30 +863,31 @@ export const BattleScreen: React.FC = () => {
               transform: goldPulse ? 'scale(1.16)' : 'scale(1)',
               transition: 'transform 190ms var(--spring-juicy)',
             }}
-            className={`flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-2xl border-2 border-[#100c20] bg-gradient-to-b from-[#2b3556] to-[#171d33] px-2 py-1 shadow-[0_3px_0_#0a0d1a] ${
+            className={`flex min-h-[40px] shrink-0 items-center gap-0.5 whitespace-nowrap rounded-2xl border-2 border-[#100c20] bg-gradient-to-b from-[#2b3556] to-[#171d33] px-1.5 py-0.5 shadow-[0_3px_0_#0a0d1a] ${
               goldPulse ? 'brightness-125 ring-2 ring-amber-300' : ''
             }`}
           >
-            <CoinIcon size={17} />
-            <span className="sc-text-stroke text-xs text-amber-300">{activeRun.goldCollected}</span>
+            <CoinIcon size={15} />
+            <span className="sc-text-stroke text-[11px] text-amber-300">
+              {activeRun.goldCollected}
+            </span>
             {(activeRun.crystalsCollected ?? 0) > 0 && (
               <>
-                <CrystalIcon size={14} />
-                <span className="sc-text-stroke text-xs text-fuchsia-300">
+                <CrystalIcon size={13} />
+                <span className="sc-text-stroke text-[11px] text-fuchsia-300">
                   {activeRun.crystalsCollected}
                 </span>
               </>
             )}
           </div>
 
-          {/* 1x / 2x Speed Button (>= 48x48px) */}
+          {/* 1x / 2x Speed Button (44x44px) */}
           <JuicyButton
             data-testid="battle-speed-btn"
             variant={isUserFastSpeed ? 'gold' : 'slate'}
             size="icon"
             onClick={handleToggleSpeed}
-            className="min-h-[48px] min-w-[48px] shrink-0"
-            faceClassName="px-2"
+            className="sc-btn-icon-44 shrink-0"
             labelClassName="text-xs whitespace-nowrap"
           >
             {isUserFastSpeed ? (
@@ -891,29 +900,28 @@ export const BattleScreen: React.FC = () => {
             )}
           </JuicyButton>
 
-          {/* Early Recall Button (Visible during shooting, >= 48x48px) */}
+          {/* Early Recall Button (Visible during shooting, 44x44px) */}
           {activeRun.phase === 'shooting' && (
             <JuicyButton
               data-testid="battle-recall-btn"
               variant="crimson"
               size="icon"
               onClick={handleEarlyRecall}
-              className="min-h-[48px] min-w-[52px] shrink-0"
-              faceClassName="px-2"
-              labelClassName="text-xs whitespace-nowrap"
+              className="sc-btn-icon-44 shrink-0"
+              labelClassName="text-[11px] whitespace-nowrap"
             >
               收球
             </JuicyButton>
           )}
 
-          {/* Pause Button (>= 48x48px) */}
+          {/* Pause Button (44x44px) */}
           <JuicyButton
             data-testid="battle-pause-btn"
             variant="slate"
             size="icon"
             aria-label="暂停游戏"
             onClick={() => setIsPaused(true)}
-            className="min-h-[48px] min-w-[48px] shrink-0"
+            className="sc-btn-icon-44 shrink-0"
           >
             <PauseIcon size={18} />
           </JuicyButton>
@@ -1006,32 +1014,37 @@ export const BattleScreen: React.FC = () => {
               </button>
             )}
 
-            {isEndlessMode && getEndlessCurses(activeRun.wave).length > 0 ? (
-              <button
-                type="button"
-                data-testid="battle-endless-curse-badge"
-                onClick={() => openQuickInspect('rule:endless_curse')}
-                title={getEndlessCurses(activeRun.wave)
-                  .map((c) => `${c.name}：${c.desc}`)
-                  .join('；')}
-                className="relative inline-flex min-h-[30px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] bg-gradient-to-r from-rose-900/95 to-purple-900/95 px-1.5 py-0.5 text-[9.5px] text-rose-100 shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
-              >
-                <span className="sc-emoji text-[10px]">☠️</span>
-                <span className="sc-pill-stroke">诅咒×{getEndlessCurses(activeRun.wave).length}</span>
-              </button>
-            ) : modifierId !== 'none' && (
-              <button
-                type="button"
-                data-testid="battle-modifier-badge"
-                onClick={() => openQuickInspect(`modifier:${modifierId}`)}
-                title={`${modifierMeta.name}：${modifierMeta.descChip}`}
-                className={`relative inline-flex min-h-[30px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] active:scale-95 ${modifierMeta.colorClass}`}
-              >
-                <span className="sc-emoji text-[10px]">{modifierMeta.icon}</span>
-                <span className="sc-pill-stroke">
-                  {runRelics.length >= 2 ? modifierMeta.name.slice(0, 2) : modifierMeta.name}
-                </span>
-              </button>
+            {(endlessCurses.length > 0 || modifierId !== 'none') && (
+              <div className="flex shrink-0 items-center gap-1">
+                {endlessCurses.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="battle-endless-curse-badge"
+                    onClick={() => openQuickInspect('rule:endless_curse')}
+                    title={endlessCurses.map((c) => `${c.name}：${c.desc}`).join('；')}
+                    className="relative inline-flex min-h-[30px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] bg-gradient-to-r from-rose-900/95 to-purple-900/95 px-1.5 py-0.5 text-[9.5px] text-rose-100 shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] active:scale-95"
+                  >
+                    <span className="sc-emoji text-[10px]">☠️</span>
+                    <span className="sc-pill-stroke">诅咒×{endlessCurses.length}</span>
+                  </button>
+                )}
+                {modifierId !== 'none' && (
+                  <button
+                    type="button"
+                    data-testid="battle-modifier-badge"
+                    onClick={() => openQuickInspect(`modifier:${modifierId}`)}
+                    title={`${modifierMeta.name}：${modifierMeta.descChip}`}
+                    className={`relative inline-flex min-h-[30px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#100c20] px-1.5 py-0.5 text-[9.5px] shadow-[0_2px_0_#090c18] after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-[''] active:scale-95 ${modifierMeta.colorClass}`}
+                  >
+                    <span className="sc-emoji text-[10px]">{modifierMeta.icon}</span>
+                    <span className="sc-pill-stroke">
+                      {runRelics.length >= 2 || endlessCurses.length > 0
+                        ? modifierMeta.name.slice(0, 2)
+                        : modifierMeta.name}
+                    </span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
