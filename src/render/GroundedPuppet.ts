@@ -29,7 +29,7 @@ export const MAGE_SPRITE_PATHS: Record<MageHeroId, string> = {
   shadow_trickster: MAGE_HERO_META.shadow_trickster.spritePath,
   storm_warder: MAGE_HERO_META.storm_warder.spritePath,
   void_chronomancer: MAGE_HERO_META.void_chronomancer.spritePath,
-  // v7.2: borrowed monster sprites (replace the path here when dedicated art is ready)
+  // v7.2: dedicated original mage sprites
   tide_siren: MAGE_HERO_META.tide_siren.spritePath,
   bone_necromancer: MAGE_HERO_META.bone_necromancer.spritePath,
   totem_shaman: MAGE_HERO_META.totem_shaman.spritePath,
@@ -113,10 +113,10 @@ export const PET_SPRITE_PATHS: Record<PetId, string> = {
   flame_fox: '/assets/sprites/pet_flame_fox.png',
   thunder_owl: '/assets/sprites/pet_thunder_owl.png',
   gold_slime: '/assets/sprites/pet_gold_slime.png',
-  // v7.2: borrowed monster sprites (replace the path here when dedicated art is ready)
-  stone_gargoyle: '/assets/sprites/sprite_gargoyle.png',
-  ember_bat: '/assets/sprites/sprite_fire_bat.png',
-  star_slime: '/assets/sprites/sprite_slime.png',
+  // v7.2: dedicated original pet sprites
+  stone_gargoyle: '/assets/sprites/pet_stone_gargoyle.png',
+  ember_bat: '/assets/sprites/pet_ember_bat.png',
+  star_slime: '/assets/sprites/pet_star_slime.png',
 };
 
 export interface GroundedPuppetOptions {

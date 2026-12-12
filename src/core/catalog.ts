@@ -1891,11 +1891,11 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     unlockGems: 320,
     rarity: 5,
   },
-  // v7.2 新圣兽（立绘暂借魔物图，集中在 GroundedPuppet.PET_SPRITE_PATHS）
+  // v7.2 新圣兽（专属原创立绘）
   stone_gargoyle: {
     id: 'stone_gargoyle',
     name: '石像守卫',
-    spritePath: '/assets/sprites/sprite_gargoyle.png',
+    spritePath: '/assets/sprites/pet_stone_gargoyle.png',
     themeColorHex: '#a8a29e',
     skillTitle: '石化庇护',
     passiveChip: '生命 +8%',
@@ -1907,7 +1907,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
   ember_bat: {
     id: 'ember_bat',
     name: '炎翼蝠',
-    spritePath: '/assets/sprites/sprite_fire_bat.png',
+    spritePath: '/assets/sprites/pet_ember_bat.png',
     themeColorHex: '#f97316',
     skillTitle: '炎翼吸血',
     passiveChip: '攻击 +6%',
@@ -1919,7 +1919,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
   star_slime: {
     id: 'star_slime',
     name: '星渊史莱姆',
-    spritePath: '/assets/sprites/sprite_slime.png',
+    spritePath: '/assets/sprites/pet_star_slime.png',
     themeColorHex: '#a78bfa',
     skillTitle: '星渊分裂',
     passiveChip: '攻击 +12% · 生命 +14%',

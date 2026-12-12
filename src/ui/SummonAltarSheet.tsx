@@ -1030,7 +1030,7 @@ export const SummonAltarSheet: React.FC = () => {
           <div className="shrink-0">
             <div className="mb-1 flex items-center justify-between px-0.5 text-[10px]">
               <span className="sc-pill-stroke text-cyan-200">
-                <span className="sc-emoji">✨</span> 今日 UP 套装掉落加成 (8大套装收录)
+                <span className="sc-emoji">✨</span> 今日 UP 套装掉落加成 (12大套装收录)
               </span>
             </div>
             <div className="grid grid-cols-2 gap-1.5">

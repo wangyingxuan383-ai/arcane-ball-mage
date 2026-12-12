@@ -608,7 +608,7 @@ const GearSetAndAffixFurnace: React.FC<GearSetAndAffixFurnaceProps> = ({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="sc-pill-stroke text-xs text-sky-200">
-                  🔄 选择目标共鸣套装 (8大套装任选)
+                  🔄 选择目标共鸣套装 (12大套装任选)
                 </span>
                 <button
                   type="button"
@@ -2705,7 +2705,7 @@ export const EquipmentSheet: React.FC = () => {
       >
         <div className="flex items-center justify-between gap-2 px-0.5">
           <span className="sc-pill-stroke whitespace-nowrap text-[10.5px] text-slate-200">
-            {renderEmojiSafeText('✨ 8大套装共鸣（2件 / 4件激活加成）')}
+            {renderEmojiSafeText('✨ 12大套装共鸣（2件 / 4件激活加成）')}
           </span>
           <button
             type="button"

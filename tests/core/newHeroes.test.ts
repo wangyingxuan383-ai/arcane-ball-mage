@@ -1,13 +1,22 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ALL_PET_IDS, PET_META } from '../../src/core/catalog';
 import { createCombatRun, castActiveMageNova } from '../../src/core/combatEngine';
 import { damageMonster, triggerCompanionPetSupport } from '../../src/core/engine/damageAndMonsters';
 import {
   ALL_GEAR_SET_IDS,
+  ALL_MAGE_IDS,
+  ALL_RELIC_GEAR_IDS,
   BASE_AFFIX_KINDS,
   BONUS_AFFIX_KINDS,
+  MAGE_HERO_META,
+  RELIC_GEAR_META,
+  getDailySummonBanner,
   rollDeterministicAffixes,
   rollDeterministicSetId,
 } from '../../src/core/mageArsenalCatalog';
+import { MAGE_SPRITE_PATHS, PET_SPRITE_PATHS } from '../../src/render/GroundedPuppet';
 import type { MageHeroId, PetId } from '../../src/core/contracts';
 import { createStarterSave } from '../../src/store/useGameStore';
 
@@ -91,5 +100,42 @@ describe('v7.2 gear expansion', () => {
     m2.hp = 900_000;
     damageMonster(ringed, m2, 1000, {});
     expect(lowHit / (900_000 - m2.hp)).toBeCloseTo(1.35, 1);
+  });
+
+  it('all 10 mages, 7 pets, and 18 S-relics use unique dedicated sprites on disk and rotate in daily UP', () => {
+    const publicRoot = path.resolve(process.cwd(), 'public');
+
+    const magePaths = ALL_MAGE_IDS.map((id) => MAGE_HERO_META[id].spritePath);
+    expect(new Set(magePaths).size).toBe(ALL_MAGE_IDS.length);
+    for (const id of ALL_MAGE_IDS) {
+      expect(MAGE_SPRITE_PATHS[id]).toBe(MAGE_HERO_META[id].spritePath);
+      expect(MAGE_HERO_META[id].spritePath).not.toMatch(/\/sprite_(tide_siren|necromancer|shaman|frost_witch)\.png$/);
+      expect(fs.existsSync(path.join(publicRoot, MAGE_HERO_META[id].spritePath.replace(/^\//, '')))).toBe(true);
+    }
+
+    const petPaths = ALL_PET_IDS.map((id) => PET_META[id].spritePath);
+    expect(new Set(petPaths).size).toBe(ALL_PET_IDS.length);
+    for (const id of ALL_PET_IDS) {
+      expect(PET_SPRITE_PATHS[id]).toBe(PET_META[id].spritePath);
+      expect(PET_META[id].spritePath).toMatch(/^\/assets\/sprites\/pet_.*\.png$/);
+      expect(fs.existsSync(path.join(publicRoot, PET_META[id].spritePath.replace(/^\//, '')))).toBe(true);
+    }
+
+    const relicPaths = ALL_RELIC_GEAR_IDS.map((id) => RELIC_GEAR_META[id].spritePath);
+    expect(new Set(relicPaths).size).toBe(ALL_RELIC_GEAR_IDS.length);
+    for (const id of ALL_RELIC_GEAR_IDS) {
+      expect(RELIC_GEAR_META[id].tintFilter).toBeUndefined();
+      expect(fs.existsSync(path.join(publicRoot, RELIC_GEAR_META[id].spritePath.replace(/^\//, '')))).toBe(true);
+    }
+
+    const featuredOver5Days = new Set<MageHeroId>();
+    for (const dayKey of ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14']) {
+      for (const m of getDailySummonBanner('banner_archmages', dayKey).featuredMages) {
+        featuredOver5Days.add(m);
+      }
+    }
+    for (const m of ['tide_siren', 'bone_necromancer', 'totem_shaman', 'frost_witch_mage'] as MageHeroId[]) {
+      expect(featuredOver5Days.has(m)).toBe(true);
+    }
   });
 });

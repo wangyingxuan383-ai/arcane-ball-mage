@@ -304,7 +304,7 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     strongAgainstBosses: ['boss_golem', 'boss_pharaoh'],
   },
   // ---------------------------------------------------------------------------
-  // v7.2 新法师（立绘暂借魔物图，集中在 GroundedPuppet.MAGE_SPRITE_PATHS，换图只改路径）
+  // v7.2 新法师（专属原创立绘）
   // ---------------------------------------------------------------------------
   tide_siren: {
     id: 'tide_siren',
@@ -315,7 +315,7 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     school: 'frost_storm',
     schoolLabel: '深潮霜歌',
     schoolBadgeIcon: '🌊',
-    spritePath: '/assets/sprites/sprite_tide_siren.png',
+    spritePath: '/assets/sprites/mage_tide_siren.png',
     themeColorHex: '#22d3ee',
     unlockShards: 30,
     unlockChapter: 20,
@@ -354,7 +354,7 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     school: 'shadow_pierce',
     schoolLabel: '亡语暗魂',
     schoolBadgeIcon: '💀',
-    spritePath: '/assets/sprites/sprite_necromancer.png',
+    spritePath: '/assets/sprites/mage_bone_necromancer.png',
     themeColorHex: '#84cc16',
     unlockShards: 30,
     unlockChapter: 20,
@@ -393,7 +393,7 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     school: 'frost_storm',
     schoolLabel: '雷霆图腾',
     schoolBadgeIcon: '🗿',
-    spritePath: '/assets/sprites/sprite_shaman.png',
+    spritePath: '/assets/sprites/mage_totem_shaman.png',
     themeColorHex: '#eab308',
     unlockShards: 20,
     unlockChapter: 12,
@@ -432,7 +432,7 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     school: 'frost_storm',
     schoolLabel: '霜咒秘法',
     schoolBadgeIcon: '🧊',
-    spritePath: '/assets/sprites/sprite_frost_witch.png',
+    spritePath: '/assets/sprites/mage_frost_witch.png',
     themeColorHex: '#93c5fd',
     unlockShards: 20,
     unlockChapter: 12,
@@ -934,13 +934,12 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     morphTitle: '疾风战术追猎',
     morphDesc: '每波额外 +1 次战术滑步；使用滑步后张开 14% 疾风护盾，本回合首击必暴且伤害 +25%',
   },
-  // v7.2: 6 new S-relics (icons borrow the same-slot art with a tint until dedicated art lands)
+  // v7.2: 6 new S-relics (dedicated original icons)
   relic_staff_tidecaller: {
     id: 'relic_staff_tidecaller',
     slot: 'staff',
     name: 'S·潮汐咏唱权杖',
-    spritePath: '/assets/sprites/relic_staff_eternal.png',
-    tintFilter: 'hue-rotate(150deg) saturate(1.3)',
+    spritePath: '/assets/sprites/relic_staff_tidecaller.png',
     defaultSetId: 'storm_herald',
     morphTitle: '潮汐回响',
     morphDesc: '每次释放奥义后获得 20% 最大生命护盾，并使奥义伤害 +15%',
@@ -949,8 +948,7 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     id: 'relic_robe_bonelord',
     slot: 'robe',
     name: 'S·骸王亡语披风',
-    spritePath: '/assets/sprites/relic_robe_astral.png',
-    tintFilter: 'hue-rotate(70deg) saturate(1.2)',
+    spritePath: '/assets/sprites/relic_robe_bonelord.png',
     defaultSetId: 'bone_reaper',
     morphTitle: '亡语续命',
     morphDesc: '击杀精英、小首领或首领时回复 8% 最大生命',
@@ -959,8 +957,7 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     id: 'relic_ring_beastlord',
     slot: 'ring',
     name: 'S·兽王契约指环',
-    spritePath: '/assets/sprites/relic_ring_ouroboros.png',
-    tintFilter: 'hue-rotate(110deg) saturate(1.4)',
+    spritePath: '/assets/sprites/relic_ring_beastlord.png',
     defaultSetId: 'beast_bond',
     morphTitle: '兽王共鸣',
     morphDesc: '圣兽技能伤害 +60%',
@@ -969,8 +966,7 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     id: 'relic_crown_fortune',
     slot: 'crown',
     name: 'S·富饶黄金王冠',
-    spritePath: '/assets/sprites/relic_crown_solstice.png',
-    tintFilter: 'hue-rotate(-25deg) saturate(1.5)',
+    spritePath: '/assets/sprites/relic_crown_fortune.png',
     defaultSetId: 'fortune_seeker',
     morphTitle: '黄金丰饶',
     morphDesc: '本局金币 +35%，全部伤害 +8%',
@@ -979,8 +975,7 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     id: 'relic_bracer_executioner',
     slot: 'bracer',
     name: 'S·处刑者护腕',
-    spritePath: '/assets/sprites/relic_bracer_thunder.png',
-    tintFilter: 'hue-rotate(-60deg) saturate(1.4)',
+    spritePath: '/assets/sprites/relic_bracer_executioner.png',
     defaultSetId: 'bone_reaper',
     morphTitle: '断罪处刑',
     morphDesc: '对生命低于 35% 的敌人伤害 +35%',
@@ -989,8 +984,7 @@ export const RELIC_GEAR_META: Record<RelicGearId, RelicGearMetaDef> = {
     id: 'relic_boots_tide',
     slot: 'boots',
     name: 'S·潮行战靴',
-    spritePath: '/assets/sprites/relic_boots_phantom.png',
-    tintFilter: 'hue-rotate(160deg) saturate(1.3)',
+    spritePath: '/assets/sprites/relic_boots_tide.png',
     defaultSetId: 'storm_herald',
     morphTitle: '潮行步法',
     morphDesc: '每波额外 +1 次战术滑步，开局护盾 +8%',
@@ -1183,7 +1177,7 @@ export const SUMMON_BANNERS: readonly SummonBannerDef[] = [
   {
     id: 'banner_mixed',
     title: '星界万象混合池',
-    subtitle: '全系万象池 · 法师/12件S神装/四大魔宠/8大套装全收录，每日轮换三线 UP！',
+    subtitle: '全系万象池 · 10位法师/18件S神装/7大魔宠/12大套装全收录，每日轮换三线 UP！',
     badgeText: '🌌 万象混合',
     poolSummary: '★5 含大魔导+S神装+圣兽契约 · ★4 法师/魔宠/T3套装 · ★3 魂晶/T2套装',
     accentHex: '#ec4899',
@@ -1195,7 +1189,7 @@ export const SUMMON_BANNERS: readonly SummonBannerDef[] = [
   {
     id: 'banner_sanctuary',
     title: '契约魔宠圣坛',
-    subtitle: '四大元素魔宠专精池（★5/★4 75%出魔宠）· 每日轮换 1 位主打魔宠 UP（第6章解锁）',
+    subtitle: '7大元素魔宠专精池（★5/★4 75%出魔宠）· 每日轮换 1 位主打魔宠 UP（第6章解锁）',
     badgeText: '🐾 魔宠专精',
     poolSummary: '★5 75%圣兽契约(+2级)/25%法师 · ★4 75%魔宠(+1级) · ★3 晶石/魂晶',
     accentHex: '#a855f7',
@@ -1206,7 +1200,7 @@ export const SUMMON_BANNERS: readonly SummonBannerDef[] = [
   {
     id: 'banner_relics',
     title: '传世神装锻造池',
-    subtitle: '100% 纯神装与8大套装池 · 12件S神装(T3紫阶起步)，每日轮换双神装+双套装 UP！',
+    subtitle: '100% 纯神装与12大套装池 · 18件S神装(T3紫阶起步)，每日轮换双神装+双套装 UP！',
     badgeText: '⚔️ 纯神装池',
     poolSummary: '★5 仅出S神装(UP占75%) · ★4 仅出T3套装 · ★3 仅出T2套装',
     accentHex: '#f59e0b',
@@ -1226,6 +1220,15 @@ const ARCHMAGE_DAILY_UP_ROTATION: readonly {
   {
     mages: ['void_chronomancer', 'shadow_trickster', 'storm_warder'],
     label: '今日 UP：星界露娜(★5) · 夜刃/瓦伦(★4)',
+  },
+  // v7.2 新法师轮换（未达解锁章节前自动从已开放法师池抽取）
+  {
+    mages: ['tide_siren', 'totem_shaman'],
+    label: '今日 UP：潮汐妮芙(★5) · 雷霆乌鲁(★4)',
+  },
+  {
+    mages: ['bone_necromancer', 'frost_witch_mage'],
+    label: '今日 UP：亡语莫尔(★5) · 霜咒薇拉(★4)',
   },
 ];
 

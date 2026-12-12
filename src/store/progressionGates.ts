@@ -179,6 +179,6 @@ export const PROGRESSION_ROADMAP: readonly ProgressionMilestoneEntry[] = [
   { chapter: 4, title: '星界祈愿·法师与万象池', desc: '开放纯法师池、万象混合池(每日轮换UP)、护腕部位与工坊奇遇', icon: '📜' },
   { chapter: 5, title: '秘术天赋树', desc: '开放9大天赋石板与战靴部位（6部位齐全）', icon: '✨' },
   { chapter: 6, title: '魔宠与每日悬赏', desc: '获赠冰晶幼龙，开启魔宠专精池与高难每日霸主悬赏', icon: '🐉' },
-  { chapter: 8, title: '传世神装池', desc: '开放纯神装锻造池（12件S神装每日UP）与悬赏大师档', icon: '👑' },
+  { chapter: 8, title: '传世神装池', desc: '开放纯神装锻造池（18件S神装每日UP）与悬赏大师档', icon: '👑' },
   { chapter: 10, title: '深度锻造与无尽', desc: '开放洗练/套装转换炉、无尽魔塔、法则基石与炼狱悬赏', icon: '♾️' },
 ];
