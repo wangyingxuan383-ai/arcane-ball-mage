@@ -9,6 +9,8 @@ export interface BattleRelicPickerModalProps {
   /** head of `run.pendingRelicChoices` (up to 3 candidates) */
   offer: readonly RunRelicId[] | null | undefined;
   queuedCount: number;
+  ownedCount?: number;
+  maxCount?: number;
   onPick: (relicId: RunRelicId) => void;
   onInspectEntry: (entryId: string) => void;
 }
@@ -32,10 +34,16 @@ export const BattleRelicPickerModal: React.FC<BattleRelicPickerModalProps> = ({
   phase,
   offer,
   queuedCount,
+  ownedCount,
+  maxCount,
   onPick,
   onInspectEntry,
 }) => {
   if (phase !== 'aiming' || !offer || offer.length === 0) return null;
+  const capacityLabel =
+    typeof ownedCount === 'number' && typeof maxCount === 'number'
+      ? `（本局已持 ${ownedCount}/${maxCount}）`
+      : '';
 
   return (
     <div
@@ -46,7 +54,8 @@ export const BattleRelicPickerModal: React.FC<BattleRelicPickerModalProps> = ({
         <div className="text-center">
           <h3 className="sc-title-stroke text-xl text-amber-200">秘宝三选一</h3>
           <p className="sc-pill-stroke mt-0.5 text-[11px] text-slate-300">
-            选择一件本局秘宝{queuedCount > 1 ? `（还有 ${queuedCount - 1} 次待选）` : ''}
+            选择一件本局秘宝{capacityLabel}
+            {queuedCount > 1 ? ` · 还有 ${queuedCount - 1} 次待选` : ''}
           </p>
         </div>
         {offer.map((id, idx) => {

@@ -1460,9 +1460,11 @@ function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean
     case 'vault_blood':
     case 'vault_hunger': {
       const relic: RunRelicId = choiceId === 'vault_blood' ? 'relic_blood_contract' : 'relic_hunger_blade';
-      const already = state.runRelics.includes(relic);
-      applyRunRelicGrant(state, relic);
-      const rewardGems = Math.round((25 + Math.min(50, ch / 2)) * (already ? 0.5 : 1));
+      const granted = applyRunRelicGrant(state, relic);
+      if (!granted) {
+        state.atkMultiplier = Number((state.atkMultiplier + 0.16).toFixed(4));
+      }
+      const rewardGems = Math.round((25 + Math.min(50, ch / 2)) * (granted ? 1 : 0.5));
       state.guaranteedEventGems =
         Math.max(0, Math.round(state.guaranteedEventGems ?? 0)) + rewardGems;
       return true;

@@ -158,8 +158,14 @@ export function applyEndlessStartFloor(state: CombatRunState, floor: number): vo
     state.xpToNext = computeXpToNext(targetLevel);
     state.pendingLevelUps += levels;
   }
+  let queuedCatchupRelics = 0;
   for (let i = 0; i < Math.floor(start / 5); i += 1) {
-    offerRunRelicChoice(state, 1301 + i * 17, false);
+    if (offerRunRelicChoice(state, 1301 + i * 17, false)) {
+      queuedCatchupRelics += 1;
+    }
+  }
+  if (queuedCatchupRelics > 0) {
+    state.lastRelicDropWave = start;
   }
   if (state.pendingLevelUps > 0) {
     state.skillChoices = rollSkillChoices(state);

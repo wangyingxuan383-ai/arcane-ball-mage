@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
-export const APP_CURRENT_VERSION = '7.2.1';
+export const APP_CURRENT_VERSION = '7.2.2';
 export const APP_DISPLAY_VERSION = `v${APP_CURRENT_VERSION}`;
 export const GITHUB_REPO_OWNER = 'wangyingxuan383-ai';
 export const GITHUB_REPO_NAME = 'arcane-ball-mage';

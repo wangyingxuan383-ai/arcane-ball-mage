@@ -10,7 +10,11 @@ import {
   ENDLESS_CURSE_CYCLE,
 } from '../../src/core/catalog';
 import {
+  CAMPAIGN_RUN_RELIC_CAP,
+  ENDLESS_RUN_RELIC_CAP,
+  applyRunRelicGrant,
   autoResolvePendingRelicChoices,
+  getRunRelicCap,
   offerRunRelicChoice,
   resolveRunRelicChoice,
   rollRunRelicCandidates,
@@ -113,5 +117,115 @@ describe('v7.2 in-run content', () => {
     });
     expect(skipped.bonusGold).toBeLessThan(fresh.bonusGold);
     expect(skipped.bonusGems).toBe(0); // no new record either way
+  });
+
+  it('enforces 3-relic cap in campaign/bounty, 6-relic cap in endless, per-wave dedupe, 3-wave elite cooldown, and skips final-wave victory drop', () => {
+    const save = createStarterSave();
+
+    // 1. Campaign & Daily Bounty cap = 3
+    const campRun = createCombatRun(5, save, 'campaign', 1234);
+    expect(getRunRelicCap(campRun)).toBe(CAMPAIGN_RUN_RELIC_CAP);
+    expect(CAMPAIGN_RUN_RELIC_CAP).toBe(3);
+    expect(offerRunRelicChoice(campRun, 1)).toBe(true);
+    expect(offerRunRelicChoice(campRun, 2)).toBe(true);
+    expect(offerRunRelicChoice(campRun, 3)).toBe(true);
+    // 4th queued offer is rejected while already at 3 slots
+    expect(offerRunRelicChoice(campRun, 4)).toBe(false);
+    autoResolvePendingRelicChoices(campRun);
+    expect(campRun.runRelics).toHaveLength(3);
+    expect(offerRunRelicChoice(campRun, 5)).toBe(false);
+    expect(applyRunRelicGrant(campRun, 'relic_lucky_coin')).toBe(false);
+    expect(campRun.runRelics).toHaveLength(3);
+
+    const bountyRun = createCombatRun(5, save, 'daily_bounty', 2345);
+    expect(getRunRelicCap(bountyRun)).toBe(3);
+
+    // 2. Endless cap = 6 (skip-ahead to floor 40 caps catch-up offers at 6 instead of 8)
+    const endlessRun = createCombatRun(0, save, 'endless_tower', 3456);
+    expect(getRunRelicCap(endlessRun)).toBe(ENDLESS_RUN_RELIC_CAP);
+    expect(ENDLESS_RUN_RELIC_CAP).toBe(6);
+    applyEndlessStartFloor(endlessRun, 40);
+    expect(endlessRun.pendingRelicChoices).toHaveLength(6);
+    expect(endlessRun.lastRelicDropWave).toBe(40);
+    expect(offerRunRelicChoice(endlessRun, 99)).toBe(false);
+
+    // 3. Per-wave dedupe & 3-wave elite cooldown on monster death
+    const paceRun = createCombatRun(5, save, 'campaign', 5555);
+    paceRun.wave = 6;
+    paceRun.maxWaves = 12;
+    paceRun.activeSetCounts = { fortune_seeker: 4 };
+    const mini = {
+      ...paceRun.monsters[0]!,
+      id: 'mini_w6',
+      isMiniBoss: true,
+      isElite: false,
+      isBoss: false,
+      hp: 10,
+      maxHp: 10,
+    };
+    const escortElite = {
+      ...paceRun.monsters[0]!,
+      id: 'elite_w6',
+      isMiniBoss: false,
+      isElite: true,
+      isBoss: false,
+      hp: 10,
+      maxHp: 10,
+    };
+    paceRun.monsters = [mini, escortElite];
+    damageMonster(paceRun, mini, 999, {});
+    expect(paceRun.pendingRelicChoices).toHaveLength(1);
+    expect(paceRun.lastRelicDropWave).toBe(6);
+
+    // Same wave elite cannot drop a second relic
+    damageMonster(paceRun, escortElite, 999, {});
+    expect(paceRun.pendingRelicChoices).toHaveLength(1);
+
+    // Wave 7 & 8 (within 3-wave cooldown) elites cannot drop either
+    for (const cdWave of [7, 8]) {
+      paceRun.wave = cdWave;
+      const cdElite = {
+        ...escortElite,
+        id: `elite_w${cdWave}`,
+        hp: 10,
+        maxHp: 10,
+      };
+      paceRun.monsters = [cdElite];
+      damageMonster(paceRun, cdElite, 999, {});
+      expect(paceRun.pendingRelicChoices).toHaveLength(1);
+    }
+
+    // 4. Final-wave campaign boss kill skips useless post-victory relic offer
+    const finalRun = createCombatRun(5, save, 'campaign', 7777);
+    finalRun.wave = finalRun.maxWaves;
+    const finalBoss = {
+      ...finalRun.monsters[0]!,
+      id: 'boss_final',
+      isBoss: true,
+      isMiniBoss: false,
+      isElite: false,
+      hp: 10,
+      maxHp: 10,
+    };
+    finalRun.monsters = [finalBoss];
+    damageMonster(finalRun, finalBoss, 999, {});
+    expect(finalRun.pendingRelicChoices ?? []).toHaveLength(0);
+
+    // Endless Floor 10 boss kill DOES drop a relic (since Endless continues past Floor 10)
+    const endlessBossRun = createCombatRun(0, save, 'endless_tower', 8888);
+    endlessBossRun.wave = 10;
+    const endlessBoss = {
+      ...endlessBossRun.monsters[0]!,
+      id: 'endless_boss_10',
+      isBoss: true,
+      isMiniBoss: false,
+      isElite: false,
+      hp: 10,
+      maxHp: 10,
+    };
+    endlessBossRun.monsters = [endlessBoss];
+    damageMonster(endlessBossRun, endlessBoss, 999, {});
+    expect(endlessBossRun.pendingRelicChoices).toHaveLength(1);
+    expect(endlessBossRun.lastRelicDropWave).toBe(10);
   });
 });

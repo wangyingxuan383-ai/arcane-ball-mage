@@ -17,6 +17,7 @@ import {
   BALL_SPEED,
   BASELINE_HERO_ATK,
   type DamageOptions,
+  ELITE_RELIC_DROP_COOLDOWN_WAVES,
   MAX_ACTIVE_BALLS_CAP,
   MAX_PRISM_DAMAGE_HITS,
   addManaCharge,
@@ -26,6 +27,8 @@ import {
   computeXpToNext,
   getCounters,
   getEffectiveChapterConfig,
+  getRunRelicCap,
+  getRunRelicSlotCount,
   getSetCount,
   offerRunRelicChoice,
   computeRunRelicTargetMult,
@@ -1542,20 +1545,52 @@ function handleMonsterDeath(
 
   grantMonsterLootAndXp(state, dead);
 
-  // Drop unowned run relics on boss/mini-boss kills (guaranteed) or elite kills (45% base, 75% with gold_slime Lv.10)
+  // Drop unowned run relics under per-run cap (3 campaign/bounty, 6 endless), max 1 drop per wave:
+  // - Mini-Boss (all modes) and Endless Boss guarantee a drop when under cap.
+  // - Regular elites use relaxed drop rates + a 3-wave cooldown so battles aren't spammed with modals.
+  // - Campaign/Bounty final wave skips combat relic drops since the run ends immediately on clear.
   const allowRelicDrops =
     state.mode === 'endless_tower' || state.mode === 'daily_bounty' || state.chapterId >= 2;
-  if (allowRelicDrops && (dead.isBoss || dead.isMiniBoss || dead.isElite)) {
-    const eliteRelicChance =
-      getSetCount(state, 'fortune_seeker') >= 4
-        ? 1
+  const isFinalNonEndlessWave =
+    state.mode !== 'endless_tower' && state.wave >= state.maxWaves;
+  const alreadyDroppedThisWave = state.lastRelicDropWave === state.wave;
+  const underRelicCap = getRunRelicSlotCount(state) < getRunRelicCap(state);
+
+  if (
+    allowRelicDrops &&
+    !isFinalNonEndlessWave &&
+    !alreadyDroppedThisWave &&
+    underRelicCap &&
+    (dead.isBoss || dead.isMiniBoss || dead.isElite)
+  ) {
+    const isEndless = state.mode === 'endless_tower';
+    const isGuaranteedBossDrop = dead.isMiniBoss || (dead.isBoss && isEndless);
+    const wavesSinceLastDrop =
+      typeof state.lastRelicDropWave === 'number'
+        ? state.wave - state.lastRelicDropWave
+        : Number.POSITIVE_INFINITY;
+    const eliteEligible =
+      Boolean(dead.isElite) &&
+      !dead.isBoss &&
+      !dead.isMiniBoss &&
+      wavesSinceLastDrop >= ELITE_RELIC_DROP_COOLDOWN_WAVES;
+    const eliteRelicChance = isEndless
+      ? getSetCount(state, 'fortune_seeker') >= 4
+        ? 0.4
         : state.activePetId === 'gold_slime' && state.petLevel >= 10
-          ? 0.75
-          : 0.45;
+          ? 0.24
+          : 0.14
+      : getSetCount(state, 'fortune_seeker') >= 4
+        ? 0.6
+        : state.activePetId === 'gold_slime' && state.petLevel >= 10
+          ? 0.35
+          : 0.22;
     const rollDeterministic =
       (pureHash(state.seed, state.monstersKilled, state.wave) % 1000) / 1000;
-    if (dead.isBoss || dead.isMiniBoss || rollDeterministic < eliteRelicChance) {
-      offerRunRelicChoice(state, state.monstersKilled, dead.isBoss);
+    if (isGuaranteedBossDrop || (eliteEligible && rollDeterministic < eliteRelicChance)) {
+      if (offerRunRelicChoice(state, state.monstersKilled, dead.isBoss)) {
+        state.lastRelicDropWave = state.wave;
+      }
     }
   }
 

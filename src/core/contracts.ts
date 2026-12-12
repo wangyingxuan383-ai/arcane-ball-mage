@@ -772,6 +772,8 @@ export interface CombatRunState {
    * the head of the queue during the aiming phase; firing a volley auto-picks the first candidate.
    */
   pendingRelicChoices?: RunRelicId[][];
+  /** Wave/floor index of the last combat relic drop (enforces per-wave dedupe & elite cooldown). */
+  lastRelicDropWave?: number;
   /** v7.2: relic_second_wind already fired this run */
   secondWindUsed?: boolean;
   /** v7.2: endless run that skipped ahead starts on this floor (floors below it pay no gold) */

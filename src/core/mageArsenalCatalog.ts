@@ -646,7 +646,7 @@ export const GEAR_SET_META: Record<GearSetId, GearSetMetaDef> = {
     colorHex: '#fbbf24',
     badgeClass: 'border-amber-400/70 bg-amber-950/90 text-amber-100',
     twoPieceDesc: '2件：本局金币 +20%',
-    fourPieceDesc: '4件：击败精英必定获得秘宝三选一',
+    fourPieceDesc: '4件：精英秘宝掉率大幅提升（主线60%/无尽40%）',
   },
 };
 

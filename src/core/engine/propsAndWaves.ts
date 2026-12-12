@@ -1070,11 +1070,11 @@ const ENEMY_HP_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   // while every 5th (💀守关首领) and 10th (👑终章首领) chapter delivers a clear difficulty step-up.
   [5, 0.98],
   [6, 1.14],
-  [8, 1.2],
+  [8, 1.13],
   [10, 1.12],
   [15, 1.24],
   [20, 0.98],
-  [25, 0.85],
+  [25, 0.8],
   [30, 0.84],
   [35, 0.82],
   [40, 0.82],
@@ -1085,9 +1085,9 @@ const ENEMY_HP_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [66, 0.78],
   [70, 0.72],
   [74, 0.73],
-  [75, 0.67],
-  [90, 0.67],
-  [100, 0.59],
+  [75, 0.63],
+  [90, 0.6],
+  [100, 0.54],
 ];
 // Derived so a typical enemy hit is the same share of the expected hero HP as in Ch.2 (no one-shots
 // mid-game); challenge comes from tankier enemies and sustained attrition instead.
@@ -1098,12 +1098,12 @@ const ENEMY_ATK_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [4, 0.69],
   [5, 0.64],
   [6, 0.65],
-  [8, 0.69],
+  [8, 0.66],
   [10, 0.58],
   [12, 0.63],
   [15, 0.68],
   [20, 0.58],
-  [25, 0.58],
+  [25, 0.56],
   [30, 0.56],
   [35, 0.58],
   [40, 0.62],
@@ -1114,10 +1114,10 @@ const ENEMY_ATK_SCALE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [66, 0.8],
   [70, 0.78],
   [74, 0.82],
-  [75, 0.79],
-  [85, 0.83],
-  [90, 0.82],
-  [100, 0.78],
+  [75, 0.76],
+  [85, 0.79],
+  [90, 0.77],
+  [100, 0.73],
 ];
 
 /** v7.2: campaign enemy boost from Ch.15 on (ramped in over Ch.12–15). */

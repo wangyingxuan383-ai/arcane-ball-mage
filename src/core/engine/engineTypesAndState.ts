@@ -423,10 +423,28 @@ export function rollRunRelicCandidates(
   return picks.sort((a, b) => relicOfferWeight(state, b) - relicOfferWeight(state, a));
 }
 
-/** Applies an owned run relic (on-gain effects included). */
-export function applyRunRelicGrant(state: CombatRunState, picked: RunRelicId): void {
+/** Max run relics per campaign / daily-bounty run. */
+export const CAMPAIGN_RUN_RELIC_CAP = 3;
+/** Max run relics per Endless Tower run (higher cap for long multi-boss climbs). */
+export const ENDLESS_RUN_RELIC_CAP = 6;
+/** Minimum waves/floors between combat relic drops before another regular elite may drop one. */
+export const ELITE_RELIC_DROP_COOLDOWN_WAVES = 3;
+
+export function getRunRelicCap(state: Pick<CombatRunState, 'mode'>): number {
+  return state.mode === 'endless_tower' ? ENDLESS_RUN_RELIC_CAP : CAMPAIGN_RUN_RELIC_CAP;
+}
+
+export function getRunRelicSlotCount(
+  state: Pick<CombatRunState, 'runRelics' | 'pendingRelicChoices'>,
+): number {
+  return state.runRelics.length + (state.pendingRelicChoices?.length ?? 0);
+}
+
+/** Applies an owned run relic (on-gain effects included). Returns false if duplicate or at run cap. */
+export function applyRunRelicGrant(state: CombatRunState, picked: RunRelicId): boolean {
   if (!Array.isArray(state.runRelics)) state.runRelics = [];
-  if (state.runRelics.includes(picked)) return;
+  if (state.runRelics.includes(picked)) return false;
+  if (state.runRelics.length >= getRunRelicCap(state)) return false;
   state.runRelics.push(picked);
   state.events.push({
     type: 'relic_obtained',
@@ -443,6 +461,7 @@ export function applyRunRelicGrant(state: CombatRunState, picked: RunRelicId): v
     });
   }
   applyRunRelicOnGainHooks(state, picked);
+  return true;
 }
 
 /** v7.2: on-gain hooks for the relics added in v7.2 (filled in where those relics are defined). */
@@ -534,14 +553,15 @@ export function computeRunRelicTargetMult(state: CombatRunState, monster: Monste
 }
 
 /**
- * v7.2: queue a 1-of-3 relic offer instead of granting a random relic. Returns false when every
- * relic is already owned or offered (callers fall back to their old consolation reward).
+ * v7.2: queue a 1-of-3 relic offer instead of granting a random relic. Returns false when the
+ * run relic cap is reached (3 in campaign/bounty, 6 in endless) or every relic is already owned/offered.
  */
 export function offerRunRelicChoice(
   state: CombatRunState,
   salt: number,
   preferMythic = false,
 ): boolean {
+  if (getRunRelicSlotCount(state) >= getRunRelicCap(state)) return false;
   const candidates = rollRunRelicCandidates(state, salt, preferMythic, 3);
   if (candidates.length === 0) return false;
   if (!Array.isArray(state.pendingRelicChoices)) state.pendingRelicChoices = [];
@@ -578,10 +598,10 @@ export function grantRunRelicDeterministic(
   salt: number,
   preferMythic = false,
 ): RunRelicId | null {
+  if (getRunRelicSlotCount(state) >= getRunRelicCap(state)) return null;
   const picked = rollRunRelicCandidates(state, salt, preferMythic, 1)[0];
   if (!picked) return null;
-  applyRunRelicGrant(state, picked);
-  return picked;
+  return applyRunRelicGrant(state, picked) ? picked : null;
 }
 
 export function getEffectiveChapterConfig(

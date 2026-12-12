@@ -509,8 +509,8 @@ describe('v7.0 Master Overhaul & User Additions Regression Suite', () => {
   });
 
   it('8. Addition #3 — Check-for-Updates Semver Compare & GitHub Release APK Payload Parsing', async () => {
-    expect(APP_CURRENT_VERSION).toBe('7.2.1');
-    expect(compareSemver(APP_CURRENT_VERSION, '7.2.0')).toBeGreaterThan(0);
+    expect(APP_CURRENT_VERSION).toBe('7.2.2');
+    expect(compareSemver(APP_CURRENT_VERSION, '7.2.1')).toBeGreaterThan(0);
     expect(compareSemver('v7.1.0', '7.0.0')).toBeGreaterThan(0);
     expect(compareSemver('7.0.0', 'v7.0')).toBe(0);
     expect(compareSemver('6.3.0', '7.0.0')).toBeLessThan(0);

@@ -520,6 +520,12 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
             .map((o) => o.filter((id) => ALL_RUN_RELIC_IDS.includes(id)))
             .filter((o) => o.length > 0)
         : [],
+      lastRelicDropWave:
+        typeof parsed.lastRelicDropWave === 'number' &&
+        Number.isFinite(parsed.lastRelicDropWave) &&
+        parsed.lastRelicDropWave >= 1
+          ? Math.floor(parsed.lastRelicDropWave)
+          : undefined,
       endlessStartFloor:
         typeof parsed.endlessStartFloor === 'number' &&
         Number.isFinite(parsed.endlessStartFloor) &&

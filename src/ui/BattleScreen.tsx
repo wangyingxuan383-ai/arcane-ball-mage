@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { noteCheckpointCrash } from '../store/checkpointPersistence';
-import { resolveRunRelicChoice } from '../core/engine/engineTypesAndState';
+import { getRunRelicCap, resolveRunRelicChoice } from '../core/engine/engineTypesAndState';
 import type { CombatRunState, RunRelicId } from '../core/contracts';
 import { BattleRelicPickerModal } from './battle/BattleRelicPickerModal';
 import { soundDirector } from '../audio/SoundDirector';
@@ -1507,6 +1507,8 @@ export const BattleScreen: React.FC = () => {
         phase={phase}
         offer={activeRun.pendingRelicChoices?.[0]}
         queuedCount={activeRun.pendingRelicChoices?.length ?? 0}
+        ownedCount={activeRun.runRelics.length}
+        maxCount={getRunRelicCap(activeRun)}
         onPick={handlePickRelic}
         onInspectEntry={openQuickInspect}
       />
