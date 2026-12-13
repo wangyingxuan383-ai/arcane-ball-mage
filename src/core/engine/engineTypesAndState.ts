@@ -138,6 +138,7 @@ export interface DamageOptions {
   isAoE?: boolean;
   attributionSource?: DamageSourceKey;
   meltReactionShare?: number;
+  isDotTick?: boolean;
 }
 
 export interface InitialRunLoadout {
@@ -318,7 +319,7 @@ export function getSetCount(state: CombatRunState, setId: GearSetId): number {
   return state.activeSetCounts?.[setId] ?? 0;
 }
 
-export const ULT_CHARGE_EFFICIENCY_CAP = 1.2;
+export const ULT_CHARGE_EFFICIENCY_CAP = 1.85;
 /** Hero shield can never exceed this fraction of max HP, so shields can't bank an extra health bar. */
 export const MAX_SHIELD_RATIO = 0.6;
 /** Upper bound on the combined per-turn shield refill ratio (skills + mage passives). */
@@ -341,8 +342,38 @@ export function addManaCharge(
         (state.ultChargeMultiplier ?? 1) * (hasRunRelic(state, 'relic_mana_chalice') ? 1.35 : 1),
       )
     : 1;
-  const gain = Math.max(1, Math.round(baseDelta * effMult));
-  state.manaCharge = Math.min(200, state.manaCharge + gain);
+  state.manaCharge = Math.min(200, Number((state.manaCharge + baseDelta * effMult).toFixed(2)));
+}
+
+/** v7.2: trigger relic_second_wind once per run whenever hero HP drops below 30% max HP while alive. */
+export function checkAndTriggerSecondWind(state: CombatRunState): boolean {
+  if (
+    hasRunRelic(state, 'relic_second_wind') &&
+    !state.secondWindUsed &&
+    state.heroHp > 0 &&
+    state.heroHp < state.heroMaxHp * 0.3
+  ) {
+    state.secondWindUsed = true;
+    const prevHp = state.heroHp;
+    const rawHeal = Math.round(state.heroMaxHp * 0.3);
+    state.heroHp = Math.min(state.heroMaxHp, state.heroHp + rawHeal);
+    const actualHeal = Math.max(0, state.heroHp - prevHp);
+
+    const prevShield = state.heroShield;
+    const rawShield = Math.round(state.heroMaxHp * 0.2);
+    state.heroShield = Math.min(
+      Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO),
+      state.heroShield + rawShield,
+    );
+    const netShield = Math.max(0, state.heroShield - prevShield);
+
+    if ((actualHeal > 0 || netShield > 0) && getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
+    state.events.push({ type: 'hero_healed', amount: actualHeal, shieldGained: rawShield });
+    return true;
+  }
+  return false;
 }
 
 export function isPassThroughProp(kind: BoardPropKind): boolean {
@@ -419,8 +450,13 @@ export function rollRunRelicCandidates(
     weighted.splice(idx, 1);
     k += 1;
   }
-  // best build match first (the auto-pick when a volley is fired with a pending offer)
-  return picks.sort((a, b) => relicOfferWeight(state, b) - relicOfferWeight(state, a));
+  // non-cursed first so auto-pick never takes a cursed relic unless all candidates are cursed, then best build match
+  return picks.sort((a, b) => {
+    const aCursed = RUN_RELIC_META[a].rarity === 'cursed';
+    const bCursed = RUN_RELIC_META[b].rarity === 'cursed';
+    if (aCursed !== bCursed) return (aCursed ? 1 : 0) - (bCursed ? 1 : 0);
+    return relicOfferWeight(state, b) - relicOfferWeight(state, a);
+  });
 }
 
 /** Max run relics per campaign / daily-bounty run. */
@@ -453,7 +489,11 @@ export function applyRunRelicGrant(state: CombatRunState, picked: RunRelicId): b
 
   if (picked === 'relic_aegis_crest') {
     const shieldGain = Math.round(state.heroMaxHp * 0.12);
+    const prevShield = state.heroShield;
     state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGain);
+    if (state.heroShield > prevShield && getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
     state.events.push({
       type: 'hero_healed',
       amount: 0,
@@ -471,6 +511,7 @@ export function applyRunRelicOnGainHooks(state: CombatRunState, picked: RunRelic
       state.heroMaxHp = Math.max(1, Math.round(state.heroMaxHp * 0.8));
       state.heroHp = Math.min(state.heroHp, state.heroMaxHp);
       state.atkMultiplier = Number((state.atkMultiplier + 0.35).toFixed(4));
+      checkAndTriggerSecondWind(state);
       break;
     }
     case 'relic_hunger_blade':
@@ -574,7 +615,9 @@ export function resolveRunRelicChoice(state: CombatRunState, relicId: RunRelicId
   const head = state.pendingRelicChoices?.[0];
   if (!head || !head.includes(relicId)) return false;
   state.pendingRelicChoices!.shift();
-  applyRunRelicGrant(state, relicId);
+  if (!applyRunRelicGrant(state, relicId)) {
+    state.atkMultiplier = Number((state.atkMultiplier + 0.16).toFixed(4));
+  }
   return true;
 }
 
@@ -1223,7 +1266,12 @@ export function deriveInitialRunLoadout(
   // keep kill heal from stacking into a second health bar
   gearExtras.killHeal = Math.min(0.012, gearExtras.killHeal);
 
-  const mageCritAdd = activeMageId === 'shadow_trickster' ? 0.12 : 0;
+  const mageCritAdd =
+    activeMageId === 'shadow_trickster'
+      ? 0.12
+      : activeMageId === 'bone_necromancer'
+        ? 0.1
+        : 0;
   const setCritAdd = (activeSetCounts.shadow_stalker ?? 0) >= 2 ? 0.1 : 0;
   const phoenixRingCritAdd = activeRelicGearIds.includes('relic_ring_phoenix') ? 0.1 : 0;
   const critRate = Math.min(
@@ -1313,6 +1361,7 @@ export function deriveInitialRunLoadout(
       (activeMageId === 'arcane_apprentice' && mageStars >= 3 ? 0.05 : 0) +
       (activeMageId === 'tide_siren' ? (mageStars >= 4 ? 0.12 : 0.08) : 0) +
       (activeMageId === 'totem_shaman' ? 0.06 : 0) +
+      (activeMageId === 'frost_witch_mage' ? 0.06 : 0) +
       affixWaveShieldAdd
     ).toFixed(4),
   );
@@ -1338,6 +1387,7 @@ export function deriveInitialRunLoadout(
   const freezeChanceBonus = Number(
     (
       (activeMageId === 'frost_archmage' ? 0.15 : 0) +
+      (activeMageId === 'tide_siren' ? 0.1 : 0) +
       (activeMageId === 'frost_witch_mage' ? (mageStars >= 3 ? 0.14 : 0.08) : 0) +
       ((activeSetCounts.frost_soul ?? 0) >= 2 ? 0.12 : 0)
     ).toFixed(4),
@@ -1347,6 +1397,9 @@ export function deriveInitialRunLoadout(
     (
       (activeMageId === 'frost_archmage' ? (mageStars >= 4 ? 0.35 : 0.2) : 0) +
       (activeMageId === 'ember_pyromancer' ? (mageStars >= 2 ? 0.4 : 0.25) : 0) +
+      (activeMageId === 'totem_shaman' ? (mageStars >= 3 ? 0.3 : 0.2) : 0) +
+      (activeMageId === 'tide_siren' ? (mageStars >= 4 ? 0.3 : 0.2) : 0) +
+      (activeMageId === 'frost_witch_mage' ? (mageStars >= 4 ? 0.3 : 0.2) : 0) +
       ((activeSetCounts.inferno_core ?? 0) >= 2 ? 0.22 : 0) +
       (activeRelicGearIds.includes('relic_staff_frostfire') ? 0.4 : 0) +
       affixReactionAdd
@@ -1356,6 +1409,7 @@ export function deriveInitialRunLoadout(
   const flankDamageBonus = Number(
     (
       (activeMageId === 'shadow_trickster' ? (mageStars >= 2 ? 0.35 : 0.2) : 0) +
+      (activeMageId === 'bone_necromancer' ? (mageStars >= 3 ? 0.3 : 0.2) : 0) +
       ((activeSetCounts.shadow_stalker ?? 0) >= 2 ? 0.2 : 0) +
       (activeRelicGearIds.includes('relic_boots_phantom') ? 0.25 : 0) +
       affixFlankAdd

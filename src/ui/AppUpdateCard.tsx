@@ -4,13 +4,17 @@ import {
   GITHUB_RELEASES_PAGE_URL,
   type AppUpdateProgress,
   type UpdateCheckResult,
+  canInstallPackages,
   cancelInAppApkUpdate,
   checkForAppUpdate,
   formatBytesCompact,
+  getActiveApkDownloadState,
+  getCachedUpdateCheckResult,
   isNativeAndroidApp,
   openInstallPermissionSettings,
   retryInstallDownloadedApk,
   startInAppApkUpdate,
+  subscribeActiveApkDownloadState,
 } from '../platform/appUpdater';
 
 interface AppUpdateCardProps {
@@ -23,12 +27,23 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
   onUpdateChecked,
 }) => {
   const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState<UpdateCheckResult | null>(initialResult);
-  const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState<AppUpdateProgress | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [needsInstallPermission, setNeedsInstallPermission] = useState(false);
+  const [result, setResult] = useState<UpdateCheckResult | null>(
+    () => initialResult ?? getCachedUpdateCheckResult(),
+  );
+  const [downloading, setDownloading] = useState(
+    () => getActiveApkDownloadState().downloading,
+  );
+  const [progress, setProgress] = useState<AppUpdateProgress | null>(
+    () => getActiveApkDownloadState().progress,
+  );
+  const [statusMessage, setStatusMessage] = useState<string | null>(
+    () => getActiveApkDownloadState().statusMessage,
+  );
+  const [needsInstallPermission, setNeedsInstallPermission] = useState(
+    () => getActiveApkDownloadState().needsInstallPermission,
+  );
   const mountedRef = useRef(true);
+  const autoRetryInFlightRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -42,6 +57,73 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
       setResult(initialResult);
     }
   }, [initialResult]);
+
+  // Reconnect to module-level in-flight download / permission state when SettingsModal reopens
+  useEffect(() => {
+    const syncSnapshot = () => {
+      const snap = getActiveApkDownloadState();
+      setDownloading(snap.downloading);
+      setProgress(snap.progress);
+      setNeedsInstallPermission(snap.needsInstallPermission);
+      if (snap.statusMessage !== null) {
+        setStatusMessage(snap.statusMessage);
+      }
+    };
+    syncSnapshot();
+    return subscribeActiveApkDownloadState((snap) => {
+      if (!mountedRef.current) return;
+      setDownloading(snap.downloading);
+      setProgress(snap.progress);
+      setNeedsInstallPermission(snap.needsInstallPermission);
+      if (snap.statusMessage !== null) {
+        setStatusMessage(snap.statusMessage);
+      }
+    });
+  }, []);
+
+  // Auto-retry install when returning from Android "Install unknown apps" settings
+  useEffect(() => {
+    if (!needsInstallPermission || !isNativeAndroidApp()) return;
+
+    const tryAutoInstallOnReturn = async () => {
+      if (autoRetryInFlightRef.current) return;
+      autoRetryInFlightRef.current = true;
+      try {
+        const allowed = await canInstallPackages();
+        if (!allowed) return;
+        const res = await retryInstallDownloadedApk();
+        if (!mountedRef.current) return;
+        if (res.status === 'installing') {
+          setNeedsInstallPermission(false);
+          setStatusMessage('已检测到安装权限，已自动调起系统安装器完成覆盖更新');
+        } else if (res.status === 'error') {
+          setStatusMessage(res.message);
+        }
+      } finally {
+        autoRetryInFlightRef.current = false;
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void tryAutoInstallOnReturn();
+      }
+    };
+
+    const onArcaneAppVisibility = (ev: Event) => {
+      const detail = (ev as CustomEvent<boolean>).detail;
+      if (detail !== false) {
+        void tryAutoInstallOnReturn();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('arcane-app-visibility', onArcaneAppVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('arcane-app-visibility', onArcaneAppVisibility);
+    };
+  }, [needsInstallPermission]);
 
   const handleCheckUpdate = useCallback(async () => {
     if (checking || downloading) return;
@@ -62,22 +144,35 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
 
   const handleDownloadAndInstall = useCallback(async () => {
     if (!result || downloading) return;
+    let targetResult = result;
+    if (targetResult.isNativeAndroid && !targetResult.apkDownloadUrl) {
+      setChecking(true);
+      const refreshed = await checkForAppUpdate();
+      if (!mountedRef.current) return;
+      setChecking(false);
+      if (refreshed.ok) {
+        targetResult = refreshed;
+        setResult(refreshed);
+        onUpdateChecked?.(refreshed);
+      }
+    }
+
     setDownloading(true);
     setNeedsInstallPermission(false);
-    setProgress({ percent: 0, downloadedBytes: 0, totalBytes: result.apkSizeBytes });
+    setProgress({ percent: 0, downloadedBytes: 0, totalBytes: targetResult.apkSizeBytes });
     setStatusMessage(
       isNativeAndroidApp() ? '正在连接下载最新安装包...' : '正在打开发布下载页...',
     );
 
     const outcome = await startInAppApkUpdate(
-      result.apkDownloadUrl,
-      result.apkFileName,
-      result.releasePageUrl,
+      targetResult.apkDownloadUrl,
+      targetResult.apkFileName,
+      targetResult.releasePageUrl,
       (p) => {
         if (!mountedRef.current) return;
         setProgress(p);
       },
-      { sha256: result.apkSha256, sha256Url: result.apkSha256Url },
+      { sha256: targetResult.apkSha256, sha256Url: targetResult.apkSha256Url },
     );
 
     if (!mountedRef.current) return;
@@ -96,14 +191,20 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
     } else {
       setStatusMessage(outcome.message || '下载更新失败，请稍后重试');
     }
-  }, [result, downloading]);
+  }, [result, downloading, onUpdateChecked]);
 
   const handleCancelDownload = useCallback(async () => {
     await cancelInAppApkUpdate();
   }, []);
 
   const handleGrantPermission = useCallback(async () => {
-    await openInstallPermissionSettings();
+    const opened = await openInstallPermissionSettings();
+    if (!mountedRef.current) return;
+    if (!opened) {
+      setStatusMessage(
+        '无法自动跳转系统安装权限设置，请在系统「设置 → 应用管理」中手动允许本应用安装未知应用',
+      );
+    }
   }, []);
 
   const handleRetryInstall = useCallback(async () => {
@@ -120,6 +221,9 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
   }, []);
 
   const pct = progress && progress.percent >= 0 ? Math.min(100, progress.percent) : 0;
+  const displayCurrentVersion = result?.currentVersion
+    ? `v${result.currentVersion.replace(/^v/i, '')}`
+    : APP_DISPLAY_VERSION;
 
   return (
     <div className="rounded-xl border border-sky-400/35 bg-sky-950/30 px-3 py-2.5">
@@ -128,7 +232,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
           <div className="flex items-center gap-1.5">
             <span className="text-xs font-black text-sky-200">🚀 检查更新与 APP 内更新</span>
             <span className="rounded border border-sky-300/40 bg-sky-900/60 px-1.5 py-0.5 text-[10px] font-bold text-sky-100">
-              当前 {APP_DISPLAY_VERSION}
+              当前 {displayCurrentVersion}
             </span>
           </div>
           <p className="mt-0.5 text-[10px] text-slate-300">
@@ -140,7 +244,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
           type="button"
           onClick={() => void handleCheckUpdate()}
           disabled={checking || downloading}
-          className="shrink-0 rounded-lg border border-sky-400/60 bg-sky-600/80 px-2.5 py-1.5 text-[11px] font-extrabold text-white shadow active:scale-95 disabled:opacity-50"
+          className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg border border-sky-400/60 bg-sky-600/80 px-2.5 py-1.5 text-[11px] font-extrabold text-white shadow active:scale-95 disabled:opacity-50"
         >
           {checking ? '检查中...' : '检查更新'}
         </button>
@@ -198,7 +302,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
               <button
                 type="button"
                 onClick={() => void handleDownloadAndInstall()}
-                className="flex-1 rounded-lg border border-emerald-400/70 bg-emerald-600/90 px-3 py-1.5 text-xs font-black text-white shadow active:scale-95"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg border border-emerald-400/70 bg-emerald-600/90 px-3 py-1.5 text-xs font-black text-white shadow active:scale-95"
               >
                 {result.isNativeAndroid ? '⬇️ APP 内下载并安装' : '⬇️ 前往下载最新版 APK'}
               </button>
@@ -206,7 +310,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCancelDownload()}
-                className="flex-1 rounded-lg border border-rose-400/60 bg-rose-700/80 px-3 py-1.5 text-xs font-bold text-white active:scale-95"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg border border-rose-400/60 bg-rose-700/80 px-3 py-1.5 text-xs font-bold text-white active:scale-95"
               >
                 取消下载
               </button>
@@ -216,7 +320,7 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
               href={result.releasePageUrl || GITHUB_RELEASES_PAGE_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-lg border border-slate-500/50 bg-slate-800/80 px-2.5 py-1.5 text-[11px] font-bold text-slate-200"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-slate-500/50 bg-slate-800/80 px-2.5 py-1.5 text-[11px] font-bold text-slate-200"
             >
               发布详情
             </a>
@@ -227,14 +331,14 @@ export const AppUpdateCard: React.FC<AppUpdateCardProps> = ({
               <button
                 type="button"
                 onClick={() => void handleGrantPermission()}
-                className="flex-1 rounded-md bg-amber-500 px-2.5 py-1.5 text-[11px] font-black text-slate-950 active:scale-95"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-md bg-amber-500 px-2.5 py-1.5 text-[11px] font-black text-slate-950 active:scale-95"
               >
                 1. 前往开启安装权限
               </button>
               <button
                 type="button"
                 onClick={() => void handleRetryInstall()}
-                className="flex-1 rounded-md border border-emerald-400/70 bg-emerald-600/90 px-2.5 py-1.5 text-[11px] font-black text-white active:scale-95"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-md border border-emerald-400/70 bg-emerald-600/90 px-2.5 py-1.5 text-[11px] font-black text-white active:scale-95"
               >
                 2. 立即安装更新
               </button>

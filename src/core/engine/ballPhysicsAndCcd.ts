@@ -23,6 +23,7 @@ const AWAKENED_BALL_KINDS: ReadonlySet<BallKind> = new Set<BallKind>([
   'meteor',
   'cross_laser',
   'supernova',
+  'frostfire_orb',
 ]);
 import {
   applyFreezeToMonster,
@@ -55,6 +56,7 @@ import {
   applyShallowBounceGuard,
   applyVerticalColumnGuard,
   canOccupyGrid,
+  checkAndTriggerSecondWind,
   clampLandingX,
   getCounters,
   getSetCount,
@@ -517,8 +519,11 @@ export function checkCloneGatesAlongSegment(
     const closestX = segStartX + abx * projT;
     const closestY = segStartY + aby * projT;
     const dist = Math.hypot(gateCenter.x - closestX, gateCenter.y - closestY);
+    const captureRadius = isCellOccupiedByMonster(state.monsters, prop.col, prop.row)
+      ? BOARD.tileSize * 0.5 + ball.radius + 4
+      : PASS_THROUGH_PROP_RADIUS;
 
-    if (dist <= PASS_THROUGH_PROP_RADIUS) {
+    if (dist <= captureRadius) {
       prop.triggersThisTurn = (prop.triggersThisTurn ?? 0) + 1;
       if (!ball.clonedGateIds) {
         ball.clonedGateIds = [];
@@ -808,7 +813,11 @@ export function checkFieldPropsAlongSegment(
 function grantStormWarderLaserShield(state: CombatRunState): void {
   if (state.activeMageId === 'storm_warder' && state.mageStars >= 3 && state.heroHp > 0) {
     const shieldAmt = Math.max(1, Math.round(state.heroMaxHp * 0.015));
+    const prevShield = state.heroShield;
     state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldAmt);
+    if (state.heroShield > prevShield && getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
   }
 }
 
@@ -822,6 +831,9 @@ export function triggerBallSpecialEffects(
   spawnedClones: SimBall[],
   overloadedIds: Set<string> = new Set<string>(),
 ): void {
+  if (state.activeMageId === 'totem_shaman' && struck.hp > 0) {
+    struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
+  }
   const triggerOverloadOnce = (target: MonsterEntity): void => {
     if (target.hp > 0 && target.kind === 'clockwork_automaton' && !overloadedIds.has(target.id)) {
       overloadedIds.add(target.id);
@@ -860,6 +872,7 @@ export function triggerBallSpecialEffects(
         if (item.m.divineShield) {
           item.m.divineShield = false;
           targetArcDmg = Math.round(targetArcDmg * 1.5);
+          triggerTempestCrownShieldBreak(state, item.m);
         }
         item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);
         shredBossBreakGauge(state, item.m, 3.5, 1);
@@ -1227,12 +1240,21 @@ export function triggerBallSpecialEffects(
         for (const target of state.monsters.filter(
           (m) => m.hp > 0 && m.id !== struck.id && m.col <= colRight && m.col + m.gridW - 1 >= colLeft,
         )) {
+          if (state.activeMageId === 'storm_warder') {
+            target.paralyzedTurns = Math.max(target.paralyzedTurns ?? 0, 2);
+          }
+          const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
           shredBossBreakGauge(state, target, 1.8, 1, true);
-          damageMonster(state, target, applyFrostCrownIfFrozen(state, target, orthoDmg), {
-            dirX: 0,
-            dirY: -1,
-            attributionSource: 'laser_h',
-          });
+          damageMonster(
+            state,
+            target,
+            applyFrostCrownIfFrozen(state, target, Math.max(1, Math.round(orthoDmg * sentinelMult))),
+            {
+              dirX: 0,
+              dirY: -1,
+              attributionSource: 'laser_h',
+            },
+          );
         }
       }
       break;
@@ -1295,12 +1317,21 @@ export function triggerBallSpecialEffects(
         for (const target of state.monsters.filter(
           (m) => m.hp > 0 && m.id !== struck.id && m.row <= rowBottom && m.row + m.gridH - 1 >= rowTop,
         )) {
+          if (state.activeMageId === 'storm_warder') {
+            target.paralyzedTurns = Math.max(target.paralyzedTurns ?? 0, 2);
+          }
+          const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
           shredBossBreakGauge(state, target, 1.8, 1, true);
-          damageMonster(state, target, applyFrostCrownIfFrozen(state, target, orthoDmg), {
-            dirX: 1,
-            dirY: 0,
-            attributionSource: 'laser_v',
-          });
+          damageMonster(
+            state,
+            target,
+            applyFrostCrownIfFrozen(state, target, Math.max(1, Math.round(orthoDmg * sentinelMult))),
+            {
+              dirX: 1,
+              dirY: 0,
+              attributionSource: 'laser_v',
+            },
+          );
         }
       }
       break;
@@ -1308,7 +1339,10 @@ export function triggerBallSpecialEffects(
 
     case 'cross_laser': {
       grantStormWarderLaserShield(state);
-      if (state.activeMageId === 'storm_warder' && struck.hp > 0) {
+      if (
+        (state.activeMageId === 'storm_warder' || state.activeMageId === 'totem_shaman') &&
+        struck.hp > 0
+      ) {
         struck.paralyzedTurns = Math.max(struck.paralyzedTurns ?? 0, 2);
       }
       state.events.push({
@@ -1341,7 +1375,7 @@ export function triggerBallSpecialEffects(
       });
       const laserDmg = Math.max(1, Math.round(effectiveBallDmg * 1.02));
       for (const target of crossTargets) {
-        if (state.activeMageId === 'storm_warder') {
+        if (state.activeMageId === 'storm_warder' || state.activeMageId === 'totem_shaman') {
           target.paralyzedTurns = Math.max(target.paralyzedTurns ?? 0, 2);
         }
         const sentinelMult = target.kind === 'astral_sentinel' ? 1.6 : 1;
@@ -1729,6 +1763,7 @@ export function triggerBallSpecialEffects(
           if (item.m.divineShield) {
             item.m.divineShield = false;
             targetShock = Math.round(targetShock * 1.5);
+            triggerTempestCrownShieldBreak(state, item.m);
           }
           item.m.superconductTurns = Math.max(item.m.superconductTurns ?? 0, 2);
           item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);
@@ -1815,11 +1850,12 @@ export function triggerBallSpecialEffects(
     }
   }
 
-  // ember_pyromancer (Kale) triggers 35% splash ember shock on fire/meteor/frostfire_orb/magma_drill hits
+  // ember_pyromancer (Kale) triggers 35% splash ember shock on fire/meteor/supernova/frostfire_orb/magma_drill hits
   if (
     state.activeMageId === 'ember_pyromancer' &&
     (ball.kind === 'fire' ||
       ball.kind === 'meteor' ||
+      ball.kind === 'supernova' ||
       ball.kind === 'frostfire_orb' ||
       ball.kind === 'magma_drill')
   ) {
@@ -3121,7 +3157,8 @@ export function computeAimPreview(
         previewRadius,
       );
       const horizSign = exitCol >= 3 ? -1 : 1;
-      const rad = (52 * Math.PI) / 180;
+      const fanDeg = 52;
+      const rad = (fanDeg * Math.PI) / 180;
       const exitLen = 260;
       const exitDx = horizSign * Math.cos(rad) * exitLen;
       const exitDy = Math.sin(rad) * exitLen;
@@ -3283,10 +3320,14 @@ export function computeAimPreview(
           );
 
           if (prop.kind === 'clone_gate') {
-            if (dist <= PASS_THROUGH_PROP_RADIUS) {
+            const gateRadius = isCellOccupiedByMonster(state.monsters, prop.col, prop.row)
+              ? BOARD.tileSize * 0.5 + previewRadius + 4
+              : PASS_THROUGH_PROP_RADIUS;
+            if (dist <= gateRadius) {
               if (!seenRayProps) seenRayProps = new Set<string>();
               seenRayProps.add(prop.id);
-              for (const degOffset of [-10, 10] as const) {
+              const previewCloneAngles: readonly number[] = [-10, 10];
+              for (const degOffset of previewCloneAngles) {
                 const rad = segAngle + (degOffset * Math.PI) / 180;
                 const cloneDx = Math.cos(rad) * 200;
                 const cloneDy = Math.sin(rad) * 200;
@@ -3420,6 +3461,9 @@ export function computeAimPreview(
     active: true,
   };
   let lastHit: SweptHit | null = hit1;
+  const hasBackstabDagger = hasRunRelic(state, 'relic_backstab_dagger');
+  let daggerPierceLeft = hit1.kind === 'wall_top' && hasBackstabDagger ? 1 : 0;
+  const previewPiercedIds = new Set<string>();
 
   for (let b = 0; b < totalBounceSegs; b += 1) {
     if (!lastHit || lastHit.kind === 'floor') break;
@@ -3435,6 +3479,18 @@ export function computeAimPreview(
     previewSimBall.vx = (previewSimBall.vx / preSpeed) * BALL_SPEED;
     previewSimBall.vy = (previewSimBall.vy / preSpeed) * BALL_SPEED;
     previewSimBall.bounces += 1;
+
+    if (
+      lastHit.kind === 'wall_left' ||
+      lastHit.kind === 'wall_right' ||
+      lastHit.kind === 'wall_top' ||
+      lastHit.kind === 'prop'
+    ) {
+      previewPiercedIds.clear();
+    }
+    if (lastHit.kind === 'wall_top' && hasBackstabDagger) {
+      daggerPierceLeft = 1;
+    }
 
     applyShallowBounceGuard(previewSimBall);
     if (
@@ -3452,32 +3508,84 @@ export function computeAimPreview(
     };
 
     const isFinalBounceSeg = b === totalBounceSegs - 1;
-    const segLen = isFinalBounceSeg ? 620 : 1150;
+    let remLen = isFinalBounceSeg ? 620 : 1150;
+    let capturedMidRay = false;
+    let resolvedHit: SweptHit | null = null;
 
-    const nextHit = findEarliestCollision(
-      state.monsters,
-      props,
-      curPt.x,
-      curPt.y,
-      curDir.x * segLen,
-      curDir.y * segLen,
-      previewRadius,
-      EMPTY_PIERCED_SET,
-    );
+    while (remLen > 1) {
+      const nextHit = findEarliestCollision(
+        state.monsters,
+        props,
+        curPt.x,
+        curPt.y,
+        curDir.x * remLen,
+        curDir.y * remLen,
+        previewRadius,
+        previewPiercedIds,
+      );
 
-    if (nextHit) {
+      if (!nextHit) {
+        const fallbackPt: Vec2 = {
+          x: curPt.x + curDir.x * remLen,
+          y: curPt.y + curDir.y * remLen,
+        };
+        const capB = hasCaptureProps ? findEarliestSegmentCapture(curPt, fallbackPt) : null;
+        if (capB) {
+          segments.push(capB.capturePt);
+          handleSegmentCapture(capB);
+          capturedMidRay = true;
+        } else {
+          segments.push(fallbackPt);
+        }
+        resolvedHit = null;
+        break;
+      }
+
+      if (
+        nextHit.kind === 'monster' &&
+        nextHit.monster &&
+        daggerPierceLeft > 0 &&
+        previewSimBall.vy > 0
+      ) {
+        const pierceHitPt: Vec2 = {
+          x: curPt.x + curDir.x * remLen * nextHit.t,
+          y: curPt.y + curDir.y * remLen * nextHit.t,
+        };
+        const capB = hasCaptureProps ? findEarliestSegmentCapture(curPt, pierceHitPt) : null;
+        if (capB) {
+          segments.push(capB.capturePt);
+          handleSegmentCapture(capB);
+          capturedMidRay = true;
+          break;
+        }
+        daggerPierceLeft -= 1;
+        previewPiercedIds.add(nextHit.monster.id);
+        previewSimBall.bounces += 1;
+        const travel = remLen * nextHit.t + 0.5;
+        curPt = {
+          x: curPt.x + curDir.x * travel,
+          y: curPt.y + curDir.y * travel,
+        };
+        segments.push(curPt);
+        remLen = Math.max(220, remLen - travel);
+        continue;
+      }
+
       const nextPush =
-        nextHit.kind === 'wall_left' || nextHit.kind === 'wall_right' || nextHit.kind === 'wall_top'
+        nextHit.kind === 'wall_left' ||
+        nextHit.kind === 'wall_right' ||
+        nextHit.kind === 'wall_top'
           ? 0.15
           : Math.max(0.2, nextHit.pushOut ?? 0.2);
       const nextPt: Vec2 = {
-        x: curPt.x + curDir.x * segLen * nextHit.t + nextHit.nx * nextPush,
-        y: curPt.y + curDir.y * segLen * nextHit.t + nextHit.ny * nextPush,
+        x: curPt.x + curDir.x * remLen * nextHit.t + nextHit.nx * nextPush,
+        y: curPt.y + curDir.y * remLen * nextHit.t + nextHit.ny * nextPush,
       };
       const capB = hasCaptureProps ? findEarliestSegmentCapture(curPt, nextPt) : null;
       if (capB) {
         segments.push(capB.capturePt);
         handleSegmentCapture(capB);
+        capturedMidRay = true;
         break;
       }
       if (nextHit.kind === 'prop' && nextHit.prop) {
@@ -3485,21 +3593,12 @@ export function computeAimPreview(
       }
       curPt = nextPt;
       segments.push(curPt);
-      lastHit = nextHit;
-    } else {
-      const fallbackPt: Vec2 = {
-        x: curPt.x + curDir.x * segLen,
-        y: curPt.y + curDir.y * segLen,
-      };
-      const capB = hasCaptureProps ? findEarliestSegmentCapture(curPt, fallbackPt) : null;
-      if (capB) {
-        segments.push(capB.capturePt);
-        handleSegmentCapture(capB);
-        break;
-      }
-      segments.push(fallbackPt);
-      lastHit = null;
+      resolvedHit = nextHit;
+      break;
     }
+
+    if (capturedMidRay) break;
+    lastHit = resolvedHit;
   }
 
   populatePropPreviewOverlays();
@@ -3518,8 +3617,11 @@ export function fireVolley(state: CombatRunState, rawAimVec: Vec2): boolean {
   // v7.2: queued relic offers resolve to their best build match if the player fires through them
   autoResolvePendingRelicChoices(state);
   // v7.2: relic_blood_contract (cursed) — each volley costs 4% current HP, never lethal
-  if (hasRunRelic(state, 'relic_blood_contract') && state.heroHp > 1) {
-    state.heroHp = Math.max(1, state.heroHp - Math.floor(state.heroHp * 0.04));
+  if (hasRunRelic(state, 'relic_blood_contract') && state.heroHp > 0) {
+    if (state.heroHp > 1) {
+      state.heroHp = Math.max(1, state.heroHp - Math.floor(state.heroHp * 0.04));
+    }
+    checkAndTriggerSecondWind(state);
   }
 
   const counters = getCounters(state);
@@ -3577,11 +3679,15 @@ export function fireVolley(state: CombatRunState, rawAimVec: Vec2): boolean {
       ember_pyromancer: 'meteor',
       storm_warder: 'cross_laser',
       void_chronomancer: 'supernova',
+      bone_necromancer: 'god_lance',
+      tide_siren: 'blizzard',
+      frost_witch_mage: 'frostfire_orb',
     };
     const awakened = state.activeMageId ? awakenedByMage[state.activeMageId] : undefined;
-    const isApprentice = state.activeMageId === 'arcane_apprentice';
-    if (awakened && (!isApprentice || state.turnsPlayed % 2 === 0)) {
-      const slot = pickStarSlot(isApprentice);
+    const isEvenTurnShortDeckMage =
+      state.activeMageId === 'arcane_apprentice' || state.activeMageId === 'frost_witch_mage';
+    if (awakened && (!isEvenTurnShortDeckMage || state.turnsPlayed % 2 === 0)) {
+      const slot = pickStarSlot(isEvenTurnShortDeckMage);
       if (slot >= 0) volleyDeck[slot] = awakened;
     }
   }

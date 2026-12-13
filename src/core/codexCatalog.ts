@@ -1,14 +1,15 @@
-import type {
-  BallKind,
-  BoardPropKind,
-  ChapterModifierId,
-  CodexCategoryId,
-  ElementalReactionKind,
-  EliteAffixId,
-  GearSlotId,
-  MonsterKind,
-  PersistentSave,
-  SkillSchoolTag,
+import {
+  type BallKind,
+  type BoardPropKind,
+  type ChapterModifierId,
+  type CodexCategoryId,
+  type ElementalReactionKind,
+  type EliteAffixId,
+  type GearSlotId,
+  type MonsterKind,
+  type PersistentSave,
+  type SkillSchoolTag,
+  TOTAL_CAMPAIGN_CHAPTERS,
 } from './contracts';
 import {
   ALL_PET_IDS,
@@ -419,7 +420,7 @@ export const BOARD_PROP_META: Record<BoardPropKind, BoardPropGuideDef> = {
   heal_crystal: {
     name: '圣泉水晶',
     icon: '💚',
-    chip: '碰撞回4%血(溢转盾)+8%魔力',
+    chip: '碰撞回4%血(溢转盾)+4%魔力',
     mechanic: '弹珠每次撞击圣泉水晶恢复法师 4% 最大生命（满血溢出转化为护盾）并充能 +4% 奥义',
     tip: '高压波次瞄准圣泉水晶连续弹射，快速稳住血盾并积蓄 200% 超载奥义。',
     formula: {
@@ -630,10 +631,10 @@ export const ELEMENTAL_REACTION_META: Record<
       rightIcon: '⚡',
       rightLabel: '闪电/雷暴轰击',
       resultIcon: '⚡',
-      resultLabel: '群体25%+易伤',
+      resultLabel: '35%范围爆+麻痹易伤',
     },
-    multiplierChip: '十字范围 35% 磁暴伤',
-    effectChip: '附加2回合超导易伤 · 瞬间震碎石像鬼石化甲',
+    multiplierChip: '35% 范围冰雷爆破',
+    effectChip: '2回合麻痹与易伤 · 瞬间震碎石像鬼石化甲',
     tip: '专克高血首领、深渊海妖水盾与石像鬼石化甲，挂上超导后再开奥义收益极高。',
   },
   swirl: {
@@ -973,20 +974,20 @@ function buildAllCodexEntries(): CodexEntryDef[] {
     {
       id: 'guide:gear_sets_relics',
       category: 'guide',
-      title: '5. 六部位特质、八大套装与十二件 S 神装双路线升阶',
+      title: '5. 六部位特质、12 大套装与 18 件 S 神装双路线升阶',
       subtitle: '每个装备部位都有独立战术词条，S 神装支持“三合一”与“普通装翻倍升阶”',
       rarityTier: 'legendary',
       icon: '⚒️',
       tags: ['装备养成', 'S神装双路线'],
       statChips: [
         { label: '六部位特质', value: '杖/袍/戒/冠/腕/靴各具专精', tone: 'cyan' },
-        { label: '八大套装', value: 'T1绿装起即带套装印记', tone: 'purple' },
-        { label: 'S神装升阶', value: '神装3合1 / 4件同位普装+材料', tone: 'gold' },
+        { label: '12 大套装', value: '优秀绿装及以上均可附带套装印记', tone: 'purple' },
+        { label: '18 件 S 神装', value: '白值 紫×1.18 / 金×1.30 / 红×1.42', tone: 'gold' },
       ],
       detailBody:
-        '【六部位专属副属性】每个部位除基础攻/血白值外，还自带随品阶成长的专属战术属性：法杖(元素特效伤)、法袍(护甲减伤)、指环(暴击+暴伤)、圣冠(充能+开局能量)、护腕(墙反+削韧)、战靴(过波盾+T3起战术步数+1)。\n' +
-        '【八大装备套装】从 T1 优秀绿装起便自带套装印记，凑齐 2 件/4 件激活质变共鸣：凛霜冰魂、熔核劫火、星穹弹幕、暗影猎杀、圣堂雷光、泰坦破城、时砂织梦、翡翠灵脉。\n' +
-        '【十二件 S 级传世神装（每部位 2 套流派）】在卡池与星烬商店以 T3 史诗紫阶产出（初始 1 条词条），升阶至 T4 传说（解锁全部 3 条词条）及 T5 神话提供双路线：\n' +
+        '【六部位专属副属性】每个部位除基础攻/血白值外，还自带随品阶成长的专属战术属性：法杖(元素特效伤)、法袍(护甲减伤)、指环(暴击+暴伤)、圣冠(充能+开局能量)、护腕(墙反+削韧)、战靴(过波盾+T3起战术步数+1)。普通装备副词条数随品阶成长：T2 1条 / T3 2条 / T4 4条(3基础+1专精) / T5 5条(4基础+1专精)。\n' +
+        '【12 大套装】优秀绿装及以上均可附带套装印记，凑齐 2 件/4 件激活质变共鸣：凛霜冰魂、熔核劫火、星穹弹幕、暗影猎杀、圣堂雷光、泰坦破城、时砂织梦、翡翠灵脉，以及雷霆先驱、骸骨收割、兽灵契约、寻宝者。\n' +
+        '【18 件 S 神装（每部位 3 套流派）】白值额外享 紫×1.18 / 金×1.30 / 红×1.42 倍率；以 T3 史诗紫阶产出（2条词条），升阶至 T4 传说（5条词条）及 T5 神话（5条词条）提供双路线：\n' +
         '· 路线①【神装三合一】：本体 + 2 件同阶神装（每颗神装升阶星核可替代 1 件神装）+ 少量金币晶石。\n' +
         '· 路线②【普通装备翻倍升阶】：本体 + 4 件同部位同阶普通装备 + 进阶金币与秘术晶石，零氪也能稳定养满神话 S 神装！',
       counterBanner: '更换新装备时强化等级自动无损继承，背包低阶多余散件可用于熔炼晶石或留作 S 神装路线②的升阶狗粮。',
@@ -1038,7 +1039,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
         '· 第6章：解锁进化魔宠、魔宠圣殿池与每日元素悬赏（I/II 阶）。\n' +
         '· 第8章：解锁纯 S 神装池与每日悬赏 III 阶。\n' +
         '· 第10章：解锁铁匠炉安全升阶、无尽星塔、三系法则基石与悬赏 IV 阶。\n' +
-        '【重要原则】主线 200 关严格采用固定成长数值，绝不加入任何“战力压制”——你的每一分强化都会真实转化为推图爽感！而【每日元素首领悬赏】则提供 I~IV 四档高难挑战，透明结合“难度档位 × 解锁章节 × 当前战力”演算高危首领并同步放大晶石与星烬奖励。',
+        `【重要原则】主线 ${TOTAL_CAMPAIGN_CHAPTERS} 关严格采用固定成长数值，绝不加入任何“战力压制”——你的每一分强化都会真实转化为推图爽感！而【每日元素首领悬赏】则提供 I~IV 四档高难挑战，透明结合“难度档位 × 解锁章节 × 当前战力”演算高危首领并同步放大晶石与星烬奖励。`,
       counterBanner: '主线卡关时去强化装备、升级天赋或换克制流派法师立刻立竿见影；每日悬赏则适合检验高阶配装极限！',
       defaultUnlocked: true,
     },
@@ -1052,13 +1053,13 @@ function buildAllCodexEntries(): CodexEntryDef[] {
       tags: ['元素反应', '流派推荐'],
       statChips: [
         { label: '融化核爆', value: '❄️冻结 + 🔥火 = 1.8×重创', tone: 'rose' },
-        { label: '超导碎甲', value: '❄️冻结 + ⚡雷 = 25%易伤破石', tone: 'cyan' },
+        { label: '超导碎甲', value: '❄️冻结 + ⚡雷 = 35%范围爆+麻痹易伤', tone: 'cyan' },
         { label: '烈焰扩散', value: '🔥灼烧 + 🌀/💠 = 150%爆燃传染', tone: 'gold' },
       ],
       detailBody:
         '【三大化学反应】\n' +
         '① 融化（冰+火）：火系弹珠命中冰冻目标立刻打出 1.8× 核爆并大幅削韧，配合 S·冰火双极权杖与熔核套可秒融首领。\n' +
-        '② 超导（冰+雷）：雷电命中冰冻目标引爆十字电磁并施加 2 回合易伤，还能直接震碎石像鬼石化甲与水盾。\n' +
+        '② 超导（冰+雷）：雷电命中冰冻目标触发 35% 范围冰雷爆破 + 2回合麻痹与易伤，还能直接震碎石像鬼石化甲与水盾。\n' +
         '③ 烈焰扩散（火+黑洞/激光/分裂）：立刻引爆 150% 灼烧伤害并向周围 3×3 传染灼烧（灼烧敌军攻击力下降 22%）。\n' +
         '【推荐构筑方向】\n' +
         '· 稳健冰火融化流：瑟琳/凯尔 + 凛霜/熔核套 + 冰火权杖，主升冰球+火球合体【霜火融爆球】。\n' +
@@ -1083,7 +1084,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
       detailBody:
         '【秘宝三选一】击败小首领、无尽首领或触发精英掉落、秘境工坊事件时，从未拥有的秘宝里抽 3 件供你挑选，并优先匹配当前弹仓。主线与每日悬赏每局最多持有 3 件秘宝（无尽魔塔最多 6 件），普通精英掉落后有 3 波冷却、每波至多触发 1 次，工坊溢出的秘宝奖励将自动转为攻击强化。其中 3 件「诅咒秘宝」收益极高但附带代价，请量力而选。击败精英或首领后弹出三选一面板，选定秘宝后再发射魔球即可生效。\n' +
         '【机制卡与卡牌稀有度】升级三选一中的卡牌分为普通/稀有/传说；选满 3 次后，若弹仓中有对应元素球，还可能刷出改变玩法的机制卡（每局每张限一次）。合成卡会优先匹配你的主流派。\n' +
-        '【首领二阶段与精英词缀】首领进入狂怒后会追加专属新技能；第 4 章起精英可能带有铁皮、结界、方阵、汲魔等新词缀，点击即可查看。\n' +
+        '【首领二阶段与精英词缀】首领进入狂怒后会追加专属新技能；第 4 章起精英可能带有玄铁硬甲、元素结界、统御方阵、噬魔触须等新词缀，点击即可查看。\n' +
         '【稀有度】★5 法师拥有传说天赋（常驻全伤害加成）与更高成长；★5 圣兽的被动与技能更强；S 神装同阶必定强于普通装备，T4 以上装备额外附带 1 条元素/机制词条（火/冰/雷伤、穿透伤害、圣兽伤害、击杀回复）。\n' +
         '【新套装与神装】雷霆先驱、骸骨收割、兽灵契约、寻宝者 4 套新套装可通过「套装转换」或新 S 神装获得。\n' +
         '【任务与成就】大厅右上 📋 按钮：每日任务累积活跃度开启 40/80/100 宝箱，每周任务直接发放奖励，成就按累计进度领取，7 日签到第 7 天送许愿卷轴。\n' +
@@ -1198,24 +1199,27 @@ function buildAllCodexEntries(): CodexEntryDef[] {
       id: 'rule:gear_sets_reforge',
       category: 'rules',
       title: '套装洗练与S神装',
-      subtitle: '4大套装 2/4 件共鸣 + 战术副词条洗练 + 6件改变弹道的S级神装',
+      subtitle: '12 大套装 2/4 件共鸣 + 战术副词条洗练 + 18 件 S 神装',
       rarityTier: 'legendary',
       icon: '👑',
-      tags: ['2件/4件套装共鸣', 'S级神装改变弹道'],
+      tags: ['2件/4件套装共鸣', '18 件 S 神装改变流派'],
       formula: {
         leftIcon: '🛡️',
-        leftLabel: '2/4件套装共鸣',
+        leftLabel: '12 大套装共鸣',
         rightIcon: '👑',
-        rightLabel: '穿戴S级神装',
+        rightLabel: '18 件 S 神装',
         resultIcon: '☄️',
         resultLabel: '弹道异变质变',
       },
       statChips: [
-        { label: '套装转换', value: '任意重铸套装印记', tone: 'cyan' },
-        { label: '词条洗练', value: '定制暴击/削韧/背刺', tone: 'purple' },
-        { label: '强化继承', value: '换装自动继承强化', tone: 'emerald' },
+        { label: '套装转换', value: '12 大套装任意重铸印记', tone: 'cyan' },
+        { label: '副词条数', value: '普装T2~T5 1/2/4/5条 · 神装T3~T5 2/5/5条', tone: 'purple' },
+        { label: '神装白值', value: '紫×1.18 / 金×1.30 / 红×1.42', tone: 'gold' },
       ],
-      counterBanner: '闲置低阶装备可熔炼为秘术晶石，用于定向洗练副词条并凑齐 4 件套共鸣。',
+      detailBody:
+        '【12 大套装】优秀绿装及以上均可附带套装印记，可在装备页任意重铸凑齐 2 件/4 件共鸣。\n' +
+        '【副词条洗练】普通装备 T2 1条 / T3 2条 / T4 4条(3基础+1专精) / T5 5条(4基础+1专精)；18 件 S 神装 T3 2条 / T4 5条 / T5 5条，白值享 紫×1.18 / 金×1.30 / 红×1.42 倍率。',
+      counterBanner: '闲置低阶装备可熔炼为秘术晶石，用于定向洗练副词条并凑齐 4 件套共鸣，换装自动继承强化等级。',
       defaultUnlocked: true,
     },
     {
@@ -1797,7 +1801,8 @@ function buildAllCodexEntries(): CodexEntryDef[] {
       artAspect: 'square',
       tags: ['S级传世神装', rg.morphTitle, `${defaultSet.icon}${defaultSet.shortName}`],
       statChips: [
-        { label: '穿戴部位', value: `${slotMeta.name}（白值 ×1.25）`, tone: 'gold' },
+        { label: '穿戴部位', value: `${slotMeta.name}（白值 紫×1.18 / 金×1.30 / 红×1.42）`, tone: 'gold' },
+        { label: '神装词条', value: 'T3 2条 / T4 5条 / T5 5条', tone: 'emerald' },
         { label: '初始套装印记', value: `${defaultSet.icon}${defaultSet.name}`, tone: 'cyan' },
         { label: '形态异变', value: rg.morphTitle, tone: 'purple' },
       ],
@@ -1820,7 +1825,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
         { label: '2件套共鸣', value: gs.twoPieceDesc.replace(/^2件：/, ''), tone: 'cyan' },
         { label: '4件套质变', value: gs.fourPieceDesc.replace(/^4件：/, ''), tone: 'gold' },
       ],
-      counterBanner: '稀有蓝装及以上自带套装印记，可在【装备】页使用套装转换炉定向凑齐 4 件套！',
+      counterBanner: '优秀绿装及以上均可附带套装印记，可在【装备】页使用套装转换炉从 12 大套装中定向凑齐 4 件套！',
       defaultUnlocked: setId === 'arcane_storm' || setId === 'frost_soul',
     });
   }
@@ -1851,7 +1856,7 @@ function buildAllCodexEntries(): CodexEntryDef[] {
         { label: 'Lv.5 觉醒特技', value: evo.stagePerks[1].replace(/^Lv\.5 觉醒：/, ''), tone: 'cyan' },
         { label: 'Lv.10 圣兽终极', value: evo.stagePerks[2].replace(/^Lv\.10 圣兽：/, ''), tone: 'emerald' },
       ],
-      counterBanner: `通关第 ${pet.unlockChapter} 章或星界祈愿即可契约解锁，投入金币与秘术晶石进化三阶圣兽形态！`,
+      counterBanner: `通关第 ${Math.max(1, pet.unlockChapter - 1)} 章或星界祈愿即可契约解锁，投入金币与秘术晶石进化三阶圣兽形态！`,
       defaultUnlocked: false,
     });
   }
@@ -1897,7 +1902,8 @@ function buildAllCodexEntries(): CodexEntryDef[] {
           tone: 'cyan',
         },
         { label: '史诗紫阶觉醒', value: g.epicAwakenChip, tone: 'purple' },
-        { label: '神话红阶倍率', value: '白值 ×4.35 + 3条副词条', tone: 'gold' },
+        { label: '副词条成长', value: 'T2 1条 / T3 2条 / T4 4条(3基础+1专精) / T5 5条(4基础+1专精)', tone: 'emerald' },
+        { label: '神话红阶倍率', value: '白值 ×4.35 + 5条副词条(4基础+1专精)', tone: 'gold' },
       ],
       counterBanner: '三件同部位同品阶装备可一键三合一升阶，换装时强化等级自动继承。',
       defaultUnlocked: slot === 'staff' || slot === 'robe',

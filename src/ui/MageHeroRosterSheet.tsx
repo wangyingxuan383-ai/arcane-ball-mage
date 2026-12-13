@@ -629,7 +629,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                       soundDirector.unlock();
                       if (!isSummonUnlocked) {
                         soundDirector.playButtonDown();
-                        showToast('通关第 4 章解锁【星界祈愿】');
+                        showToast('通关第 3 章解锁【星界祈愿】');
                         return;
                       }
                       soundDirector.playButtonUp();
@@ -760,7 +760,7 @@ export const MageHeroRosterSheet: React.FC = () => {
                     })
                   ) : (
                     <span className="text-[10px] font-bold text-slate-300">
-                      升至★2解锁开局专属追踪狙击球
+                      升至★2解锁开局追踪狙击球+破盾钻头
                     </span>
                   )}
                 </div>

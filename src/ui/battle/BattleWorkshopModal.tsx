@@ -36,10 +36,10 @@ export const BattleWorkshopModal: React.FC<BattleWorkshopModalProps> = ({
     >
       <div
         data-testid="arcane-workshop-modal"
-        className="sc-card flex w-full max-w-[388px] flex-col overflow-hidden"
+        className="sc-card flex max-h-[min(90dvh,100%)] w-full max-w-[388px] flex-col overflow-hidden"
       >
         {/* Atmospheric Painted Workshop / Altar Diorama Header + Live Status Strip */}
-        <header className="flex flex-col border-b-2 border-[#120c22] bg-[#0b1022]">
+        <header className="flex shrink-0 flex-col border-b-2 border-[#120c22] bg-[#0b1022]">
           <div className="relative h-32 w-full overflow-hidden">
             <img
               src="/assets/diorama_event_altar.jpg"
@@ -111,7 +111,7 @@ export const BattleWorkshopModal: React.FC<BattleWorkshopModalProps> = ({
           </div>
         </header>
 
-        <div className="flex flex-col gap-2.5 p-3.5">
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain p-3.5">
           <p className="sc-pill-stroke text-center text-xs text-slate-200">
             {pendingEvent.subtitle}
           </p>

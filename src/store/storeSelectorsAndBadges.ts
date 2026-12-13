@@ -485,3 +485,5 @@ export function getSummonNotificationCount(_save: PersistentSave): number {
 export function getCodexNotificationCount(save: PersistentSave): number {
   return getUnclaimedCodexIds(save).length;
 }
+
+export { getQuestTabBadgeFlags, type QuestTabBadgeFlags } from './questLogic';

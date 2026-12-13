@@ -57,7 +57,7 @@ export function ensureCombatBitmapFonts(): void {
     '"Arial Black", "Segoe UI Black", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
   // 注意：绝不包含 \uFE0F 变体选择符，防止 PixiJS BitmapFont 按码点拆分产生空字符宽度偏移
   const charSet =
-    '0123456789+-xX×%!.ABCDEFGHIJKLMNOPQRSTUVWXYZ逃融化超导碎甲烈焰扩散圣盾抵消狂暴分裂汲取克制石化过载免伤破防瘫痪狂怒二阶虫洞圣泉超载双龙折返遗物圣裁奥义秘术折跃麻痹抗性霜火磁轨熔芯💥⚡🔥🌪🛡✨💚🌌 ';
+    '0123456789+-xX×%!.ABCDEFGHIJKLMNOPQRSTUVWXYZ逃融化超导碎甲烈焰扩散圣盾抵消狂暴分裂汲取克制石化过载免伤破防瘫痪狂怒二阶虫洞圣泉超载双龙折返遗物圣裁奥义秘术折跃麻痹抗性霜火磁轨熔芯硬减结界冻方阵护卫噬魔玄铁统御免疫💥⚡🔥🌪🛡✨💚🌌 ';
 
   const variants: ReadonlyArray<{
     name: string;

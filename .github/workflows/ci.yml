@@ -17,9 +17,9 @@ concurrency:
 
 jobs:
   verify:
-    name: Build, Lint, Test & Balance Gate
+    name: Build, Lint, Test, Balance & E2E Gate
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,10 +27,10 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
@@ -50,3 +50,53 @@ jobs:
 
       - name: Production bundle build
         run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Playwright Chromium E2E suite
+        run: pnpm e2e
+
+  android-build:
+    name: Android Release APK & Native Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web bundle & sync Capacitor Android
+        run: |
+          pnpm build
+          pnpm exec cap sync android
+
+      - name: Assemble Release APK & run native JUnit tests
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease testDebugUnitTest --no-daemon

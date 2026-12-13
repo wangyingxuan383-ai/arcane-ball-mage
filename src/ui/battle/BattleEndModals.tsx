@@ -357,7 +357,7 @@ export const BattleEndModals: React.FC<BattleEndModalsProps> = ({
             </h2>
           </div>
 
-          <span className="sc-pill-stroke whitespace-nowrap text-xs text-amber-200">
+          <span className="sc-pill-stroke max-w-full text-center text-xs break-keep text-amber-200">
             {isDailyBountyMode
               ? `${activeRun.chapterName} · 悬赏阶位 T${activeRun.dailyBountyTier ?? 1} 讨伐完成`
               : `第 ${activeRun.chapterId} 章 · ${activeRun.chapterName} 通关完成`}

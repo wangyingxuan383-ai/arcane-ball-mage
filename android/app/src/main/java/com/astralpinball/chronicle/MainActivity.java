@@ -27,6 +27,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
 
+        getWindow().getDecorView().setBackgroundColor(0xFF060813);
+
         // Android 9-16 稳定沉浸式挖孔与软键盘 (IME) 避让：
         // 顶部按物理挖孔固定内边距并通知 WebView 避免二次叠加 +14px 偏移；底部兼容挖孔与软键盘弹出高度
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);

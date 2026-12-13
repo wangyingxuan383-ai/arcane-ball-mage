@@ -28,6 +28,7 @@ import {
   MAX_ACTIVE_PROPS,
   type WaveSpawnSpec,
   buildDeterministicArcaneEvent,
+  checkAndTriggerSecondWind,
   enterBossDeathClimax,
   findSpawnCell,
   forceClearBossFootprint,
@@ -1541,11 +1542,39 @@ function spawnHandcraftedProps(state: CombatRunState, propSpecs: HandcraftedProp
     if (state.props.some((existing) => existing.col === pSpec.col && existing.row === pSpec.row)) {
       continue;
     }
+    let targetCol = pSpec.col;
+    let targetRow = pSpec.row;
+    const needsFreeOfMonsters =
+      !isPassThroughProp(pSpec.kind) || pSpec.kind === 'portal_in' || pSpec.kind === 'portal_out';
+    if (needsFreeOfMonsters && isCellOccupiedByMonster(state.monsters, targetCol, targetRow)) {
+      let bestCell: { col: number; row: number } | null = null;
+      let bestDistSq = Infinity;
+      for (let r = 0; r <= BOARD.rows - 2; r += 1) {
+        for (let c = 0; c < BOARD.cols; c += 1) {
+          if (isCellOccupiedByMonster(state.monsters, c, r)) continue;
+          if (state.props.some((existing) => existing.col === c && existing.row === r)) continue;
+          const distSq = (c - pSpec.col) * (c - pSpec.col) + (r - pSpec.row) * (r - pSpec.row);
+          if (
+            distSq < bestDistSq ||
+            (distSq === bestDistSq &&
+              Math.abs(r - pSpec.row) < Math.abs((bestCell?.row ?? 99) - pSpec.row))
+          ) {
+            bestDistSq = distSq;
+            bestCell = { col: c, row: r };
+          }
+        }
+      }
+      if (!bestCell) {
+        continue;
+      }
+      targetCol = bestCell.col;
+      targetRow = bestCell.row;
+    }
     const prop = createPropEntity(
       state,
       pSpec.kind,
-      pSpec.col,
-      pSpec.row,
+      targetCol,
+      targetRow,
       undefined,
       pSpec.turnsLeft,
     );
@@ -1561,6 +1590,10 @@ function spawnHandcraftedProps(state: CombatRunState, propSpecs: HandcraftedProp
     if (entry.inProp && entry.outProp) {
       entry.inProp.linkedPropId = entry.outProp.id;
       entry.outProp.linkedPropId = entry.inProp.id;
+    } else if (entry.inProp && !entry.outProp) {
+      removePropWithLinkedPartner(state, entry.inProp.id);
+    } else if (entry.outProp && !entry.inProp) {
+      removePropWithLinkedPartner(state, entry.outProp.id);
     }
   }
 }
@@ -1716,22 +1749,24 @@ export function spawnWave(state: CombatRunState, wave: number, marchDropIn: bool
       return Math.abs(ca.x - state.heroX) - Math.abs(cb.x - state.heroX);
     })[0]!;
     if (frontmost && frontmost.hp > 0) {
-      if (frontmost.frostArmorActive) {
-        frontmost.frostArmorActive = false;
-      } else {
-        frontmost.frozenTurns = Math.max(frontmost.frozenTurns, 1);
-        if (frontmost.isBoss || frontmost.isMiniBoss) {
-          frontmost.bossFreezeResistTurns = 2;
-        } else if (frontmost.isElite) {
-          frontmost.bossFreezeResistTurns = 1;
+      if (!frontmost.affixes?.includes('warded')) {
+        if (frontmost.frostArmorActive) {
+          frontmost.frostArmorActive = false;
+        } else {
+          frontmost.frozenTurns = Math.max(frontmost.frozenTurns, 1);
+          if (frontmost.isBoss || frontmost.isMiniBoss) {
+            frontmost.bossFreezeResistTurns = 2;
+          } else if (frontmost.isElite) {
+            frontmost.bossFreezeResistTurns = 1;
+          }
+          const fc = gridCellCenter(frontmost.col, frontmost.row, frontmost.gridW, frontmost.gridH);
+          state.events.push({
+            type: 'monster_frozen',
+            monsterId: frontmost.id,
+            x: fc.x,
+            y: fc.y,
+          });
         }
-        const fc = gridCellCenter(frontmost.col, frontmost.row, frontmost.gridW, frontmost.gridH);
-        state.events.push({
-          type: 'monster_frozen',
-          monsterId: frontmost.id,
-          x: fc.x,
-          y: fc.y,
-        });
       }
       frontmost.superconductTurns = Math.max(frontmost.superconductTurns ?? 0, 2);
     }
@@ -1773,16 +1808,20 @@ export function advanceWaveWithHeal(state: CombatRunState): void {
 
   let healedAmt = 0;
   let shieldGained = 0;
+  let netShieldGained = 0;
+
+  // v7.2: relic_hunger_blade (cursed) — every new wave costs 8% max HP before wave heal, never lethal
+  if (hasRunRelic(state, 'relic_hunger_blade') && state.heroHp > 0) {
+    if (state.heroHp > 1) {
+      state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.08));
+    }
+    checkAndTriggerSecondWind(state);
+  }
 
   if (state.robeWaveHealRatio > 0 && state.heroHp > 0 && state.heroHp < state.heroMaxHp) {
     const rawHeal = Math.max(1, Math.round(state.heroMaxHp * state.robeWaveHealRatio));
     healedAmt = Math.min(state.heroMaxHp - state.heroHp, rawHeal);
     state.heroHp += healedAmt;
-  }
-
-  // v7.2: relic_hunger_blade (cursed) — every new wave costs 8% max HP, never lethal
-  if (hasRunRelic(state, 'relic_hunger_blade') && state.heroHp > 1) {
-    state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.08));
   }
 
   let waveShieldRatio = state.waveStartShieldRatio ?? 0;
@@ -1791,11 +1830,16 @@ export function advanceWaveWithHeal(state: CombatRunState): void {
   }
   if (waveShieldRatio > 0 && state.heroHp > 0) {
     shieldGained = Math.max(1, Math.round(state.heroMaxHp * waveShieldRatio));
-    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGained);
+    const prevShield = state.heroShield;
+    state.heroShield = Math.min(
+      Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO),
+      state.heroShield + shieldGained,
+    );
+    netShieldGained = Math.max(0, state.heroShield - prevShield);
   }
 
   if (healedAmt > 0 || shieldGained > 0) {
-    if (getSetCount(state, 'verdant_pact') >= 4) {
+    if ((healedAmt > 0 || netShieldGained > 0) && getSetCount(state, 'verdant_pact') >= 4) {
       state.verdantThornTurn = true;
     }
     state.events.push({

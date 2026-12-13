@@ -626,7 +626,7 @@ export const MONSTER_META: Record<MonsterKind, MonsterMetaDef> = {
     spritePath: '/assets/sprites/sprite_boss_minotaur.png',
     tintColor: 0xef4444,
     themeColorHex: '#ef4444',
-    roleDesc: '2×2碎岩重锤首领，半血狂怒投掷双炸药桶',
+    roleDesc: '2×2碎岩重锤首领，半血清机关狂怒加攻并升起双石柱',
     isBoss: true,
   },
   boss_dragon: {
@@ -634,7 +634,7 @@ export const MONSTER_META: Record<MonsterKind, MonsterMetaDef> = {
     spritePath: '/assets/sprites/sprite_boss_dragon.png',
     tintColor: 0x38bdf8,
     themeColorHex: '#38bdf8',
-    roleDesc: '2×2凛冬吐息首领，半血寒息减球并升起冰柱棱镜',
+    roleDesc: '2×2凛冬吐息首领，半血清机关寒息减球、升双冰墙并唤冰霜女巫',
     isBoss: true,
   },
   boss_lich: {
@@ -642,7 +642,7 @@ export const MONSTER_META: Record<MonsterKind, MonsterMetaDef> = {
     spritePath: '/assets/sprites/sprite_boss_lich.png',
     tintColor: 0xa855f7,
     themeColorHex: '#a855f7',
-    roleDesc: '2×2亡灵统御首领，半血召唤射手与萨满护法',
+    roleDesc: '2×2亡灵统御首领，半血清机关回韧并召唤死灵师与萨满护法',
     isBoss: true,
   },
   boss_golem: {
@@ -650,7 +650,7 @@ export const MONSTER_META: Record<MonsterKind, MonsterMetaDef> = {
     spritePath: '/assets/sprites/sprite_boss_golem.png',
     tintColor: 0x38bdf8,
     themeColorHex: '#38bdf8',
-    roleDesc: '2×2星核重甲首领，半血展开圣盾并构筑石柱棱镜阵',
+    roleDesc: '2×2星核重甲首领，半血清机关展开圣盾回韧并筑起双石柱',
     isBoss: true,
   },
   boss_pharaoh: {
@@ -658,7 +658,7 @@ export const MONSTER_META: Record<MonsterKind, MonsterMetaDef> = {
     spritePath: '/assets/sprites/sprite_boss_pharaoh.png',
     tintColor: 0xfacc15,
     themeColorHex: '#facc15',
-    roleDesc: '2×2荒漠神罚首领，半血开启虫洞并召唤宝箱怪',
+    roleDesc: '2×2荒漠神罚首领，半血清机关展开圣盾、削半护盾并唤双持盾卫',
     isBoss: true,
   },
 };
@@ -1320,7 +1320,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     id: 'combo_god_lance',
     title: '弑神穿云',
     deltaChip: '觉醒·破盾锁头',
-    subChip: '🔩+🎯 首领220%破盾 · 攻+12%',
+    subChip: '🔩+🎯 首领280%破盾 · 攻+12% · 暴+10%',
     schoolTag: 'pierce',
     icon: '🏹',
     archetype: 'mythic',
@@ -1420,7 +1420,7 @@ export const SKILL_UPGRADES: SkillUpgradeDef[] = [
     id: 'eagle_crit',
     title: '弱点洞悉',
     deltaChip: '+14% 暴击率',
-    subChip: '双倍暴伤',
+    subChip: '暴击触发175%暴伤',
     schoolTag: 'pierce',
     icon: '💥',
     archetype: 'offense',
@@ -1862,7 +1862,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     spritePath: '/assets/sprites/pet_flame_fox.png',
     themeColorHex: '#fb923c',
     skillTitle: '狐火天陨',
-    passiveChip: '攻击 +14%',
+    passiveChip: '攻击 +18% · 生命 +6%',
     activeChip: '每2回合轰炸密集怪群',
     unlockChapter: 9,
     unlockGems: 180,
@@ -1886,7 +1886,7 @@ export const PET_META: Record<PetId, PetMetaDef> = {
     spritePath: '/assets/sprites/pet_gold_slime.png',
     themeColorHex: '#fde047',
     skillTitle: '黄金圣佑',
-    passiveChip: '金币+25% · 生命+8% · 有护盾时伤害 +12%',
+    passiveChip: '金币+25% · 攻击+10% · 生命+12% · 有护盾时伤害 +12%',
     activeChip: '每2回合套15%生命金盾',
     unlockChapter: 16,
     unlockGems: 320,
@@ -1995,7 +1995,7 @@ export const GEAR_META: Record<
     baseStat: 12,
     roleTag: '暴击 · 暴伤特化',
     secondaryLabel: '暴击/暴伤',
-    epicAwakenChip: '紫阶：暴击率+10%',
+    epicAwakenChip: '紫阶：暴击率额外+5%',
   },
   crown: {
     name: '贤者头冠',
@@ -2013,7 +2013,7 @@ export const GEAR_META: Record<
     baseStat: 11,
     roleTag: '墙反 · 破韧专精',
     secondaryLabel: '墙反/削韧',
-    epicAwakenChip: '紫阶：墙反伤害+20%',
+    epicAwakenChip: '紫阶：墙反伤害额外+8%',
   },
   boots: {
     name: '疾风魔靴',
@@ -2367,6 +2367,16 @@ export function computeCollectionBonus(save: PersistentSave): {
   const relicIds = new Set<string>();
   for (const piece of Object.values(save.equipped ?? {})) if (piece?.relicId) relicIds.add(piece.relicId);
   for (const piece of save.inventory ?? []) if (piece?.relicId) relicIds.add(piece.relicId);
+  if (Array.isArray(save.discoveredCodexIds)) {
+    for (const codexId of save.discoveredCodexIds) {
+      if (typeof codexId === 'string' && codexId.startsWith('relic_gear:')) {
+        const relicId = codexId.slice('relic_gear:'.length);
+        if (Object.prototype.hasOwnProperty.call(RELIC_GEAR_META, relicId)) {
+          relicIds.add(relicId);
+        }
+      }
+    }
+  }
   const sRelics = relicIds.size;
   return {
     atkPct: Number((mages * 0.01 + legendMages * 0.01 + sRelics * 0.005).toFixed(4)),

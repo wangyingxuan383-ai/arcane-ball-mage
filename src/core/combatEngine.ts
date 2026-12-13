@@ -148,6 +148,8 @@ export function applyEndlessStartFloor(state: CombatRunState, floor: number): vo
   state.monsters = [];
   state.props = [];
   state.enemyProjectiles = [];
+  state.events = [];
+  state.pendingArcaneEvent = null;
   state.wave = start;
   spawnWave(state, start, false);
   const targetLevel = Math.max(1, Math.floor(start * 0.8));
@@ -160,12 +162,13 @@ export function applyEndlessStartFloor(state: CombatRunState, floor: number): vo
   }
   let queuedCatchupRelics = 0;
   for (let i = 0; i < Math.floor(start / 5); i += 1) {
-    if (offerRunRelicChoice(state, 1301 + i * 17, false)) {
+    const preferMythic = ((i + 1) * 5) % 10 === 0;
+    if (offerRunRelicChoice(state, 1301 + i * 17, preferMythic)) {
       queuedCatchupRelics += 1;
     }
   }
   if (queuedCatchupRelics > 0) {
-    state.lastRelicDropWave = start;
+    state.lastRelicDropWave = Math.floor(start / 5) * 5 || undefined;
   }
   if (state.pendingLevelUps > 0) {
     state.skillChoices = rollSkillChoices(state);

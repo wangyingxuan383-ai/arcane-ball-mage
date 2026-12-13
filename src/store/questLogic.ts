@@ -11,7 +11,12 @@ import type {
   QuestState,
 } from '../core/contracts';
 import { ALL_PET_IDS } from '../core/catalog';
-import { ALL_MAGE_IDS, MAGE_HERO_META } from '../core/mageArsenalCatalog';
+import {
+  ALL_MAGE_IDS,
+  ALL_RELIC_GEAR_IDS,
+  MAGE_HERO_META,
+  getLocalDayKey,
+} from '../core/mageArsenalCatalog';
 
 export interface QuestReward {
   gold?: number;
@@ -337,10 +342,21 @@ const magesOwned = (s: PersistentSave) => ALL_MAGE_IDS.filter((id) => s.mages?.[
 const legendMagesOwned = (s: PersistentSave) =>
   ALL_MAGE_IDS.filter((id) => s.mages?.[id]?.unlocked && MAGE_HERO_META[id]?.rarity === 5).length;
 const petsOwned = (s: PersistentSave) => ALL_PET_IDS.filter((id) => (s.unlockedPets?.[id] ?? 0) >= 1).length;
+const VALID_RELIC_GEAR_IDS: ReadonlySet<string> = new Set<string>(ALL_RELIC_GEAR_IDS);
 const sRelicsOwned = (s: PersistentSave) => {
   const ids = new Set<string>();
-  for (const piece of Object.values(s.equipped ?? {})) if (piece?.relicId) ids.add(piece.relicId);
-  for (const piece of s.inventory ?? []) if (piece?.relicId) ids.add(piece.relicId);
+  for (const piece of Object.values(s.equipped ?? {})) {
+    if (piece?.relicId && VALID_RELIC_GEAR_IDS.has(piece.relicId)) ids.add(piece.relicId);
+  }
+  for (const piece of s.inventory ?? []) {
+    if (piece?.relicId && VALID_RELIC_GEAR_IDS.has(piece.relicId)) ids.add(piece.relicId);
+  }
+  for (const cid of s.discoveredCodexIds ?? []) {
+    if (typeof cid === 'string' && cid.startsWith('relic_gear:')) {
+      const rid = cid.slice('relic_gear:'.length);
+      if (VALID_RELIC_GEAR_IDS.has(rid)) ids.add(rid);
+    }
+  }
   return ids.size;
 };
 
@@ -372,7 +388,7 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   ...tiered('ach_endless', '🗼', (n) => `无尽魔塔最高到达第 ${n} 层`, [10, 20, 30, 50], [30, 50, 80, 120], (s) => s.endlessBestWave ?? 0),
   ...tiered('ach_chapter', '🗺️', (n) => `解锁第 ${n} 章`, [10, 20, 30, 50, 75, 100], [20, 30, 40, 60, 80, 150], (s) => s.unlockedChapter ?? 1),
   ...tiered('ach_mages', '🧙', (n) => `招募 ${n} 位法师`, [2, 4, 6, 8, 10], [20, 30, 50, 80, 120], magesOwned),
-  ...tiered('ach_legend', '🌟', (n) => `拥有 ${n} 位 ★5 法师`, [1, 3, 5], [40, 80, 150], legendMagesOwned),
+  ...tiered('ach_legend', '🌟', (n) => `招募 ${n} 位传说大魔导`, [1, 3, 5], [40, 80, 150], legendMagesOwned),
   ...tiered('ach_pets', '🐾', (n) => `契约 ${n} 只圣兽`, [1, 3, 5, 7], [20, 40, 70, 120], petsOwned),
   ...tiered('ach_srelic', '👑', (n) => `收集 ${n} 种 S 神装`, [1, 6, 12, 18], [30, 60, 100, 150], sRelicsOwned),
 ];
@@ -406,6 +422,31 @@ export function countClaimableProgress(save: PersistentSave, dayKey: string): nu
   for (const a of ACHIEVEMENTS) if (!claimed.has(a.id) && a.progress(save) >= a.target) n += 1;
   if (canClaimLogin(save, dayKey)) n += 1;
   return n;
+}
+
+export interface QuestTabBadgeFlags {
+  daily: boolean;
+  weekly: boolean;
+  achievements: boolean;
+  login: boolean;
+}
+
+export function getQuestTabBadgeFlags(
+  save: PersistentSave,
+  todayKey: string = getLocalDayKey(),
+): QuestTabBadgeFlags {
+  const q = rollQuestState(save.questState, todayKey);
+  const act = getDailyActivity(q);
+  const daily =
+    DAILY_QUESTS.some((d) => !q.claimedDaily.includes(d.id) && (q.daily[d.metric] ?? 0) >= d.target) ||
+    ACTIVITY_CHESTS.some((c) => !q.claimedChests.includes(c.at) && act >= c.at);
+  const weekly = WEEKLY_QUESTS.some(
+    (w) => !q.claimedWeekly.includes(w.id) && (q.weekly[w.metric] ?? 0) >= w.target,
+  );
+  const claimed = new Set(save.claimedAchievementIds);
+  const achievements = ACHIEVEMENTS.some((a) => !claimed.has(a.id) && a.progress(save) >= a.target);
+  const login = canClaimLogin(save, todayKey);
+  return { daily, weekly, achievements, login };
 }
 
 export function formatQuestReward(r: QuestReward | undefined): string {

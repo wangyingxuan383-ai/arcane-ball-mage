@@ -132,11 +132,12 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
   return (
     <div
       data-testid="skill-picker-modal"
-      className="safe-shell fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#060914]/86 px-4"
+      className="safe-shell fixed inset-0 z-30 flex flex-col items-center overflow-y-auto overscroll-contain bg-[#060914]/86 px-3 min-[360px]:px-4"
     >
+      <div className="my-auto flex w-full flex-col items-center py-2">
       {/* Owned Skills Mini Icon Strip at Top */}
       {Object.keys(ownedSkills).length > 0 && (
-        <div className="mb-3 flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-2xl border-2 border-[#110d22] bg-[#151d36]/95 px-3 py-1.5">
+        <div className="mb-3 flex max-h-[96px] max-w-full shrink-0 flex-wrap items-center justify-center gap-1.5 overflow-y-auto overscroll-contain rounded-2xl border-2 border-[#110d22] bg-[#151d36]/95 px-3 py-1.5">
           {Object.entries(ownedSkills).map(([id, stacks]) => {
             const def = skillLookup.get(id);
             if (!def || stacks <= 0) return null;
@@ -166,7 +167,7 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
       {/* 3 Staggered Foil Cards (div role=button avoids nested button HTML warnings!) */}
       <div
         key={skillDealKey}
-        className="grid w-full max-w-[420px] grid-cols-3 gap-2.5"
+        className="grid w-full max-w-[420px] grid-cols-3 gap-1.5 min-[360px]:gap-2.5"
       >
         {skillChoices.slice(0, 3).map((skill, idx) => {
           const theme = ARCHETYPE_THEME[skill.archetype];
@@ -248,7 +249,7 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
               ) : isConvertibleSpecial ? (
                 <span
                   data-testid={`skill-ball-tier-pill-${idx}`}
-                  className={`sc-pill-stroke mt-1 whitespace-nowrap rounded-full border border-[#120c22] px-1.5 py-0.5 text-[9.5px] ${
+                  className={`sc-pill-stroke mt-1 max-w-[94%] rounded-xl border border-[#120c22] px-1.5 py-0.5 text-center text-[9px] leading-tight break-keep whitespace-normal min-[360px]:text-[9.5px] ${
                     curBallTier === 0
                       ? 'bg-gradient-to-b from-[#f59e0b] to-[#d97706] text-white'
                       : nextBallTier >= 3
@@ -264,7 +265,7 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
                 </span>
               ) : (
                 <span
-                  className={`sc-pill-stroke mt-1 whitespace-nowrap rounded-full border border-[#120c22] px-2 py-0.5 text-[10px] ${
+                  className={`sc-pill-stroke mt-1 max-w-[94%] rounded-xl border border-[#120c22] px-2 py-0.5 text-center text-[9.5px] leading-tight break-keep whitespace-normal min-[360px]:text-[10px] ${
                     curLv === 0
                       ? 'bg-gradient-to-b from-[#f59e0b] to-[#d97706] text-white'
                       : 'bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white'
@@ -321,7 +322,7 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
                 </button>
               </div>
 
-              <span className="sc-text-stroke whitespace-nowrap px-1 text-center text-base">
+              <span className="sc-text-stroke max-w-full px-1 text-center text-sm leading-tight break-keep min-[360px]:text-base">
                 {skill.title}
               </span>
               {skill.rarity && skill.rarity !== 'common' && (
@@ -334,7 +335,7 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
                 </span>
               )}
 
-              <span className="sc-pill-stroke mt-1.5 max-w-[94%] truncate whitespace-nowrap rounded-full border border-emerald-950 bg-gradient-to-b from-[#34d399] to-[#059669] px-1.5 py-0.5 text-[10.5px] text-white shadow">
+              <span className="sc-pill-stroke mt-1.5 max-w-[94%] rounded-xl border border-emerald-950 bg-gradient-to-b from-[#34d399] to-[#059669] px-1.5 py-0.5 text-center text-[10px] leading-tight break-keep whitespace-normal text-white shadow min-[360px]:text-[10.5px]">
                 {renderEmojiSafeText(
                   isConvertibleSpecial && curBallTier >= 1
                     ? `强化全系至 Lv.${nextBallTier}`
@@ -358,6 +359,7 @@ export const BattleSkillPickerModal: React.FC<BattleSkillPickerModalProps> = ({
             </div>
           );
         })}
+      </div>
       </div>
     </div>
   );

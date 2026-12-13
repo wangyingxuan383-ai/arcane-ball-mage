@@ -1,5 +1,6 @@
 package com.astralpinball.chronicle;
 
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -14,6 +15,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -21,19 +23,32 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @CapacitorPlugin(name = "AppUpdater")
 public class AppUpdaterPlugin extends Plugin {
 
-    private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "ArcaneApkUpdater");
+        t.setDaemon(true);
+        return t;
+    });
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
     private final AtomicBoolean downloadRunning = new AtomicBoolean(false);
     private volatile File lastDownloadedApk = null;
+    private volatile HttpURLConnection activeConnection = null;
+
+    @Override
+    protected void handleOnDestroy() {
+        cancelRequested.set(true);
+        disconnectActiveConnectionAsync();
+        downloadExecutor.shutdownNow();
+        super.handleOnDestroy();
+    }
 
     @PluginMethod
     public void getAppVersion(PluginCall call) {
@@ -64,13 +79,24 @@ public class AppUpdaterPlugin extends Plugin {
 
     @PluginMethod
     public void openInstallPermissionSettings(PluginCall call) {
+        String pkg = getContext().getPackageName();
+        Uri pkgUri = Uri.parse("package:" + pkg);
         try {
-            Intent intent = new Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:" + getContext().getPackageName())
-            );
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
+            try {
+                Intent primary = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkgUri);
+                primary.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(primary);
+            } catch (ActivityNotFoundException firstErr) {
+                try {
+                    Intent genericUnknown = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                    genericUnknown.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getContext().startActivity(genericUnknown);
+                } catch (ActivityNotFoundException secondErr) {
+                    Intent appDetails = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri);
+                    appDetails.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getContext().startActivity(appDetails);
+                }
+            }
             JSObject ret = new JSObject();
             ret.put("opened", true);
             call.resolve(ret);
@@ -82,9 +108,30 @@ public class AppUpdaterPlugin extends Plugin {
     @PluginMethod
     public void cancelDownload(PluginCall call) {
         cancelRequested.set(true);
+        disconnectActiveConnectionAsync();
         JSObject ret = new JSObject();
         ret.put("cancelled", true);
         call.resolve(ret);
+    }
+
+    private void disconnectActiveConnectionAsync() {
+        final HttpURLConnection conn = activeConnection;
+        if (conn != null) {
+            Thread closer = new Thread(() -> {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {
+                }
+            }, "ArcaneApkCancel");
+            closer.setDaemon(true);
+            closer.start();
+        }
+    }
+
+    private void resolveCancelled(PluginCall call) {
+        JSObject cancelRes = new JSObject();
+        cancelRes.put("status", "cancelled");
+        call.resolve(cancelRes);
     }
 
     /**
@@ -128,17 +175,34 @@ public class AppUpdaterPlugin extends Plugin {
 
     @PluginMethod
     public void downloadAndInstallApk(PluginCall call) {
-        final String urlStr = call.getString("url", "").trim();
+        final String rawUrl = call.getString("url", "");
+        final String urlStr = rawUrl != null ? rawUrl.trim() : "";
         final String rawFileName = call.getString("fileName", "arcane-ball-mage-update.apk");
-        final String expectedShaArg = normalizeSha256(call.getString("sha256", ""));
-        final String shaUrl = call.getString("sha256Url", "").trim();
+        final String rawSha = call.getString("sha256", "");
+        final String trimmedShaArg = rawSha != null ? rawSha.trim() : "";
+        final String expectedShaArg = trimmedShaArg.isEmpty() ? null : normalizeSha256(trimmedShaArg);
+        final String rawShaUrl = call.getString("sha256Url", "");
+        final String shaUrl = rawShaUrl != null ? rawShaUrl.trim() : "";
 
         if (!isTrustedHttpsUrl(urlStr)) {
             call.reject("更新包地址无效或不安全（仅支持官方 HTTPS 发布源）");
             return;
         }
+        if (!trimmedShaArg.isEmpty() && expectedShaArg == null) {
+            call.reject("安装包 SHA-256 校验参数格式无效");
+            return;
+        }
+        if (expectedShaArg == null && !shaUrl.isEmpty() && !isTrustedHttpsUrl(shaUrl)) {
+            call.reject("SHA-256 校验文件地址无效或不安全（仅支持官方 HTTPS 发布源）");
+            return;
+        }
         if (!downloadRunning.compareAndSet(false, true)) {
             call.reject("当前已有更新包正在下载中");
+            return;
+        }
+        if (downloadExecutor.isShutdown()) {
+            downloadRunning.set(false);
+            call.reject("更新下载服务已关闭");
             return;
         }
 
@@ -149,11 +213,70 @@ public class AppUpdaterPlugin extends Plugin {
             HttpURLConnection conn = null;
             File partFile = null;
             try {
+                if (cancelRequested.get()) {
+                    resolveCancelled(call);
+                    return;
+                }
+
+                // Resolve expected SHA-256 BEFORE touching updatesDir so verified cached APKs can be reused
+                String expectedSha = expectedShaArg;
+                if (expectedSha == null && !shaUrl.isEmpty()) {
+                    if (!isTrustedHttpsUrl(shaUrl)) {
+                        throw new IllegalStateException("SHA-256 校验文件地址无效或不安全");
+                    }
+                    if (cancelRequested.get()) {
+                        resolveCancelled(call);
+                        return;
+                    }
+                    expectedSha = fetchSha256SideCar(shaUrl);
+                    if (cancelRequested.get()) {
+                        resolveCancelled(call);
+                        return;
+                    }
+                    if (expectedSha == null) {
+                        throw new IllegalStateException("无法获取安装包 SHA-256 校验文件");
+                    }
+                }
+
                 File updatesDir = new File(getContext().getCacheDir(), "updates");
                 if (!updatesDir.exists()) {
                     updatesDir.mkdirs();
                 }
+
+                File finalApk = new File(updatesDir, safeName);
+
+                // Reuse verified cached APK without re-downloading when SHA-256 matches
+                if (
+                    finalApk.exists() &&
+                    finalApk.isFile() &&
+                    finalApk.length() >= 100_000L &&
+                    expectedSha != null &&
+                    expectedSha.equalsIgnoreCase(computeFileSha256(finalApk))
+                ) {
+                    if (cancelRequested.get()) {
+                        resolveCancelled(call);
+                        return;
+                    }
+                    long cachedBytes = finalApk.length();
+                    lastDownloadedApk = finalApk;
+                    emitProgress(100, cachedBytes, cachedBytes);
+                    if (!canRequestPackageInstallsCompat()) {
+                        JSObject permRet = new JSObject();
+                        permRet.put("status", "permission_required");
+                        permRet.put("filePath", finalApk.getAbsolutePath());
+                        call.resolve(permRet);
+                        return;
+                    }
+                    launchPackageInstaller(finalApk);
+                    JSObject okRet = new JSObject();
+                    okRet.put("status", "installing");
+                    okRet.put("filePath", finalApk.getAbsolutePath());
+                    call.resolve(okRet);
+                    return;
+                }
+
                 // Clean stale APKs from previous updates
+                lastDownloadedApk = null;
                 File[] existingFiles = updatesDir.listFiles();
                 if (existingFiles != null) {
                     for (File f : existingFiles) {
@@ -163,17 +286,20 @@ public class AppUpdaterPlugin extends Plugin {
                     }
                 }
 
-                File finalApk = new File(updatesDir, safeName);
                 partFile = new File(updatesDir, safeName + ".part");
-
-                // v7.1: integrity — prefer the digest from the release payload, else a .sha256 asset
-                String expectedSha = expectedShaArg;
-                if (expectedSha == null && !shaUrl.isEmpty() && isTrustedHttpsUrl(shaUrl)) {
-                    expectedSha = fetchSha256SideCar(shaUrl);
-                }
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 
+                if (cancelRequested.get()) {
+                    resolveCancelled(call);
+                    return;
+                }
+
                 conn = openFollowingRedirects(urlStr, 6);
+                if (cancelRequested.get()) {
+                    resolveCancelled(call);
+                    return;
+                }
+
                 int status = conn.getResponseCode();
                 if (status < 200 || status >= 300) {
                     throw new IllegalStateException("服务器返回状态码 HTTP " + status);
@@ -193,10 +319,7 @@ public class AppUpdaterPlugin extends Plugin {
                     while ((read = rawIn.read(buffer)) != -1) {
                         if (cancelRequested.get()) {
                             out.flush();
-                            partFile.delete();
-                            JSObject cancelRes = new JSObject();
-                            cancelRes.put("status", "cancelled");
-                            call.resolve(cancelRes);
+                            resolveCancelled(call);
                             return;
                         }
                         out.write(buffer, 0, read);
@@ -216,15 +339,18 @@ public class AppUpdaterPlugin extends Plugin {
                     out.flush();
                 }
 
+                if (cancelRequested.get()) {
+                    resolveCancelled(call);
+                    return;
+                }
+
                 if (downloaded < 100_000L || (totalBytes > 0 && downloaded < totalBytes)) {
-                    partFile.delete();
                     throw new IllegalStateException("安装包下载不完整，请检查网络后重试");
                 }
 
                 if (expectedSha != null) {
                     String actualSha = toHex(digest.digest());
-                    if (!actualSha.equals(expectedSha)) {
-                        partFile.delete();
+                    if (!actualSha.equalsIgnoreCase(expectedSha)) {
                         throw new IllegalStateException("安装包完整性校验失败（SHA-256 不匹配），已删除，请重新下载");
                     }
                 }
@@ -235,6 +361,8 @@ public class AppUpdaterPlugin extends Plugin {
                 if (!partFile.renameTo(finalApk)) {
                     throw new IllegalStateException("保存更新包文件失败");
                 }
+                // Renamed cleanly to finalApk; clear partFile reference so finally block won't touch it
+                partFile = null;
                 lastDownloadedApk = finalApk;
                 emitProgress(100, downloaded, totalBytes > 0 ? totalBytes : downloaded);
 
@@ -252,13 +380,21 @@ public class AppUpdaterPlugin extends Plugin {
                 okRet.put("filePath", finalApk.getAbsolutePath());
                 call.resolve(okRet);
             } catch (Exception e) {
+                if (cancelRequested.get()) {
+                    resolveCancelled(call);
+                } else {
+                    call.reject("下载或安装更新失败: " + e.getMessage());
+                }
+            } finally {
                 if (partFile != null && partFile.exists()) {
                     partFile.delete();
                 }
-                call.reject("下载或安装更新失败: " + e.getMessage());
-            } finally {
+                activeConnection = null;
                 if (conn != null) {
-                    conn.disconnect();
+                    try {
+                        conn.disconnect();
+                    } catch (Exception ignored) {
+                    }
                 }
                 downloadRunning.set(false);
             }
@@ -290,14 +426,25 @@ public class AppUpdaterPlugin extends Plugin {
     private HttpURLConnection openFollowingRedirects(String initialUrl, int maxRedirects) throws Exception {
         String current = initialUrl;
         for (int i = 0; i <= maxRedirects; i++) {
+            if (cancelRequested.get()) {
+                throw new InterruptedException("下载已取消");
+            }
             URL url = new URL(current);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(30000);
-            conn.setRequestProperty("User-Agent", "ArcaneBallMage-AndroidUpdater/7.1");
+            conn.setRequestProperty("User-Agent", "ArcaneBallMage-AndroidUpdater/7.2");
             conn.setRequestProperty("Accept", "application/octet-stream");
+            activeConnection = conn;
             int code = conn.getResponseCode();
+            if (cancelRequested.get()) {
+                conn.disconnect();
+                if (activeConnection == conn) {
+                    activeConnection = null;
+                }
+                throw new InterruptedException("下载已取消");
+            }
             if (
                 code == HttpURLConnection.HTTP_MOVED_PERM ||
                 code == HttpURLConnection.HTTP_MOVED_TEMP ||
@@ -307,11 +454,17 @@ public class AppUpdaterPlugin extends Plugin {
             ) {
                 String location = conn.getHeaderField("Location");
                 conn.disconnect();
+                if (activeConnection == conn) {
+                    activeConnection = null;
+                }
+                if (cancelRequested.get()) {
+                    throw new InterruptedException("下载已取消");
+                }
                 if (location == null || location.trim().isEmpty()) {
                     throw new IllegalStateException("重定向地址为空");
                 }
                 current = new URL(url, location).toString();
-                // v7.1: every hop must stay on HTTPS AND on the trusted GitHub hosts
+                // Every hop must stay on HTTPS AND on the trusted GitHub hosts
                 if (!isTrustedHttpsUrl(current)) {
                     throw new IllegalStateException("拒绝跳转到非官方下载地址");
                 }
@@ -322,27 +475,52 @@ public class AppUpdaterPlugin extends Plugin {
         throw new IllegalStateException("下载重定向次数过多");
     }
 
-    private boolean isTrustedHttpsUrl(String urlStr) {
-        if (urlStr == null || !urlStr.toLowerCase(Locale.ROOT).startsWith("https://")) {
+    static boolean isTrustedHttpsUrl(String urlStr) {
+        if (urlStr == null) {
+            return false;
+        }
+        String trimmed = urlStr.trim();
+        if (!trimmed.toLowerCase(Locale.ROOT).startsWith("https://")) {
             return false;
         }
         try {
-            URL parsed = new URL(urlStr);
+            URL parsed = new URL(trimmed);
+            if (!"https".equalsIgnoreCase(parsed.getProtocol())) {
+                return false;
+            }
+            if (parsed.getUserInfo() != null && !parsed.getUserInfo().isEmpty()) {
+                return false;
+            }
             String host = parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.ROOT) : "";
-            // v7.1: release pages live on github.com; release assets are served from
-            // *.githubusercontent.com (objects / release-assets). No other *.github.com hosts.
+            // Release pages live on github.com; release assets are served from *.githubusercontent.com.
             return host.equals("github.com") || host.endsWith(".githubusercontent.com");
         } catch (Exception e) {
             return false;
         }
     }
 
-    private static final Pattern SHA256_HEX = Pattern.compile("([a-fA-F0-9]{64})");
+    private static final Pattern SHA256_HEX = Pattern.compile("(?<![a-fA-F0-9])([a-fA-F0-9]{64})(?![a-fA-F0-9])");
 
-    private static String normalizeSha256(String raw) {
+    static String normalizeSha256(String raw) {
         if (raw == null) return null;
-        Matcher m = SHA256_HEX.matcher(raw.replaceFirst("(?i)^sha256:", ""));
+        String stripped = raw.trim().replaceFirst("(?i)^sha256:", "");
+        Matcher m = SHA256_HEX.matcher(stripped);
         return m.find() ? m.group(1).toLowerCase(Locale.ROOT) : null;
+    }
+
+    private static String computeFileSha256(File file) {
+        if (file == null || !file.isFile()) return null;
+        try (InputStream in = new BufferedInputStream(new FileInputStream(file), 32 * 1024)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[32 * 1024];
+            int r;
+            while ((r = in.read(buf)) != -1) {
+                md.update(buf, 0, r);
+            }
+            return toHex(md.digest());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static String toHex(byte[] bytes) {
@@ -358,12 +536,14 @@ public class AppUpdaterPlugin extends Plugin {
         HttpURLConnection c = null;
         try {
             c = openFollowingRedirects(shaUrl, 6);
+            if (cancelRequested.get()) return null;
             if (c.getResponseCode() < 200 || c.getResponseCode() >= 300) return null;
             try (InputStream in = c.getInputStream()) {
                 byte[] buf = new byte[4096];
                 int total = 0;
                 int r;
                 while (total < buf.length && (r = in.read(buf, total, buf.length - total)) != -1) {
+                    if (cancelRequested.get()) return null;
                     total += r;
                 }
                 return normalizeSha256(new String(buf, 0, total, StandardCharsets.US_ASCII));
@@ -371,17 +551,31 @@ public class AppUpdaterPlugin extends Plugin {
         } catch (Exception e) {
             return null;
         } finally {
-            if (c != null) c.disconnect();
+            if (c != null) {
+                if (activeConnection == c) {
+                    activeConnection = null;
+                }
+                try {
+                    c.disconnect();
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 
-    private String sanitizeApkFileName(String raw) {
-        String base = raw != null ? raw.replaceAll("[^a-zA-Z0-9._-]", "_") : "arcane-ball-mage-update.apk";
+    static String sanitizeApkFileName(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return "arcane-ball-mage-update.apk";
+        }
+        String base = raw.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        while (base.startsWith(".")) {
+            base = "_" + base.substring(1);
+        }
         if (!base.toLowerCase(Locale.ROOT).endsWith(".apk")) {
             base = base + ".apk";
         }
-        if (base.length() > 80) {
-            base = "arcane-ball-mage-update.apk";
+        if (base.length() <= 4 || base.length() > 80) {
+            return "arcane-ball-mage-update.apk";
         }
         return base;
     }

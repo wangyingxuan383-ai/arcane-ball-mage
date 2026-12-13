@@ -224,8 +224,21 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
   const claimAllCodexRewards = useGameStore((s) => s.claimAllCodexRewards);
 
   const [rewardToast, setRewardToast] = useState<{ gems: number; count: number } | null>(null);
+  const [guideAllCollapsed, setGuideAllCollapsed] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!codexOpen) {
+      setGuideAllCollapsed(false);
+    }
+  }, [codexOpen]);
+
+  useEffect(() => {
+    if (codexSelectedEntryId) {
+      setGuideAllCollapsed(false);
+    }
+  }, [codexSelectedEntryId]);
 
   const handleClose = () => {
     soundDirector.unlock();
@@ -241,16 +254,18 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
     if (!codexOpen) return;
 
     const onBack = (ev: Event) => {
-      if (useGameStore.getState().quickInspectEntryId) return;
+      const st = useGameStore.getState();
+      if (ev.defaultPrevented || st.quickInspectEntryId || st.settingsOpen) return;
       ev.preventDefault();
       closeCodex();
     };
 
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && !useGameStore.getState().quickInspectEntryId) {
-        ev.preventDefault();
-        closeCodex();
-      }
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      const st = useGameStore.getState();
+      if (st.quickInspectEntryId || st.settingsOpen) return;
+      ev.preventDefault();
+      closeCodex();
     };
 
     window.addEventListener('arcane-back-press', onBack);
@@ -409,6 +424,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
   const handleSwitchCategory = (catId: CodexCategoryId) => {
     soundDirector.unlock();
     soundDirector.playButtonUp();
+    setGuideAllCollapsed(false);
     if (codexSearchQuery) {
       setCodexSearchQuery('');
     }
@@ -514,17 +530,13 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
   return (
     <div
       data-testid="modal-codex"
-      style={{
-        paddingTop: 'max(calc(var(--safe-inset-top) + 6px), 42px)',
-        paddingBottom: 'max(var(--safe-inset-bottom), 10px)',
-      }}
-      className="fixed inset-0 z-[66] mx-auto flex h-full w-full max-w-[480px] flex-col gap-1.5 overflow-x-hidden bg-[#070b19]/96 px-3 backdrop-blur-md"
+      className="safe-shell fixed inset-0 z-[80] mx-auto flex h-full w-full max-w-[480px] flex-col gap-1.5 overflow-x-hidden bg-[#070b19]/96 px-3 backdrop-blur-md"
     >
       {/* 1. TOP HEADER BAR */}
       <header className="flex shrink-0 items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="sc-emoji text-xl">📖</span>
-          <h2 className="sc-title-stroke whitespace-nowrap text-lg text-amber-200">
+          <span className="sc-emoji shrink-0 text-xl">📖</span>
+          <h2 className="sc-title-stroke min-w-0 truncate text-base text-amber-200 min-[360px]:text-lg">
             万象秘术百科
           </h2>
           <span
@@ -608,7 +620,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
           data-testid="codex-search-input"
           value={codexSearchQuery}
           onChange={(e) => setCodexSearchQuery(e.target.value)}
-          placeholder="搜索指南 / 魔球 / 首领 / 17种机关 / 八大套装 / 神装..."
+          placeholder="搜索指南 / 魔球 / 首领 / 17种机关 / 12大套装 / 神装..."
           className="min-h-[36px] min-w-0 flex-1 bg-transparent text-xs font-bold text-slate-100 placeholder-slate-400/80 outline-none"
         />
         {codexSearchQuery.length > 0 && (
@@ -638,7 +650,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
               type="button"
               data-testid={`codex-tab-${cat.id}`}
               onClick={() => handleSwitchCategory(cat.id)}
-              className={`relative flex min-h-[38px] min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 px-1 py-1 transition-transform duration-150 active:scale-95 ${
+              className={`relative flex min-h-[44px] min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-xl border-2 px-1 py-1 transition-transform duration-150 active:scale-95 ${
                 isActive
                   ? 'border-amber-300 bg-gradient-to-b from-[#4f359b] via-[#34226e] to-[#211549] shadow-[0_3px_0_#110a29,inset_0_1px_0_rgba(255,255,255,0.3)]'
                   : 'border-[#110c20] bg-gradient-to-b from-[#1e2744] to-[#13192e] opacity-90 shadow-[0_3px_0_#090c18]'
@@ -862,7 +874,9 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
           <div data-testid="codex-guide-list" className="flex flex-col gap-2">
             {filteredEntries.map((entry, idx) => {
               const rarity = RARITY_STYLE[entry.rarityTier];
-              const isExpanded = selectedEntry ? selectedEntry.id === entry.id : idx === 0;
+              const isExpanded = selectedEntry
+                ? selectedEntry.id === entry.id
+                : !guideAllCollapsed && idx === 0;
               return (
                 <article
                   key={entry.id}
@@ -876,7 +890,13 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
                     onClick={() => {
                       soundDirector.unlock();
                       soundDirector.playButtonUp();
-                      openCodex('guide', isExpanded ? null : entry.id);
+                      if (isExpanded) {
+                        setGuideAllCollapsed(true);
+                        openCodex('guide', null);
+                      } else {
+                        setGuideAllCollapsed(false);
+                        openCodex('guide', entry.id);
+                      }
                     }}
                     className="flex w-full cursor-pointer items-center justify-between gap-2.5 p-2.5 text-left"
                   >

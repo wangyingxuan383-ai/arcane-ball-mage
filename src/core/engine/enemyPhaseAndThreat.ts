@@ -11,6 +11,7 @@ import {
   gridCellFeetPos,
 } from '../contracts';
 import {
+  computeEffectiveMonsterDamage,
   damageMonster,
   resolveMonsterFootprintProps,
   shredBossBreakGauge,
@@ -22,6 +23,7 @@ import {
   ENEMY_ATTACK_IDLE_MS,
   ENEMY_MARCH_DURATION_MS,
   canOccupyGrid,
+  checkAndTriggerSecondWind,
   computeBossSlamColumns,
   enterBossDeathClimax,
   enterDefeatClimax,
@@ -44,7 +46,7 @@ import {
   spawnBoardPropOnFreeCell,
 } from './propsAndWaves';
 
-export { computeBossSlamColumns };
+export { checkAndTriggerSecondWind, computeBossSlamColumns };
 
 /** Max living monsters before the next wave is held back (6×8 board). */
 export const BOARD_CROWD_HOLD_THRESHOLD = 15;
@@ -85,9 +87,16 @@ export const MAX_ENEMY_TURN_HP_LOSS_SHARE = 0.5;
 export const CLUTCH_GATE_MIN_HP_SHARE = 0.25;
 
 /** Clamp one incoming hit so the enemy turn's total HP loss stays within the per-turn budget. */
-function clampToEnemyTurnBudget(damage: number, shield: number, budgetLeft: number): number {
+function clampToEnemyTurnBudget(
+  damage: number,
+  shield: number,
+  budgetLeft: number,
+  shieldBreakMult = 1,
+): number {
   if (damage <= 0) return damage;
-  return Math.max(0, Math.min(damage, Math.floor(Math.max(0, budgetLeft) + Math.max(0, shield))));
+  const effectiveShield =
+    shieldBreakMult > 1 ? Math.floor(Math.max(0, shield) / shieldBreakMult) : Math.max(0, shield);
+  return Math.max(0, Math.min(damage, Math.floor(Math.max(0, budgetLeft) + effectiveShield)));
 }
 
 /** Max share of the hero's max HP a single turn-14+ enrage slam may deal. */
@@ -258,7 +267,12 @@ export function applyHeroHit(
   const turnCounters = getCounters(state);
   const turnBudgetLeft =
     Math.floor(state.heroMaxHp * MAX_ENEMY_TURN_HP_LOSS_SHARE) - turnCounters.enemyTurnHpLoss;
-  const cappedDamage = clampToEnemyTurnBudget(mitigatedDamage, state.heroShield, turnBudgetLeft);
+  const cappedDamage = clampToEnemyTurnBudget(
+    mitigatedDamage,
+    state.heroShield,
+    turnBudgetLeft,
+    shieldBreakMult,
+  );
   const result = simulateSingleHeroHit(sim, state.heroMaxHp, cappedDamage, shieldBreakMult);
   turnCounters.enemyTurnHpLoss += Math.max(0, result.hpLoss);
   state.heroHp = sim.hp;
@@ -275,25 +289,16 @@ export function applyHeroHit(
   });
 
   // v7.2: relic_second_wind — first drop under 30% HP heals 30% and grants a 20% shield (once)
-  if (
-    hasRunRelic(state, 'relic_second_wind') &&
-    !state.secondWindUsed &&
-    state.heroHp > 0 &&
-    state.heroHp < state.heroMaxHp * 0.3
-  ) {
-    state.secondWindUsed = true;
-    const heal = Math.round(state.heroMaxHp * 0.3);
-    const shield = Math.round(state.heroMaxHp * 0.2);
-    state.heroHp = Math.min(state.heroMaxHp, state.heroHp + heal);
-    state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shield);
-    state.events.push({ type: 'hero_healed', amount: heal, shieldGained: shield });
-  }
+  checkAndTriggerSecondWind(state);
 
   // relic_robe_astral grants 35% max HP shield and freezes enemies for 1 full player turn on clutch save
   if (result.clutchGateSaved && hasRelicGear(state, 'relic_robe_astral')) {
     const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
+    const prevShield = state.heroShield;
     state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + nirvanaShield);
-    state.verdantThornTurn = true;
+    if (state.heroShield > prevShield && getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
     state.events.push({
       type: 'hero_healed',
       amount: 0,
@@ -301,7 +306,7 @@ export function applyHeroHit(
     });
     const counters = getCounters(state);
     for (const m of state.monsters) {
-      if (m.hp <= 0) continue;
+      if (m.hp <= 0 || m.affixes?.includes('warded')) continue;
       const willDecrementInMarch =
         state.phase === 'enemy_attack' ||
         (state.phase === 'enemy_march' && !counters.marchedMonsterIdsThisPhase.has(m.id));
@@ -448,6 +453,7 @@ function enterEnemyAttackPhaseInner(state: CombatRunState): boolean {
         dirX: 0,
         dirY: -1,
         skipSchoolCounter: true,
+        isDotTick: true,
         attributionSource: 'fire',
       });
     }
@@ -1036,32 +1042,57 @@ function resolveProjectileArrival(state: CombatRunState, proj: EnemyProjectileEn
 
 export function stepEnemyProjectiles(state: CombatRunState, sliceMs: number): boolean {
   const remainingProjectiles: EnemyProjectileEntity[] = [];
-  for (const proj of state.enemyProjectiles) {
-    proj.progress = Math.min(1, proj.progress + sliceMs / Math.max(1, proj.durationMs));
+  const arrivingThisSlice: Array<{
+    proj: EnemyProjectileEntity;
+    arrivalFrac: number;
+    order: number;
+  }> = [];
+
+  for (let i = 0; i < state.enemyProjectiles.length; i += 1) {
+    const proj = state.enemyProjectiles[i]!;
+    const prevProgress = proj.progress;
+    const dur = Math.max(1, proj.durationMs);
+    const delta = sliceMs / dur;
+    const nextProgress = Math.min(1, prevProgress + delta);
+    proj.progress = nextProgress;
     proj.x = proj.startX + (proj.targetX - proj.startX) * proj.progress;
     proj.y = proj.startY + (proj.targetY - proj.startY) * proj.progress;
 
-    if (proj.progress >= 1) {
-      resolveProjectileArrival(state, proj);
-      if (state.heroHp <= 0) {
-        enterDefeatClimax(state);
-        return true;
-      }
+    if (nextProgress >= 1) {
+      const arrivalFrac = delta > 1e-9 ? Math.max(0, (1 - prevProgress) / delta) : 0;
+      arrivingThisSlice.push({ proj, arrivalFrac, order: i });
     } else {
       remainingProjectiles.push(proj);
     }
   }
+
   state.enemyProjectiles = remainingProjectiles;
+  arrivingThisSlice.sort((a, b) => a.arrivalFrac - b.arrivalFrac || a.order - b.order);
+
+  for (const { proj } of arrivingThisSlice) {
+    resolveProjectileArrival(state, proj);
+    if (state.heroHp <= 0) {
+      enterDefeatClimax(state);
+      return true;
+    }
+  }
 
   if (state.phaseElapsedMs >= state.phaseDurationMs) {
-    for (const proj of state.enemyProjectiles) {
+    const flushList = state.enemyProjectiles
+      .map((proj, order) => ({
+        proj,
+        remMs: Math.max(0, 1 - proj.progress) * Math.max(1, proj.durationMs),
+        order,
+      }))
+      .sort((a, b) => a.remMs - b.remMs || a.order - b.order);
+    state.enemyProjectiles = [];
+    for (const { proj } of flushList) {
       resolveProjectileArrival(state, proj);
       if (state.heroHp <= 0) {
         enterDefeatClimax(state);
         return true;
       }
     }
-    state.enemyProjectiles = [];
 
     const enteredClimax = enterEnemyMarchPhase(state);
     if (enteredClimax) return true;
@@ -1215,9 +1246,14 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
         });
       }
 
+      if (!m.isBoss && !m.isMiniBoss) {
+        const idx = state.monsters.indexOf(m);
+        if (idx !== -1) state.monsters.splice(idx, 1);
+      }
+
       applyHeroHit(state, breachDmg, state.heroX, BOARD.heroY - 30, 'breach');
 
-      if (m.isBoss || m.isMiniBoss) {
+      if ((m.isBoss || m.isMiniBoss) && m.hp > 0) {
         const recoilRow = Math.max(0, 7 - m.gridH - 1);
         if (canOccupyGrid(state.monsters, m.col, recoilRow, m.gridW, m.gridH, m.id)) {
           m.row = recoilRow;
@@ -1225,9 +1261,6 @@ export function enterEnemyMarchPhase(state: CombatRunState): boolean {
           m.row = Math.max(0, 7 - m.gridH);
         }
         resolveMonsterFootprintProps(state, m.col, m.row, m.gridW, m.gridH, m);
-      } else {
-        const idx = state.monsters.indexOf(m);
-        if (idx !== -1) state.monsters.splice(idx, 1);
       }
 
       if (state.heroHp <= 0) {
@@ -1412,95 +1445,120 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
   const mitigate = (raw: number): number =>
     raw > 0 ? Math.max(1, Math.round(raw * armorFactor)) : 0;
 
+  let postBurnHeroShield = state.heroShield;
+  const simLiving = new Map<string, MonsterEntity>();
+  for (const m of state.monsters) {
+    if (m.hp > 0) {
+      simLiving.set(m.id, { ...m });
+    }
+  }
+
+  const burnedIdsThisTurn = new Set<string>();
+  for (const origM of state.monsters) {
+    const m = simLiving.get(origM.id);
+    if (!m || m.hp <= 0 || m.burnTurns <= 0) continue;
+    burnedIdsThisTurn.add(m.id);
+
+    if (m.burnTickDmg > 0) {
+      if (m.divineShield) {
+        m.divineShield = false;
+      } else {
+        const simBurnState =
+          postBurnHeroShield === state.heroShield
+            ? state
+            : { ...state, heroShield: postBurnHeroShield };
+        const { damage: effectiveBurnDmg } = computeEffectiveMonsterDamage(
+          simBurnState,
+          m,
+          m.burnTickDmg,
+          {
+            dirX: 0,
+            dirY: -1,
+            skipSchoolCounter: true,
+            isDotTick: true,
+            attributionSource: 'fire',
+          },
+          Array.from(simLiving.values()),
+        );
+        m.hp = Math.max(0, m.hp - effectiveBurnDmg);
+        if (m.hp <= 0) {
+          simLiving.delete(m.id);
+          continue;
+        }
+        if (m.isBoss && !m.phase2Triggered && m.hp <= m.maxHp * 0.5) {
+          m.phase2Triggered = true;
+          if ((m.bossStunnedTurns ?? 0) <= 0) {
+            m.actionCd = 1;
+          }
+          if (m.kind === 'boss_minotaur') {
+            m.berserkTriggered = true;
+            m.atk = Math.round(m.atk * 1.2);
+          } else if (m.kind === 'boss_pharaoh' && postBurnHeroShield > 0) {
+            postBurnHeroShield = Math.floor(postBurnHeroShield * 0.5);
+          }
+        }
+        if (!m.berserkTriggered && m.affixes?.includes('berserk') && m.hp <= m.maxHp * 0.5) {
+          m.berserkTriggered = true;
+          m.atk = Math.round(m.atk * 1.35);
+          if (m.actionPeriod > 0 && m.actionCd > 1) {
+            m.actionCd = Math.max(1, m.actionCd - 1);
+          }
+        }
+        if (!m.berserkTriggered && m.kind === 'magma_beetle' && m.hp <= m.maxHp * 0.5) {
+          m.berserkTriggered = true;
+        }
+      }
+    }
+    if (m.hp > 0) {
+      m.burnTurns = Math.max(0, m.burnTurns - 1);
+    }
+  }
+
   const armedRangedIds: string[] = [];
-  const imminentBreachIds: string[] = [];
   const rangedProjectiles: Array<{
     damage: number;
     durationMs: number;
     order: number;
     shieldBreakMult?: number;
   }> = [];
-  const breachHits: number[] = [];
+  const breachCandidates: Array<{
+    id: string;
+    row: number;
+    order: number;
+    damage: number;
+    isWarded: boolean;
+  }> = [];
 
-  for (const m of state.monsters) {
-    if (m.hp <= 0 || m.frozenTurns > 0 || (m.bossStunnedTurns ?? 0) > 0) continue;
-
-    const isBurned = m.burnTurns > 0;
-    const isParalyzed = (m.paralyzedTurns ?? 0) > 0;
-    let postBurnHp = m.hp;
-    let simBerserk = Boolean(m.berserkTriggered);
-    let simPhase2 = Boolean(m.phase2Triggered);
-    let simAtk = m.atk;
-    let simActionCd = m.actionCd;
-
-    if (m.burnTurns > 0 && m.burnTickDmg > 0 && !m.divineShield) {
-      const bossMult =
-        (m.isBoss || m.isMiniBoss || m.isElite) && state.bossDamageBonus > 0
-          ? 1 + state.bossDamageBonus
-          : 1;
-      const superconductMult =
-        (m.superconductTurns ?? 0) > 0
-          ? hasRunRelic(state, 'relic_storm_coil')
-            ? 1.4
-            : 1.25
-          : 1;
-      const arcaneVulnMult = (m.arcaneVulnTurns ?? 0) > 0 ? 1.3 : 1;
-      const treantFireVulnMult = m.kind === 'thorn_treant' ? 1.6 : 1;
-      const effectiveBurnDmg = Math.max(
-        1,
-        Math.round(
-          m.burnTickDmg * bossMult * superconductMult * arcaneVulnMult * treantFireVulnMult,
-        ),
-      );
-      postBurnHp = m.hp - effectiveBurnDmg;
-      if (postBurnHp <= 0) {
-        continue;
-      }
-      if (m.isBoss && !simPhase2 && postBurnHp <= m.maxHp * 0.5) {
-        simPhase2 = true;
-      }
-      if (!simBerserk && m.affixes?.includes('berserk') && postBurnHp <= m.maxHp * 0.5) {
-        simBerserk = true;
-        simAtk = Math.round(simAtk * 1.35);
-        if (m.actionPeriod > 0 && simActionCd > 1) {
-          simActionCd = Math.max(1, simActionCd - 1);
-        }
-      }
-      if (!simBerserk && m.kind === 'magma_beetle' && postBurnHp <= m.maxHp * 0.5) {
-        simBerserk = true;
-      }
+  for (const origM of state.monsters) {
+    const simMonster = simLiving.get(origM.id);
+    if (
+      !simMonster ||
+      simMonster.hp <= 0 ||
+      simMonster.frozenTurns > 0 ||
+      (simMonster.bossStunnedTurns ?? 0) > 0
+    ) {
+      continue;
     }
 
-    const simMonster: MonsterEntity =
-      simBerserk !== Boolean(m.berserkTriggered) ||
-      simPhase2 !== Boolean(m.phase2Triggered) ||
-      simAtk !== m.atk ||
-      simActionCd !== m.actionCd
-        ? {
-            ...m,
-            atk: simAtk,
-            actionCd: simActionCd,
-            berserkTriggered: simBerserk,
-            phase2Triggered: simPhase2,
-          }
-        : m;
+    const isBurned = simMonster.burnTurns > 0 || burnedIdsThisTurn.has(simMonster.id);
+    const isParalyzed = (simMonster.paralyzedTurns ?? 0) > 0;
 
-    if (m.actionPeriod > 0 && simActionCd <= 1) {
+    if (simMonster.actionPeriod > 0 && simMonster.actionCd <= 1) {
       if (
-        m.kind === 'archer' ||
-        m.kind === 'necromancer' ||
-        m.kind === 'frost_witch' ||
-        m.kind === 'blood_cultist'
+        simMonster.kind === 'archer' ||
+        simMonster.kind === 'necromancer' ||
+        simMonster.kind === 'frost_witch' ||
+        simMonster.kind === 'blood_cultist'
       ) {
         const durationMs =
-          m.kind === 'archer' ? 420 : m.kind === 'necromancer' ? 440 : 430;
-        armedRangedIds.push(m.id);
+          simMonster.kind === 'archer' ? 420 : simMonster.kind === 'necromancer' ? 440 : 430;
+        armedRangedIds.push(simMonster.id);
         rangedProjectiles.push({
-          damage: mitigate(applyMonsterAilmentAtkMultiplier(simAtk, isBurned, isParalyzed)),
+          damage: mitigate(applyMonsterAilmentAtkMultiplier(simMonster.atk, isBurned, isParalyzed)),
           durationMs,
           order: rangedProjectiles.length,
         });
-      } else if (m.isBoss || m.isMiniBoss) {
+      } else if (simMonster.isBoss || simMonster.isMiniBoss) {
         const heroCol = Math.max(
           0,
           Math.min(BOARD.cols - 1, Math.floor((state.heroX - BOARD.left) / BOARD.tileSize)),
@@ -1509,7 +1567,7 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
           computeBossBoulderDamage(
             simMonster,
             chapter,
-            m.bossTurnCounter + 1,
+            simMonster.bossTurnCounter + 1,
             isEndless,
             state.heroMaxHp,
             state.mode === 'campaign',
@@ -1517,10 +1575,10 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
           isBurned,
           isParalyzed,
         );
-        const hasLockedSlam = Boolean(m.bossSlamCols && m.bossSlamCols.length > 0);
-        armedRangedIds.push(m.id);
-        if (hasLockedSlam && m.bossSlamCols) {
-          const hitsHeroCol = m.bossSlamCols.includes(heroCol);
+        const hasLockedSlam = Boolean(simMonster.bossSlamCols && simMonster.bossSlamCols.length > 0);
+        armedRangedIds.push(simMonster.id);
+        if (hasLockedSlam && simMonster.bossSlamCols) {
+          const hitsHeroCol = simMonster.bossSlamCols.includes(heroCol);
           const rawHit = hitsHeroCol ? fullSlam : Math.max(1, Math.round(fullSlam * 0.25));
           rangedProjectiles.push({
             damage: mitigate(rawHit),
@@ -1530,36 +1588,43 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
         } else {
           // Boss Signature Active Skill turn
           const skillRatio =
-            m.kind === 'boss_minotaur'
+            simMonster.kind === 'boss_minotaur'
               ? 0.72
-              : m.kind === 'boss_golem' || m.kind === 'boss_pharaoh'
+              : simMonster.kind === 'boss_golem' || simMonster.kind === 'boss_pharaoh'
                 ? 0.7
-                : m.kind === 'boss_lich'
+                : simMonster.kind === 'boss_lich'
                   ? 0.64
                   : 0.68;
           rangedProjectiles.push({
             damage: mitigate(Math.max(1, Math.round(fullSlam * skillRatio))),
             durationMs: 440,
             order: rangedProjectiles.length,
-            shieldBreakMult: m.kind === 'boss_pharaoh' ? 2 : 1,
+            shieldBreakMult: simMonster.kind === 'boss_pharaoh' ? 2 : 1,
           });
         }
       }
     }
 
-    if (m.kind !== 'mimic_chest' && m.row + m.gridH >= 7) {
-      imminentBreachIds.push(m.id);
+    if (simMonster.kind !== 'mimic_chest' && simMonster.row + simMonster.gridH >= 7) {
       const rawBreach = computeBreachDamage(
         simMonster,
         chapter,
         isEndless,
         state.mode === 'campaign',
       );
-      breachHits.push(mitigate(applyMonsterAilmentAtkMultiplier(rawBreach, isBurned, isParalyzed)));
+      breachCandidates.push({
+        id: simMonster.id,
+        row: simMonster.row,
+        order: breachCandidates.length,
+        damage: mitigate(applyMonsterAilmentAtkMultiplier(rawBreach, isBurned, isParalyzed)),
+        isWarded: Boolean(simMonster.affixes?.includes('warded')),
+      });
     }
   }
 
   rangedProjectiles.sort((a, b) => a.durationMs - b.durationMs || a.order - b.order);
+  breachCandidates.sort((a, b) => b.row - a.row || a.order - b.order);
+  const imminentBreachIds = breachCandidates.map((b) => b.id);
 
   let simEvade = Math.max(0, state.evadeCharges ?? 0);
   const postEvadeRanged: Array<{ damage: number; shieldBreakMult: number }> = [];
@@ -1571,55 +1636,87 @@ export function computeIncomingThreat(state: CombatRunState): IncomingThreatPrev
       postEvadeRanged.push({ damage: p.damage, shieldBreakMult: p.shieldBreakMult ?? 1 });
     }
   }
-  const postEvadeBreach: number[] = [];
-  for (const d of breachHits) {
-    if (d > 0 && simEvade > 0) {
+  const postEvadeBreach: Array<{ damage: number; isWarded: boolean }> = [];
+  for (const b of breachCandidates) {
+    if (b.damage > 0 && simEvade > 0) {
       simEvade -= 1;
-      postEvadeBreach.push(0);
+      postEvadeBreach.push({ damage: 0, isWarded: b.isWarded });
     } else {
-      postEvadeBreach.push(d);
+      postEvadeBreach.push({ damage: b.damage, isWarded: b.isWarded });
     }
   }
 
   const totalIncomingDamage =
     postEvadeRanged.reduce((sum, p) => sum + p.damage, 0) +
-    postEvadeBreach.reduce((sum, d) => sum + d, 0);
+    postEvadeBreach.reduce((sum, b) => sum + b.damage, 0);
 
   const sim = {
     hp: state.heroHp,
-    shield: state.heroShield,
+    shield: postBurnHeroShield,
     clutchGate: state.clutchGateAvailable,
   };
   const hasAstralRobe = hasRelicGear(state, 'relic_robe_astral');
+  const hasSecondWind = hasRunRelic(state, 'relic_second_wind');
+  let simSecondWindUsed = Boolean(state.secondWindUsed);
   let astralRobeFrozeMarchers = false;
-  let totalHpLoss = 0;
+  let simEnemyTurnHpLoss = 0;
   const simTurnBudget = Math.floor(state.heroMaxHp * MAX_ENEMY_TURN_HP_LOSS_SHARE);
+
+  const maybeTriggerSimSecondWind = (): void => {
+    if (
+      hasSecondWind &&
+      !simSecondWindUsed &&
+      sim.hp > 0 &&
+      sim.hp < state.heroMaxHp * 0.3
+    ) {
+      simSecondWindUsed = true;
+      const heal = Math.round(state.heroMaxHp * 0.3);
+      const shield = Math.round(state.heroMaxHp * 0.2);
+      sim.hp = Math.min(state.heroMaxHp, sim.hp + heal);
+      sim.shield = Math.min(
+        Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO),
+        sim.shield + shield,
+      );
+    }
+  };
+
   for (const hit of postEvadeRanged) {
-    const capped = clampToEnemyTurnBudget(hit.damage, sim.shield, simTurnBudget - totalHpLoss);
+    const capped = clampToEnemyTurnBudget(
+      hit.damage,
+      sim.shield,
+      simTurnBudget - simEnemyTurnHpLoss,
+      hit.shieldBreakMult,
+    );
     const res = simulateSingleHeroHit(sim, state.heroMaxHp, capped, hit.shieldBreakMult);
-    totalHpLoss += res.hpLoss;
+    simEnemyTurnHpLoss += Math.max(0, res.hpLoss);
+    maybeTriggerSimSecondWind();
     if (res.clutchGateSaved && hasAstralRobe) {
       const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
       sim.shield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), sim.shield + nirvanaShield);
       astralRobeFrozeMarchers = true;
     }
   }
-  if (!astralRobeFrozeMarchers) {
-    for (const dmg of postEvadeBreach) {
-      const capped = clampToEnemyTurnBudget(dmg, sim.shield, simTurnBudget - totalHpLoss);
-      const res = simulateSingleHeroHit(sim, state.heroMaxHp, capped, 1);
-      totalHpLoss += res.hpLoss;
-      if (res.clutchGateSaved && hasAstralRobe) {
-        const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
-        sim.shield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), sim.shield + nirvanaShield);
-        break;
-      }
+  for (const bHit of postEvadeBreach) {
+    if (astralRobeFrozeMarchers && !bHit.isWarded) continue;
+    const capped = clampToEnemyTurnBudget(
+      bHit.damage,
+      sim.shield,
+      simTurnBudget - simEnemyTurnHpLoss,
+      1,
+    );
+    const res = simulateSingleHeroHit(sim, state.heroMaxHp, capped, 1);
+    simEnemyTurnHpLoss += Math.max(0, res.hpLoss);
+    maybeTriggerSimSecondWind();
+    if (res.clutchGateSaved && hasAstralRobe) {
+      const nirvanaShield = Math.max(1, Math.round(state.heroMaxHp * 0.35));
+      sim.shield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), sim.shield + nirvanaShield);
+      astralRobeFrozeMarchers = true;
     }
   }
 
   return {
     totalIncomingDamage,
-    afterShieldHpLoss: Math.max(0, totalHpLoss),
+    afterShieldHpLoss: Math.max(0, state.heroHp - sim.hp),
     isLethal: sim.hp <= 0 && totalIncomingDamage > 0,
     armedRangedIds,
     imminentBreachIds,

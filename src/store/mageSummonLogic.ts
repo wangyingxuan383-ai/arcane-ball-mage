@@ -54,6 +54,7 @@ import {
   isPatrolUnlocked,
   isSummonBannerUnlocked,
 } from './progressionGates';
+import { bumpLifetimeStat, recordQuestProgress } from './questLogic';
 import {
   FULL_BAG_MAX_SACRIFICE_TIER,
   insertGearDropIntoInventory,
@@ -231,14 +232,19 @@ export function grantMageShardsWithOverflow(
   };
 }
 
-function selectSmartMageShardRecipient(
+export function selectSmartMageShardRecipient(
   mages: Record<MageHeroId, OwnedMageState>,
   preferredMageId: MageHeroId,
   rngStateInput: number | undefined,
+  unlockedChapter: number = TOTAL_CAMPAIGN_CHAPTERS,
 ): { targetMageId: MageHeroId; nextRngState: number } {
   let rng = normalizeMetaRngState(rngStateInput);
   const preferred = mages[preferredMageId];
-  if (preferred && !isMageAtFiveStarShardCap(preferred)) {
+  if (
+    preferred &&
+    !isMageAtFiveStarShardCap(preferred) &&
+    (preferred.unlocked || (MAGE_HERO_META[preferredMageId]?.unlockChapter ?? 0) <= unlockedChapter)
+  ) {
     return { targetMageId: preferredMageId, nextRngState: rng };
   }
 
@@ -253,7 +259,10 @@ function selectSmartMageShardRecipient(
   }
 
   const lockedNonMax = ALL_MAGE_IDS.filter(
-    (id) => !mages[id].unlocked && !isMageAtFiveStarShardCap(mages[id]),
+    (id) =>
+      !mages[id].unlocked &&
+      !isMageAtFiveStarShardCap(mages[id]) &&
+      (MAGE_HERO_META[id].unlockChapter ?? 0) <= unlockedChapter,
   );
   if (lockedNonMax.length > 0) {
     const draw = drawMetaRandom(rng);
@@ -309,7 +318,22 @@ function rollMageReward(
 
   if (!cur.unlocked) {
     isNew = true;
-    ctx.nextMages[pickedMageId] = { ...cur, unlocked: true };
+    const maxNeededShards = getRemainingShardsForFiveStars({
+      ...cur,
+      unlocked: true,
+      shards: 0,
+    });
+    const currentShards = Math.max(0, cur.shards);
+    const clampedShards = Math.min(currentShards, maxNeededShards);
+    extraOverflowEmbers = Math.max(0, currentShards - clampedShards);
+    ctx.nextMages[pickedMageId] = {
+      ...cur,
+      unlocked: true,
+      shards: clampedShards,
+    };
+    if (extraOverflowEmbers > 0) {
+      subLabel = `${meta.schoolLabel} · 新法师入队 · 溢出余烬+${extraOverflowEmbers}`;
+    }
   } else {
     const shardRes = grantMageShardsWithOverflow(ctx.nextMages, pickedMageId, dupShards);
     ctx.nextMages = shardRes.nextMages;
@@ -425,7 +449,7 @@ function rollRelicReward(ctx: SummonMutableContext, isSparkFlip: boolean): Summo
     isRateUp,
     isSparkFlip,
     embersGranted: 10,
-    gearGranted: relicPiece,
+    ...(canFitRelic ? { gearGranted: relicPiece } : {}),
     subLabel,
   };
 }
@@ -454,11 +478,11 @@ function rollPetOrMageReward(
   levelsToAdd: 1 | 2,
   isSparkFlip: boolean,
 ): SummonRollItem {
-  const pool = getSummonablePetIds(
-    ctx.unlockedChapter ?? TOTAL_CAMPAIGN_CHAPTERS,
-    ctx.nextPets,
-    rarity,
-  );
+  const chapter = ctx.unlockedChapter ?? TOTAL_CAMPAIGN_CHAPTERS;
+  let pool = getSummonablePetIds(chapter, ctx.nextPets, rarity);
+  if (pool.length === 0 && ctx.banner.id === 'banner_sanctuary' && rarity === 5) {
+    pool = getSummonablePetIds(chapter, ctx.nextPets, 4);
+  }
   if (pool.length === 0) return rollMageReward(ctx, rarity, isSparkFlip);
   return rollPetReward(ctx, rarity, levelsToAdd, isSparkFlip, pool);
 }
@@ -517,7 +541,7 @@ function rollSetGearReward(
   tier: 2 | 3,
   rarity: 3 | 4,
 ): SummonRollItem {
-  const { banner, nextInventory, nextDiscovered } = ctx;
+  const { banner, nextDiscovered } = ctx;
   const slotPool =
     banner.id === 'banner_relics'
       ? ALL_GEAR_SLOTS
@@ -541,13 +565,16 @@ function rollSetGearReward(
     },
     drawCtxEnrichSeed(ctx),
   );
-  const addedToBag = nextInventory.length < MAX_INVENTORY_CAPACITY;
-  if (addedToBag) {
-    nextInventory.unshift(gear);
-  } else {
-    ctx.bonusGoldFromFullBag += tier >= 3 ? 260 : 110;
-    ctx.bonusCrystalsFromFullBag += tier >= 3 ? 5 : 2;
-  }
+  const ins = insertGearDropIntoInventory(
+    ctx.nextInventory,
+    gear,
+    true,
+    ctx.pendingReforgeUid,
+  );
+  ctx.nextInventory = ins.nextInventory;
+  ctx.bonusGoldFromFullBag += ins.smeltGold;
+  ctx.bonusCrystalsFromFullBag += ins.smeltCrystals;
+  const addedToBag = ins.addedToBag;
   if (gear.setId) nextDiscovered.add(`gear_set:${gear.setId}`);
   const setShort = gear.setId ? GEAR_SET_META[gear.setId].shortName : '套装';
   const isRateUp = Boolean(gear.setId && featuredSets.includes(gear.setId));
@@ -562,10 +589,10 @@ function rollSetGearReward(
     isRateUp,
     isSparkFlip: false,
     embersGranted: rarity === 4 ? 3 : 1,
-    gearGranted: gear,
+    ...(addedToBag ? { gearGranted: gear } : {}),
     subLabel: addedToBag
       ? `${setShort}·${tier >= 3 ? '史诗T3' : '稀有T2'}`
-      : `满仓+${tier >= 3 ? 5 : 2}晶石`,
+      : `满仓+${ins.smeltCrystals}晶石`,
   };
 }
 
@@ -1484,6 +1511,7 @@ export function claimOfflinePatrolState(
       workingInventory,
       dropRes.item,
       Boolean(save.autoSmeltTier1WhenFull),
+      save.pendingReforgePreview?.targetUid,
     );
     workingInventory = ins.nextInventory;
     extraSmeltGold += ins.smeltGold;
@@ -1588,6 +1616,7 @@ export function claimQuickPatrolState(
       workingInventory,
       dropRes.item,
       Boolean(save.autoSmeltTier1WhenFull),
+      save.pendingReforgePreview?.targetUid,
     );
     workingInventory = ins.nextInventory;
     extraSmeltGold += ins.smeltGold;
@@ -1691,7 +1720,12 @@ export function sweepChapterState(
     ...buildDefaultMagesRecord(),
     ...(save.mages as Record<MageHeroId, OwnedMageState> | undefined),
   };
-  const recipientRes = selectSmartMageShardRecipient(baseMages, defaultMage, rng);
+  const recipientRes = selectSmartMageShardRecipient(
+    baseMages,
+    defaultMage,
+    rng,
+    save.unlockedChapter,
+  );
   rng = recipientRes.nextRngState;
   const targetMageId = recipientRes.targetMageId;
 
@@ -1729,7 +1763,12 @@ export function sweepChapterState(
   }
 
   const ins = gearRolls
-    ? insertGearDropIntoInventory(save.inventory, gearDropped, Boolean(save.autoSmeltTier1WhenFull))
+    ? insertGearDropIntoInventory(
+        save.inventory,
+        gearDropped,
+        Boolean(save.autoSmeltTier1WhenFull),
+        save.pendingReforgePreview?.targetUid,
+      )
     : { nextInventory: save.inventory, smeltGold: 0, smeltCrystals: 0 };
 
   const fortuneMult = 1 + (save.talents?.fortune ?? 0) * 0.06;
@@ -1771,12 +1810,21 @@ export function collectDiscoveredIdsFromRun(save: PersistentSave, run: CombatRun
   }
   for (const m of run.monsters) {
     if (CODEX_ENTRY_MAP.has(`monster:${m.kind}`)) set.add(`monster:${m.kind}`);
+    for (const af of m.affixes ?? []) {
+      if (CODEX_ENTRY_MAP.has(`affix:${af}`)) set.add(`affix:${af}`);
+    }
   }
   for (const p of run.props) {
     if (CODEX_ENTRY_MAP.has(`prop:${p.kind}`)) set.add(`prop:${p.kind}`);
   }
   for (const r of run.runRelics ?? []) {
     if (CODEX_ENTRY_MAP.has(`run_relic:${r}`)) set.add(`run_relic:${r}`);
+  }
+  if (
+    run.pendingArcaneEvent?.eventId &&
+    CODEX_ENTRY_MAP.has(`event:${run.pendingArcaneEvent.eventId}`)
+  ) {
+    set.add(`event:${run.pendingArcaneEvent.eventId}`);
   }
   if (run.modifierId !== 'none' && CODEX_ENTRY_MAP.has(`modifier:${run.modifierId}`)) {
     set.add(`modifier:${run.modifierId}`);
@@ -1903,11 +1951,52 @@ function getEndlessGuaranteedEventGems(run: CombatRunState): number {
   return run.wave >= 5 && run.wave > startFloor ? getSafeGuaranteedEventGems(run) : 0;
 }
 
+/** v7.2: quest + lifetime progress from a settled or salvaged battle. */
+export function recordRunQuestProgress(
+  save: PersistentSave,
+  outcome: 'victory' | 'defeat',
+  run: CombatRunState,
+): PersistentSave {
+  const day = getLocalDayKey();
+  let next = recordQuestProgress(save, 'monsters_killed', run.monstersKilled ?? 0, day);
+  if (outcome === 'victory') {
+    next = recordQuestProgress(next, 'battles_won', 1, day);
+    if (run.mode === 'campaign' || run.mode === 'daily_bounty') {
+      next = recordQuestProgress(next, 'bosses_defeated', 1, day);
+    }
+    if (run.mode === 'daily_bounty') next = recordQuestProgress(next, 'bounties', 1, day);
+  }
+  if (run.mode === 'endless_tower') {
+    const start = Math.max(1, run.endlessStartFloor ?? 1);
+    const clearedFloors = Math.max(0, run.wave - (outcome === 'defeat' ? 1 : 0));
+    const cleared = Math.max(0, clearedFloors - (start - 1));
+    next = recordQuestProgress(next, 'endless_floors', cleared, day);
+    const endlessBossesDefeated = Math.max(
+      0,
+      Math.floor(clearedFloors / 5) - Math.floor((start - 1) / 5),
+    );
+    if (endlessBossesDefeated > 0) {
+      next = recordQuestProgress(next, 'bosses_defeated', endlessBossesDefeated, day);
+    }
+  }
+  return bumpLifetimeStat(next, 'relicsObtained', run.runRelics?.length ?? 0);
+}
+
 export function salvageUnsettledRunIntoSave(
   save: PersistentSave,
   run: CombatRunState | null,
 ): PersistentSave {
   if (!run) return save;
+
+  const startFloor =
+    run.mode === 'endless_tower'
+      ? Math.max(1, Math.floor(finiteOrZero(run.endlessStartFloor) || 1))
+      : 1;
+  const clearedWaveProgress = Math.max(0, run.wave - startFloor);
+  const hasQuestProgress =
+    (run.monstersKilled ?? 0) > 0 ||
+    clearedWaveProgress > 0 ||
+    (run.runRelics?.length ?? 0) > 0;
 
   if (run.mode === 'daily_bounty') {
     const bountyGems = settleBountyRunGems(run, false);
@@ -1916,16 +2005,23 @@ export function salvageUnsettledRunIntoSave(
     const crystalGain = Math.max(0, Math.round(run.crystalsCollected ?? 0));
     const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
     const hasDiscoveryDiff = nextDiscovered.length > (save.discoveredCodexIds?.length ?? 0);
-    if (goldGain === 0 && gemGain === 0 && crystalGain === 0 && !hasDiscoveryDiff) {
+    if (
+      goldGain === 0 &&
+      gemGain === 0 &&
+      crystalGain === 0 &&
+      !hasDiscoveryDiff &&
+      !hasQuestProgress
+    ) {
       return save;
     }
-    return {
+    const salvaged: PersistentSave = {
       ...save,
       gold: save.gold + goldGain,
       gems: save.gems + gemGain,
       crystals: save.crystals + crystalGain,
       discoveredCodexIds: nextDiscovered,
     };
+    return hasQuestProgress ? recordRunQuestProgress(salvaged, 'defeat', run) : salvaged;
   }
 
   if (run.mode === 'endless_tower') {
@@ -1938,26 +2034,31 @@ export function salvageUnsettledRunIntoSave(
     const crystalGain = er.totalCrystals;
     const scrollGain = er.bonusScrolls;
     const nextEndlessBest = Math.max(save.endlessBestWave, clearedFloors);
+    const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
+    const hasDiscoveryDiff = nextDiscovered.length > (save.discoveredCodexIds?.length ?? 0);
 
     if (
       goldGain === 0 &&
       gemGain === 0 &&
       crystalGain === 0 &&
       scrollGain === 0 &&
-      nextEndlessBest === save.endlessBestWave
+      nextEndlessBest === save.endlessBestWave &&
+      !hasDiscoveryDiff &&
+      !hasQuestProgress
     ) {
       return save;
     }
 
-    return {
+    const salvaged: PersistentSave = {
       ...save,
       gold: save.gold + goldGain,
       gems: save.gems + gemGain,
       crystals: save.crystals + crystalGain,
       wishScrolls: (save.wishScrolls ?? 0) + scrollGain,
       endlessBestWave: nextEndlessBest,
-      discoveredCodexIds: collectDiscoveredIdsFromRun(save, run),
+      discoveredCodexIds: nextDiscovered,
     };
+    return hasQuestProgress ? recordRunQuestProgress(salvaged, 'defeat', run) : salvaged;
   }
 
   const chestLoot = settleCampaignChestGems(save, run, false);
@@ -1967,12 +2068,21 @@ export function salvageUnsettledRunIntoSave(
   const clearedWave = Math.max(0, run.wave - 1);
   const prevBest = save.bestWaves[run.chapterId] ?? 0;
   const nextBest = Math.max(prevBest, clearedWave);
+  const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
+  const hasDiscoveryDiff = nextDiscovered.length > (save.discoveredCodexIds?.length ?? 0);
 
-  if (goldGain === 0 && gemGain === 0 && crystalGain === 0 && nextBest === prevBest) {
+  if (
+    goldGain === 0 &&
+    gemGain === 0 &&
+    crystalGain === 0 &&
+    nextBest === prevBest &&
+    !hasDiscoveryDiff &&
+    !hasQuestProgress
+  ) {
     return save;
   }
 
-  return {
+  const salvaged: PersistentSave = {
     ...save,
     gold: save.gold + goldGain,
     gems: save.gems + gemGain,
@@ -1981,8 +2091,9 @@ export function salvageUnsettledRunIntoSave(
       ...save.bestWaves,
       [run.chapterId]: nextBest,
     },
-    discoveredCodexIds: collectDiscoveredIdsFromRun(save, run),
+    discoveredCodexIds: nextDiscovered,
   };
+  return hasQuestProgress ? recordRunQuestProgress(salvaged, 'defeat', run) : salvaged;
 }
 
 export function getBountyClearRewards(
@@ -2057,12 +2168,22 @@ export function computeBattleSettlement(
     let ascendCoresGained = 0;
     let nextClearedTiers = todayClearedTiers;
 
+    let bountyTargetMageId: MageHeroId = featuredMageId;
+
     if (outcome === 'victory') {
       // Repeat clears of a tier already cleared today pay a reduced share (anti gem→ticket→ember loop)
       const rewards = getBountyClearRewards(tierReward, isFirstClearOfTier);
-      const shardRes = grantMageShardsWithOverflow(
+      const bountyRecipient = selectSmartMageShardRecipient(
         baseMages,
         featuredMageId,
+        rng,
+        save.unlockedChapter,
+      );
+      rng = bountyRecipient.nextRngState;
+      bountyTargetMageId = bountyRecipient.targetMageId;
+      const shardRes = grantMageShardsWithOverflow(
+        baseMages,
+        bountyTargetMageId,
         rewards.mageShards,
       );
       nextMages = shardRes.nextMages;
@@ -2133,7 +2254,7 @@ export function computeBattleSettlement(
       bonusCrystals,
       bonusEmbers,
       mageShardsGained,
-      targetShardMageId: featuredMageId,
+      targetShardMageId: bountyTargetMageId,
       ...(overflowEmbersGained > 0 ? { overflowEmbersGained } : {}),
       ...(ascendCoresGained > 0 ? { ascendCoresGained } : {}),
       isFirstClear: isFirstClearOfTier,
@@ -2154,7 +2275,12 @@ export function computeBattleSettlement(
       : run.wave >= 8
         ? 2
         : 1;
-  const recipientRes = selectSmartMageShardRecipient(baseMages, activeMageId, rng);
+  const recipientRes = selectSmartMageShardRecipient(
+    baseMages,
+    activeMageId,
+    rng,
+    save.unlockedChapter,
+  );
   rng = recipientRes.nextRngState;
   const targetShardMageId = recipientRes.targetMageId;
   const shardGrant = grantMageShardsWithOverflow(baseMages, targetShardMageId, rawShardsForRun);
@@ -2297,6 +2423,7 @@ export function computeBattleSettlement(
         nextInventory,
         giftItem,
         Boolean(save.autoSmeltTier1WhenFull),
+        save.pendingReforgePreview?.targetUid,
       );
       nextInventory = ins.nextInventory;
       repeatDropSmeltGold += ins.smeltGold;
@@ -2329,6 +2456,7 @@ export function computeBattleSettlement(
         save.inventory,
         droppedGear,
         Boolean(save.autoSmeltTier1WhenFull),
+        save.pendingReforgePreview?.targetUid,
       );
       nextInventory = ins.nextInventory;
       repeatDropSmeltGold = ins.smeltGold;

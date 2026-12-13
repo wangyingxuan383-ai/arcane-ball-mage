@@ -1322,11 +1322,17 @@ const SLOT_RELIC_SCHEDULE: ReadonlyArray<{ slot: GearSlotId; relicId: RelicGearI
 function getSlotSetForMage(mageId: MageHeroId, slot: GearSlotId): GearSetId {
   switch (mageId) {
     case 'frost_archmage':
+    case 'tide_siren':
+    case 'frost_witch_mage':
       return slot === 'ring' || slot === 'bracer' ? 'inferno_core' : 'frost_soul';
     case 'ember_pyromancer':
       return slot === 'robe' || slot === 'boots' ? 'frost_soul' : 'inferno_core';
     case 'shadow_trickster':
       return slot === 'robe' || slot === 'boots' ? 'frost_soul' : 'shadow_stalker';
+    case 'bone_necromancer':
+      return slot === 'robe' || slot === 'boots' ? 'shadow_stalker' : 'bone_reaper';
+    case 'totem_shaman':
+      return slot === 'robe' || slot === 'boots' ? 'frost_soul' : 'storm_herald';
     case 'arcane_apprentice':
     case 'storm_warder':
     case 'void_chronomancer':

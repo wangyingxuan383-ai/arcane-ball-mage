@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
-export const APP_CURRENT_VERSION = '7.2.2';
+export const APP_CURRENT_VERSION = '7.2.3';
 export const APP_DISPLAY_VERSION = `v${APP_CURRENT_VERSION}`;
 export const GITHUB_REPO_OWNER = 'wangyingxuan383-ai';
 export const GITHUB_REPO_NAME = 'arcane-ball-mage';
@@ -8,7 +8,10 @@ export const GITHUB_LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_
 export const GITHUB_RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases`;
 
 const LAST_SILENT_CHECK_KEY = 'arcane_ball_mage_update_last_check_v1';
+const LATEST_KNOWN_UPDATE_VERSION_KEY = 'arcane_ball_mage_latest_known_update_v1';
+const LATEST_KNOWN_UPDATE_SNAPSHOT_KEY = 'arcane_ball_mage_latest_known_update_snapshot_v1';
 const SILENT_CHECK_INTERVAL_MS = 6 * 3600 * 1000;
+const SEMVER_EXTRACT_RE = /v?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)/;
 
 export interface AppUpdateProgress {
   percent: number;
@@ -43,6 +46,13 @@ export type InAppUpdateOutcome =
   | { status: 'cancelled' }
   | { status: 'error'; message: string };
 
+export interface ActiveApkDownloadState {
+  downloading: boolean;
+  progress: AppUpdateProgress | null;
+  needsInstallPermission: boolean;
+  statusMessage: string | null;
+}
+
 interface AppUpdaterNativePlugin {
   getAppVersion(): Promise<{ versionName: string; versionCode: number; packageName: string }>;
   canInstallPackages(): Promise<{ allowed: boolean }>;
@@ -63,6 +73,46 @@ interface AppUpdaterNativePlugin {
 
 const AppUpdaterNative = registerPlugin<AppUpdaterNativePlugin>('AppUpdater');
 
+let cachedUpdateCheckResult: UpdateCheckResult | null = null;
+
+let activeDownloadState: ActiveApkDownloadState = {
+  downloading: false,
+  progress: null,
+  needsInstallPermission: false,
+  statusMessage: null,
+};
+
+const downloadStateListeners = new Set<(state: ActiveApkDownloadState) => void>();
+const inFlightProgressForwarders = new Set<(progress: AppUpdateProgress) => void>();
+let inFlightDownloadPromise: Promise<InAppUpdateOutcome> | null = null;
+
+function setActiveDownloadState(patch: Partial<ActiveApkDownloadState>): void {
+  activeDownloadState = {
+    ...activeDownloadState,
+    ...patch,
+  };
+  for (const listener of downloadStateListeners) {
+    try {
+      listener(activeDownloadState);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export function getActiveApkDownloadState(): ActiveApkDownloadState {
+  return activeDownloadState;
+}
+
+export function subscribeActiveApkDownloadState(
+  listener: (state: ActiveApkDownloadState) => void,
+): () => void {
+  downloadStateListeners.add(listener);
+  return () => {
+    downloadStateListeners.delete(listener);
+  };
+}
+
 export function isNativeAndroidApp(): boolean {
   try {
     return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -72,8 +122,10 @@ export function isNativeAndroidApp(): boolean {
 }
 
 export function normalizeSemver(raw: string): [number, number, number] {
-  const cleaned = (raw || '').trim().replace(/^v/i, '').split(/[-+]/)[0] ?? '';
-  const parts = cleaned.split('.').map((p) => {
+  const match = SEMVER_EXTRACT_RE.exec((raw || '').trim());
+  const token = match ? match[1]! : '';
+  const core = token.split('-')[0] ?? '';
+  const parts = core.split('.').map((p) => {
     const n = Number.parseInt(p, 10);
     return Number.isFinite(n) && n >= 0 ? n : 0;
   });
@@ -81,7 +133,8 @@ export function normalizeSemver(raw: string): [number, number, number] {
 }
 
 function hasPrereleaseTag(raw: string): boolean {
-  return /^v?\d+(\.\d+)*-/i.test((raw || '').trim());
+  const match = SEMVER_EXTRACT_RE.exec((raw || '').trim());
+  return Boolean(match && match[1]!.includes('-'));
 }
 
 /**
@@ -124,6 +177,128 @@ export async function getInstalledVersionString(): Promise<string> {
   return APP_CURRENT_VERSION;
 }
 
+export async function canInstallPackages(): Promise<boolean> {
+  if (!isNativeAndroidApp()) return false;
+  try {
+    const res = await AppUpdaterNative.canInstallPackages();
+    return Boolean(res.allowed);
+  } catch {
+    return false;
+  }
+}
+
+function persistKnownUpdateState(result: UpdateCheckResult): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (result.ok && result.hasUpdate) {
+      window.localStorage.setItem(LATEST_KNOWN_UPDATE_VERSION_KEY, result.latestVersion);
+      window.localStorage.setItem(LATEST_KNOWN_UPDATE_SNAPSHOT_KEY, JSON.stringify(result));
+    } else if (result.ok && !result.hasUpdate) {
+      window.localStorage.removeItem(LATEST_KNOWN_UPDATE_VERSION_KEY);
+      window.localStorage.removeItem(LATEST_KNOWN_UPDATE_SNAPSHOT_KEY);
+    }
+  } catch {
+    // Ignore storage quota / private mode restrictions
+  }
+}
+
+export function getCachedUpdateCheckResult(): UpdateCheckResult | null {
+  if (cachedUpdateCheckResult) {
+    return cachedUpdateCheckResult;
+  }
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const latestKnownUpdateVersion = window.localStorage
+      .getItem(LATEST_KNOWN_UPDATE_VERSION_KEY)
+      ?.trim();
+    if (!latestKnownUpdateVersion) {
+      return null;
+    }
+    if (compareSemver(latestKnownUpdateVersion, APP_CURRENT_VERSION) <= 0) {
+      window.localStorage.removeItem(LATEST_KNOWN_UPDATE_VERSION_KEY);
+      window.localStorage.removeItem(LATEST_KNOWN_UPDATE_SNAPSHOT_KEY);
+      return null;
+    }
+    const nativeAndroid = isNativeAndroidApp();
+    const rawSnap = window.localStorage.getItem(LATEST_KNOWN_UPDATE_SNAPSHOT_KEY);
+    if (rawSnap) {
+      try {
+        const parsed = JSON.parse(rawSnap) as Partial<UpdateCheckResult>;
+        if (
+          parsed &&
+          typeof parsed.latestVersion === 'string' &&
+          compareSemver(parsed.latestVersion, APP_CURRENT_VERSION) > 0
+        ) {
+          const hydrated: UpdateCheckResult = {
+            ok: true,
+            currentVersion: APP_CURRENT_VERSION,
+            latestVersion: parsed.latestVersion,
+            hasUpdate: true,
+            releaseTitle:
+              typeof parsed.releaseTitle === 'string' && parsed.releaseTitle
+                ? parsed.releaseTitle
+                : parsed.latestVersion,
+            changelog: typeof parsed.changelog === 'string' ? parsed.changelog : '',
+            publishedAt: typeof parsed.publishedAt === 'string' ? parsed.publishedAt : '',
+            releasePageUrl:
+              typeof parsed.releasePageUrl === 'string' &&
+              parsed.releasePageUrl.startsWith('https://')
+                ? parsed.releasePageUrl
+                : GITHUB_RELEASES_PAGE_URL,
+            apkDownloadUrl:
+              typeof parsed.apkDownloadUrl === 'string' &&
+              parsed.apkDownloadUrl.startsWith('https://')
+                ? parsed.apkDownloadUrl
+                : null,
+            apkFileName:
+              typeof parsed.apkFileName === 'string' && parsed.apkFileName
+                ? parsed.apkFileName
+                : `arcane-ball-mage-${parsed.latestVersion}.apk`,
+            apkSizeBytes: typeof parsed.apkSizeBytes === 'number' ? parsed.apkSizeBytes : 0,
+            apkSha256: typeof parsed.apkSha256 === 'string' ? parsed.apkSha256 : null,
+            apkSha256Url:
+              typeof parsed.apkSha256Url === 'string' &&
+              parsed.apkSha256Url.startsWith('https://')
+                ? parsed.apkSha256Url
+                : null,
+            isNativeAndroid: nativeAndroid,
+          };
+          cachedUpdateCheckResult = hydrated;
+          return hydrated;
+        }
+      } catch {
+        // Fall back to version-only synthesis below
+      }
+    }
+
+    const formattedLatest = latestKnownUpdateVersion.startsWith('v')
+      ? latestKnownUpdateVersion
+      : `v${latestKnownUpdateVersion}`;
+    const fallback: UpdateCheckResult = {
+      ok: true,
+      currentVersion: APP_CURRENT_VERSION,
+      latestVersion: formattedLatest,
+      hasUpdate: true,
+      releaseTitle: formattedLatest,
+      changelog: '',
+      publishedAt: '',
+      releasePageUrl: GITHUB_RELEASES_PAGE_URL,
+      apkDownloadUrl: null,
+      apkFileName: `arcane-ball-mage-${formattedLatest}.apk`,
+      apkSizeBytes: 0,
+      apkSha256: null,
+      apkSha256Url: null,
+      isNativeAndroid: nativeAndroid,
+    };
+    cachedUpdateCheckResult = fallback;
+    return fallback;
+  } catch {
+    return null;
+  }
+}
+
 interface GitHubReleaseAsset {
   name?: string;
   size?: number;
@@ -151,21 +326,31 @@ export function parseGitHubReleasePayload(
   currentVersion: string,
   nativeAndroid: boolean,
 ): UpdateCheckResult {
-  const latestVersion = (data.tag_name || data.name || currentVersion).trim();
+  const rawLatest = (data.tag_name || data.name || currentVersion).trim();
+  const extractedToken = SEMVER_EXTRACT_RE.exec(rawLatest)?.[1];
+  const latestVersion = extractedToken
+    ? `v${extractedToken}`
+    : rawLatest.startsWith('v')
+      ? rawLatest
+      : `v${rawLatest}`;
   const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
   const assets = Array.isArray(data.assets) ? data.assets : [];
-  const apkAsset = assets.find(
+  const apkCandidates = assets.filter(
     (a) =>
       typeof a.name === 'string' &&
       a.name.toLowerCase().endsWith('.apk') &&
       typeof a.browser_download_url === 'string' &&
       a.browser_download_url.startsWith('https://'),
   );
+  const apkAsset =
+    apkCandidates.find((a) => (a.name ?? '').toLowerCase().endsWith('-release.apk')) ??
+    apkCandidates.find((a) => !(a.name ?? '').toLowerCase().includes('debug')) ??
+    apkCandidates[0];
 
   return {
     ok: true,
     currentVersion,
-    latestVersion: latestVersion.startsWith('v') ? latestVersion : `v${latestVersion}`,
+    latestVersion,
     hasUpdate,
     releaseTitle: (data.name || latestVersion || '最新版本').trim(),
     changelog: (data.body || '').trim(),
@@ -259,7 +444,10 @@ export async function checkForAppUpdate(options?: {
     }
 
     const payload = (await response.json()) as GitHubReleaseResponse;
-    return parseGitHubReleasePayload(payload, currentVersion, nativeAndroid);
+    const parsed = parseGitHubReleasePayload(payload, currentVersion, nativeAndroid);
+    cachedUpdateCheckResult = parsed;
+    persistKnownUpdateState(parsed);
+    return parsed;
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
     return {
@@ -325,6 +513,11 @@ export async function startInAppApkUpdate(
     if (typeof window !== 'undefined') {
       window.open(targetUrl, '_blank', 'noopener,noreferrer');
     }
+    setActiveDownloadState({
+      downloading: false,
+      needsInstallPermission: false,
+      statusMessage: '已在浏览器中打开最新版本下载页',
+    });
     return { status: 'opened_browser' };
   }
 
@@ -332,39 +525,112 @@ export async function startInAppApkUpdate(
     if (typeof window !== 'undefined') {
       window.open(releasePageUrl || GITHUB_RELEASES_PAGE_URL, '_blank', 'noopener,noreferrer');
     }
+    setActiveDownloadState({
+      downloading: false,
+      needsInstallPermission: false,
+      statusMessage: '已在浏览器中打开最新版本下载页',
+    });
     return { status: 'opened_browser' };
   }
 
-  let listenerHandle: PluginListenerHandle | null = null;
-  try {
-    if (onProgress) {
-      listenerHandle = await AppUpdaterNative.addListener('downloadProgress', onProgress);
-    }
-    const res = await AppUpdaterNative.downloadAndInstallApk({
-      url: apkUrl,
-      fileName: fileName || 'arcane-ball-mage-update.apk',
-      ...(integrity?.sha256 ? { sha256: integrity.sha256 } : {}),
-      ...(integrity?.sha256Url ? { sha256Url: integrity.sha256Url } : {}),
-    });
-    if (res.status === 'permission_required') {
-      return { status: 'permission_required' };
-    }
-    if (res.status === 'cancelled') {
-      return { status: 'cancelled' };
-    }
-    return { status: 'installing' };
-  } catch (err) {
-    return {
-      status: 'error',
-      message: err instanceof Error ? err.message : 'APP 内更新下载失败',
-    };
-  } finally {
-    if (listenerHandle) {
-      try {
-        await listenerHandle.remove();
-      } catch {
-        // Ignore cleanup errors
+  if (onProgress) {
+    inFlightProgressForwarders.add(onProgress);
+  }
+
+  if (inFlightDownloadPromise) {
+    try {
+      return await inFlightDownloadPromise;
+    } finally {
+      if (onProgress) {
+        inFlightProgressForwarders.delete(onProgress);
       }
+    }
+  }
+
+  const expectedTotal = cachedUpdateCheckResult?.apkSizeBytes ?? 0;
+  setActiveDownloadState({
+    downloading: true,
+    progress: { percent: 0, downloadedBytes: 0, totalBytes: expectedTotal },
+    needsInstallPermission: false,
+    statusMessage: '正在连接下载最新安装包...',
+  });
+
+  const runPromise = (async (): Promise<InAppUpdateOutcome> => {
+    let listenerHandle: PluginListenerHandle | null = null;
+    try {
+      listenerHandle = await AppUpdaterNative.addListener('downloadProgress', (progress) => {
+        setActiveDownloadState({ progress });
+        for (const cb of inFlightProgressForwarders) {
+          try {
+            cb(progress);
+          } catch {
+            // Ignore callback errors
+          }
+        }
+      });
+
+      const res = await AppUpdaterNative.downloadAndInstallApk({
+        url: apkUrl,
+        fileName: fileName || 'arcane-ball-mage-update.apk',
+        ...(integrity?.sha256 ? { sha256: integrity.sha256 } : {}),
+        ...(integrity?.sha256Url ? { sha256Url: integrity.sha256Url } : {}),
+      });
+
+      if (res.status === 'permission_required') {
+        setActiveDownloadState({
+          downloading: false,
+          needsInstallPermission: true,
+          statusMessage: '安装包已就绪！请先授予「安装未知应用」权限，返回后点击立即安装',
+        });
+        return { status: 'permission_required' };
+      }
+
+      if (res.status === 'cancelled') {
+        setActiveDownloadState({
+          downloading: false,
+          progress: null,
+          needsInstallPermission: false,
+          statusMessage: '已取消下载',
+        });
+        return { status: 'cancelled' };
+      }
+
+      setActiveDownloadState({
+        downloading: false,
+        needsInstallPermission: false,
+        statusMessage: '安装包下载完成，已调起系统安装器（覆盖安装保留全部存档）',
+      });
+      return { status: 'installing' };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'APP 内更新下载失败';
+      setActiveDownloadState({
+        downloading: false,
+        needsInstallPermission: false,
+        statusMessage: message,
+      });
+      return {
+        status: 'error',
+        message,
+      };
+    } finally {
+      if (listenerHandle) {
+        try {
+          await listenerHandle.remove();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      inFlightDownloadPromise = null;
+    }
+  })();
+
+  inFlightDownloadPromise = runPromise;
+
+  try {
+    return await runPromise;
+  } finally {
+    if (onProgress) {
+      inFlightProgressForwarders.delete(onProgress);
     }
   }
 }
@@ -385,13 +651,26 @@ export async function retryInstallDownloadedApk(): Promise<InAppUpdateOutcome> {
   }
   try {
     const res = await AppUpdaterNative.installDownloadedApk();
-    return res.status === 'permission_required'
-      ? { status: 'permission_required' }
-      : { status: 'installing' };
+    if (res.status === 'permission_required') {
+      setActiveDownloadState({
+        needsInstallPermission: true,
+        statusMessage: '尚未检测到安装权限，请先点击「前往开启权限」并允许本应用安装',
+      });
+      return { status: 'permission_required' };
+    }
+    setActiveDownloadState({
+      needsInstallPermission: false,
+      statusMessage: '已调起系统安装器，请按提示完成覆盖更新',
+    });
+    return { status: 'installing' };
   } catch (err) {
+    const message = err instanceof Error ? err.message : '无法调起系统安装器';
+    setActiveDownloadState({
+      statusMessage: message,
+    });
     return {
       status: 'error',
-      message: err instanceof Error ? err.message : '无法调起系统安装器',
+      message,
     };
   }
 }

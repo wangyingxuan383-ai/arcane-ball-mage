@@ -43,12 +43,17 @@ import {
   ALL_GEAR_SET_IDS,
   ALL_MAGE_IDS,
   ALL_RELIC_GEAR_IDS,
+  BASE_AFFIX_KINDS,
+  BONUS_AFFIX_KINDS,
+  GEAR_AFFIX_META,
   RELIC_GEAR_META,
   TALENT_BRANCH_META,
   getAffixCountForTier,
+  getBaseAffixCountForTier,
+  getBonusAffixCount,
   rollDeterministicAffixes,
   rollDeterministicSetId,
-  GEAR_AFFIX_META,
+  roundAffixValue,
 } from '../core/mageArsenalCatalog';
 
 export const SAVE_STORAGE_KEY = 'arcane_ball_mage_save_v1';
@@ -398,23 +403,29 @@ export function buildDefaultMagesRecord(): Record<MageHeroId, OwnedMageState> {
   };
 }
 
+const BASE_AFFIX_SET: ReadonlySet<GearAffixKind> = new Set(BASE_AFFIX_KINDS);
+
 function sanitizeAffixes(rawAffixes: unknown): GearAffix[] | undefined {
   if (!Array.isArray(rawAffixes)) return undefined;
   const valid: GearAffix[] = [];
+  const seenKinds = new Set<GearAffixKind>();
   for (const entry of rawAffixes) {
     if (!entry || typeof entry !== 'object') continue;
     const rec = entry as Record<string, unknown>;
     if (
       typeof rec.kind === 'string' &&
       ALL_AFFIX_KINDS.includes(rec.kind as GearAffixKind) &&
+      !seenKinds.has(rec.kind as GearAffixKind) &&
       typeof rec.value === 'number' &&
       Number.isFinite(rec.value) &&
       rec.value > 0
     ) {
+      const kind = rec.kind as GearAffixKind;
+      seenKinds.add(kind);
       // v7.1: clamp absurd imported values (3x the natural roll cap) so combat math stays finite
-      const cap = (GEAR_AFFIX_META[rec.kind as GearAffixKind]?.maxVal ?? 1) * 3;
+      const cap = (GEAR_AFFIX_META[kind]?.maxVal ?? 1) * 3;
       valid.push({
-        kind: rec.kind as GearAffixKind,
+        kind,
         value: Math.min(rec.value, cap),
       });
     }
@@ -424,24 +435,92 @@ function sanitizeAffixes(rawAffixes: unknown): GearAffix[] | undefined {
 
 export function enrichGearItemIfNeeded(item: GearItemData, seedHint?: number): GearItemData {
   const seed = seedHint ?? hashUidString(item.uid);
+  const isRelic = Boolean(item.relicId);
   const relicMeta = item.relicId ? RELIC_GEAR_META[item.relicId] : undefined;
   const setId = item.setId ?? relicMeta?.defaultSetId ?? rollDeterministicSetId(seed);
-  if (item.tier <= 1 && !item.relicId) {
+  if (item.tier <= 1 && !isRelic) {
+    if (item.affixes !== undefined) {
+      const { affixes: _dropped, ...rest } = item;
+      return { ...rest, setId };
+    }
     return item.setId === setId ? item : { ...item, setId };
   }
-  let affixes =
-    Array.isArray(item.affixes) && item.affixes.length > 0
-      ? item.affixes
-      : rollDeterministicAffixes(item.tier, seed + 17, Boolean(item.relicId));
-  // v7.2: relics / T5 gained an extra affix slot — top up older pieces with unused affix kinds
-  const wanted = getAffixCountForTier(item.tier, Boolean(item.relicId));
-  if (affixes.length < wanted) {
-    const used = new Set(affixes.map((a) => a.kind));
-    const extra = rollDeterministicAffixes(5, seed + 101, Boolean(item.relicId)).filter(
-      (a) => !used.has(a.kind),
-    );
-    affixes = [...affixes, ...extra.slice(0, wanted - affixes.length)];
+
+  const baseWanted = getBaseAffixCountForTier(item.tier, isRelic);
+  const bonusWanted = getBonusAffixCount(item.tier);
+  const wanted = getAffixCountForTier(item.tier, isRelic);
+
+  const usedKinds = new Set<GearAffixKind>();
+  const deduped: GearAffix[] = [];
+  if (Array.isArray(item.affixes)) {
+    for (const af of item.affixes) {
+      if (
+        !af ||
+        !ALL_AFFIX_KINDS.includes(af.kind) ||
+        usedKinds.has(af.kind) ||
+        typeof af.value !== 'number' ||
+        !Number.isFinite(af.value) ||
+        af.value <= 0
+      ) {
+        continue;
+      }
+      usedKinds.add(af.kind);
+      deduped.push({ kind: af.kind, value: af.value });
+      if (deduped.length >= wanted) break;
+    }
   }
+
+  if (deduped.length === 0) {
+    return {
+      ...item,
+      setId,
+      affixes: rollDeterministicAffixes(item.tier, seed + 17, isRelic),
+    };
+  }
+
+  const affixes = [...deduped];
+  // v7.2: fill missing base slots from BASE_AFFIX_KINDS and missing bonus slots from BONUS_AFFIX_KINDS
+  // at item.tier's scale without duplicating existing affix kinds
+  if (affixes.length < wanted) {
+    let baseHave = affixes.filter((a) => BASE_AFFIX_SET.has(a.kind)).length;
+    let bonusHave = affixes.length - baseHave;
+    const basePool = BASE_AFFIX_KINDS.filter((k) => !usedKinds.has(k));
+    const bonusPool = BONUS_AFFIX_KINDS.filter((k) => !usedKinds.has(k));
+    const tierScale = Math.min(1, (item.tier - 1) / 4 + (isRelic ? 0.22 : 0));
+    let s = (Math.abs(Math.floor(seed + 101)) * 1664525 + 1013904223) >>> 0;
+    const nextRand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 0x100000000;
+    };
+
+    while (affixes.length < wanted) {
+      let src: GearAffixKind[];
+      if (baseHave < baseWanted && basePool.length > 0) {
+        src = basePool;
+      } else if (bonusHave < bonusWanted && bonusPool.length > 0) {
+        src = bonusPool;
+      } else if (basePool.length > 0) {
+        src = basePool;
+      } else if (bonusPool.length > 0) {
+        src = bonusPool;
+      } else {
+        break;
+      }
+      const pickIdx = Math.floor(nextRand() * src.length);
+      const kind = src.splice(pickIdx, 1)[0]!;
+      usedKinds.add(kind);
+      if (BASE_AFFIX_SET.has(kind)) {
+        baseHave += 1;
+      } else {
+        bonusHave += 1;
+      }
+      const meta = GEAR_AFFIX_META[kind];
+      const raw =
+        meta.minVal + (meta.maxVal - meta.minVal) * (0.35 + 0.65 * nextRand() * tierScale);
+      affixes.push({ kind, value: roundAffixValue(kind, raw) });
+    }
+  }
+
   return {
     ...item,
     setId,
@@ -498,9 +577,13 @@ function sanitizeGearPiece(
   if (typeof rec.setId === 'string' && ALL_GEAR_SET_IDS.includes(rec.setId as GearSetId)) {
     piece.setId = rec.setId as GearSetId;
   }
-  const parsedAffixes = sanitizeAffixes(rec.affixes);
-  if (parsedAffixes && parsedAffixes.length > 0) {
-    piece.affixes = parsedAffixes;
+  const isRelic = Boolean(piece.relicId);
+  const maxAffixes = getAffixCountForTier(tier, isRelic);
+  if (maxAffixes > 0) {
+    const parsedAffixes = sanitizeAffixes(rec.affixes);
+    if (parsedAffixes && parsedAffixes.length > 0) {
+      piece.affixes = parsedAffixes.slice(0, maxAffixes);
+    }
   }
 
   return enrichGearItemIfNeeded(piece);
@@ -1389,9 +1472,18 @@ export function migrateV5ToV6(
   const dailyChestDayKey =
     typeof source.dailyChestDayKey === 'string' ? source.dailyChestDayKey : '';
   const dailyBountyState = sanitizeDailyBountyState(source.dailyBountyState);
-  // v7.2 out-of-run progression (optional fields; older saves start empty)
+  // v7.2 out-of-run progression (optional fields; older saves start empty, backfilled from legacy records)
   const questState = sanitizeQuestState(source.questState);
   const lifetimeStats = sanitizeLifetimeStats(source.lifetimeStats);
+  const clearedCount = Object.values(prev.chapterStars ?? {}).filter(
+    (stars) => typeof stars === 'number' && stars > 0,
+  ).length;
+  lifetimeStats.summons = Math.max(
+    lifetimeStats.summons,
+    Math.max(0, Math.floor(prev.totalSummons ?? 0)),
+  );
+  lifetimeStats.battlesWon = Math.max(lifetimeStats.battlesWon, clearedCount);
+  lifetimeStats.bossesDefeated = Math.max(lifetimeStats.bossesDefeated, clearedCount);
   const claimedAchievementIds = sanitizeAchievementIds(source.claimedAchievementIds);
   const loginState = sanitizeLoginState(source.loginState);
   const seenBattleProps: BoardPropKind[] = Array.isArray(source.seenBattleProps)

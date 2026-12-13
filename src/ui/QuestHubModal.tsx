@@ -2,6 +2,7 @@
  * v7.2 任务 / 成就 / 签到 —— 简单列表弹窗（刻意保持朴素，不做额外美化）。
  */
 import React, { useMemo, useState } from 'react';
+import { soundDirector } from '../audio/SoundDirector';
 import { getLocalDayKey } from '../core/mageArsenalCatalog';
 import { computeCollectionBonus } from '../core/catalog';
 import {
@@ -14,6 +15,7 @@ import {
   formatQuestReward,
   getDailyActivity,
   getNextLoginDay,
+  getQuestTabBadgeFlags,
   rollQuestState,
 } from '../store/questLogic';
 import { useGameStore } from '../store/useGameStore';
@@ -93,12 +95,35 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     save.loginState?.cycleDay === 6 &&
     save.loginState?.lastClaimDayKey === dayKey;
   const collection = useMemo(() => computeCollectionBonus(save), [save]);
+  const tabBadges = useMemo(() => getQuestTabBadgeFlags(save, dayKey), [save, dayKey]);
+  const tabClaimable: Record<Tab, boolean> = {
+    daily: tabBadges.daily,
+    weekly: tabBadges.weekly,
+    achieve: tabBadges.achievements,
+    login: tabBadges.login,
+  };
+
+  const handleClose = () => {
+    soundDirector.unlock();
+    soundDirector.playButtonUp();
+    onClose();
+  };
+
+  const handleClaim = (claimFn: () => boolean) => {
+    soundDirector.unlock();
+    if (claimFn()) {
+      soundDirector.playCoinZipper();
+      soundDirector.playStarStamp(2);
+    } else {
+      soundDirector.playButtonDown();
+    }
+  };
 
   return (
     <div
-      className="safe-modal-overlay fixed inset-0 z-[80] mx-auto flex h-full w-full max-w-[480px] items-center justify-center bg-black/75 px-3"
+      className="safe-modal-overlay fixed inset-0 z-[58] mx-auto flex h-full w-full max-w-[480px] items-center justify-center bg-black/75 px-3"
       data-testid="quest-hub-modal"
-      onClick={onClose}
+      onClick={handleClose}
     >
       <div
         className="flex max-h-full w-full max-w-[420px] flex-col rounded-2xl border-2 border-[#2a3558] bg-[#121a30] p-3"
@@ -110,8 +135,8 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             type="button"
             data-testid="btn-close-quest-hub"
             aria-label="关闭任务与成就"
-            onClick={onClose}
-            className="min-h-[44px] min-w-[44px] rounded-lg bg-slate-700 text-white"
+            onClick={handleClose}
+            className="min-h-[44px] min-w-[44px] cursor-pointer rounded-lg bg-slate-700 text-white"
           >
             ✕
           </button>
@@ -122,12 +147,23 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               key={t.id}
               type="button"
               data-testid={`quest-tab-${t.id}`}
-              onClick={() => setTab(t.id)}
-              className={`min-h-[40px] flex-1 rounded-lg text-[12px] ${
+              onClick={() => {
+                soundDirector.unlock();
+                soundDirector.playButtonUp();
+                setTab(t.id);
+              }}
+              className={`relative min-h-[44px] flex-1 cursor-pointer rounded-lg text-[12px] ${
                 tab === t.id ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-300'
               }`}
             >
               {t.label}
+              {tabClaimable[t.id] && (
+                <span
+                  aria-hidden="true"
+                  data-testid={`quest-tab-dot-${t.id}`}
+                  className="animate-badge-pip pointer-events-none absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-[#120c22] bg-gradient-to-b from-[#fbbf24] via-[#f97316] to-[#e11d48] shadow-[0_2px_6px_rgba(225,29,72,0.55)]"
+                />
+              )}
             </button>
           ))}
         </div>
@@ -147,7 +183,7 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                         type="button"
                         data-testid={`btn-activity-chest-${c.at}`}
                         disabled={!ready}
-                        onClick={() => claimQuestActivityChest(c.at)}
+                        onClick={() => handleClaim(() => claimQuestActivityChest(c.at))}
                         className={`min-h-[44px] flex-1 rounded-lg px-1 text-[10px] ${
                           claimed
                             ? 'bg-slate-700 text-slate-400'
@@ -174,7 +210,7 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   rewardText={`活跃度 +${d.activity ?? 0}`}
                   claimed={q.claimedDaily.includes(d.id)}
                   testId={`btn-claim-${d.id}`}
-                  onClaim={() => claimQuestReward(d.id)}
+                  onClaim={() => handleClaim(() => claimQuestReward(d.id))}
                 />
               ))}
             </>
@@ -191,7 +227,7 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 rewardText={formatQuestReward(w.reward)}
                 claimed={q.claimedWeekly.includes(w.id)}
                 testId={`btn-claim-${w.id}`}
-                onClaim={() => claimQuestReward(w.id)}
+                onClaim={() => handleClaim(() => claimQuestReward(w.id))}
               />
             ))}
 
@@ -215,7 +251,7 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                   rewardText={formatQuestReward(a.reward)}
                   claimed={claimed}
                   testId={`btn-claim-${a.id}`}
-                  onClaim={() => claimAchievementReward(a.id)}
+                  onClaim={() => handleClaim(() => claimAchievementReward(a.id))}
                 />
               ))}
             </>
@@ -255,7 +291,7 @@ export const QuestHubModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 type="button"
                 data-testid="btn-claim-login"
                 disabled={!loginReady}
-                onClick={() => claimDailyLogin()}
+                onClick={() => handleClaim(() => claimDailyLogin())}
                 className={`mt-2 min-h-[44px] w-full rounded-xl text-[13px] ${
                   loginReady ? 'bg-amber-500 text-black' : 'bg-slate-700 text-slate-400'
                 }`}

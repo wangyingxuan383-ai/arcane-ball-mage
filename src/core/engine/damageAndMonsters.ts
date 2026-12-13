@@ -570,7 +570,10 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
       );
       for (const t of blastTargets) {
         if (petLv >= 5) {
-          t.divineShield = false;
+          if (t.divineShield) {
+            t.divineShield = false;
+            triggerTempestCrownShieldBreak(state, t);
+          }
           t.stoneSkinActive = false;
           t.hasFrontShield = false;
           shredBossBreakGauge(state, t, 22, 1);
@@ -712,11 +715,16 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
 
       const shieldRatio = petLv >= 10 ? 0.24 : 0.15;
       const shieldAmt = Math.max(1, Math.round(state.heroMaxHp * shieldRatio));
+      const prevShield = state.heroShield;
       state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldAmt);
+      const netShield = Math.max(0, state.heroShield - prevShield);
       let healAmt = 0;
       if (petLv >= 5 && state.heroHp < state.heroMaxHp) {
         healAmt = Math.min(state.heroMaxHp - state.heroHp, Math.round(state.heroMaxHp * 0.05));
         state.heroHp += healAmt;
+      }
+      if ((healAmt > 0 || netShield > 0) && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
       }
       state.events.push({
         type: 'hero_healed',
@@ -757,7 +765,11 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
       const fc = gridCellCenter(front.col, front.row, front.gridW, front.gridH);
       state.events.push({ type: 'pet_cast_skill', petId: 'stone_gargoyle', startX, startY, targetX: fc.x, targetY: fc.y });
       const shieldAmt = Math.max(1, Math.round(state.heroMaxHp * (petLv >= 10 ? 0.18 : 0.12)));
+      const prevShield = state.heroShield;
       state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldAmt);
+      if (state.heroShield > prevShield && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
+      }
       state.events.push({ type: 'hero_healed', amount: 0, shieldGained: shieldAmt });
       // Lv.5: block the next enemy hit completely (stacks up to 1, 2 at Lv.10; never lowers higher stacks)
       if (petLv >= 5) {
@@ -799,6 +811,9 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
       );
       if (heal > 0 && state.heroHp > 0) {
         state.heroHp += heal;
+        if (getSetCount(state, 'verdant_pact') >= 4) {
+          state.verdantThornTurn = true;
+        }
         state.events.push({ type: 'hero_healed', amount: heal, shieldGained: 0 });
       }
       break;
@@ -818,11 +833,16 @@ export function triggerCompanionPetSupport(state: CombatRunState): void {
         });
       }
       const shieldAmt = Math.max(1, Math.round(state.heroMaxHp * 0.1));
+      const prevShield = state.heroShield;
       state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldAmt);
+      const netShield = Math.max(0, state.heroShield - prevShield);
       let healAmt = 0;
       if (petLv >= 5 && state.heroHp < state.heroMaxHp) {
         healAmt = Math.min(state.heroMaxHp - state.heroHp, Math.round(state.heroMaxHp * 0.05));
         state.heroHp += healAmt;
+      }
+      if ((healAmt > 0 || netShield > 0) && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
       }
       state.events.push({ type: 'hero_healed', amount: healAmt, shieldGained: shieldAmt });
       break;
@@ -935,6 +955,9 @@ function grantMonsterLootAndXp(state: CombatRunState, dead: MonsterEntity): void
     );
     if (levelHeal > 0) {
       state.heroHp += levelHeal;
+      if (getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
+      }
       state.events.push({
         type: 'hero_healed',
         amount: levelHeal,
@@ -1064,6 +1087,7 @@ export function emitClockworkOverloadArc(state: CombatRunState, source: MonsterE
     if (other.divineShield) {
       other.divineShield = false;
       targetDmg = Math.round(targetDmg * 1.5);
+      triggerTempestCrownShieldBreak(state, other);
     }
     shredBossBreakGauge(state, other, 4, 1);
     other.paralyzedTurns = Math.max(other.paralyzedTurns ?? 0, 2);
@@ -1080,36 +1104,13 @@ export function emitClockworkOverloadArc(state: CombatRunState, source: MonsterE
   });
 }
 
-export function damageMonster(
+export function computeEffectiveMonsterDamage(
   state: CombatRunState,
   monster: MonsterEntity,
   rawDamage: number,
   opts: DamageOptions = {},
-): void {
-  if (monster.hp <= 0) return;
-
-  monster.hitThisTurn = true;
-  const center = gridCellCenter(monster.col, monster.row, monster.gridW, monster.gridH);
-
-  // Elite affix aegis_shield absorbs the first non-ultimate hit
-  if (monster.divineShield && !opts.fromUltimate) {
-    monster.divineShield = false;
-    state.events.push({
-      type: 'affix_triggered',
-      monsterId: monster.id,
-      affix: 'aegis_shield',
-      x: center.x,
-      y: center.y,
-    });
-    triggerTempestCrownShieldBreak(state, monster);
-    return;
-  }
-
-  // v7.2: mech_wildfire — every non-ultimate hit on a burning enemy extends the burn by a turn (max 4)
-  if (state.ownedSkills?.mech_wildfire && monster.burnTurns > 0 && monster.burnTurns < 4 && !opts.fromUltimate) {
-    monster.burnTurns += 1;
-  }
-
+  livingMonsters: readonly MonsterEntity[] = state.monsters,
+): { damage: number; isSchoolCounter: boolean; isBreakBonus: boolean } {
   // Apply mage elemental school multiplier vs bosses (1.45x featured counter in daily_bounty, 1.25x standard counter)
   let schoolMult = 1.0;
   if (!opts.skipSchoolCounter && (monster.isBoss || monster.isMiniBoss)) {
@@ -1176,15 +1177,14 @@ export function damageMonster(
 
   // v7.2 elite affixes: iron hide (non-crit -30%), phalanx aura (allies next to a phalanx elite -20%)
   const ironHideMult =
-    monster.affixes?.includes('iron_hide') && !opts.isCrit && !opts.isFlankCrit && !opts.fromUltimate ? 0.7 : 1;
-  const phalanxMult = state.monsters.some(
+    monster.affixes?.includes('iron_hide') && !opts.isCrit && !opts.isFlankCrit && !opts.fromUltimate
+      ? 0.7
+      : 1;
+  const phalanxMult = livingMonsters.some(
     (m) => m !== monster && m.hp > 0 && m.affixes?.includes('phalanx') && isWithinTileRadius(m, monster, 1),
   )
     ? 0.8
     : 1;
-  if (monster.affixes?.includes('mana_drain') && !opts.fromUltimate && state.manaCharge > 0) {
-    state.manaCharge = Math.max(0, state.manaCharge - 2);
-  }
 
   // v7.2: gear element/mechanic bonuses by damage source, and the tide-caller staff on ultimates
   const gearSourceMult = computeGearSourceMult(state, opts);
@@ -1213,6 +1213,60 @@ export function damageMonster(
         ),
     ),
   );
+  return { damage, isSchoolCounter, isBreakBonus };
+}
+
+export function damageMonster(
+  state: CombatRunState,
+  monster: MonsterEntity,
+  rawDamage: number,
+  opts: DamageOptions = {},
+): void {
+  if (monster.hp <= 0) return;
+
+  monster.hitThisTurn = true;
+  const center = gridCellCenter(monster.col, monster.row, monster.gridW, monster.gridH);
+
+  // Elite affix aegis_shield absorbs the first non-ultimate hit
+  if (monster.divineShield && !opts.fromUltimate) {
+    monster.divineShield = false;
+    state.events.push({
+      type: 'affix_triggered',
+      monsterId: monster.id,
+      affix: 'aegis_shield',
+      x: center.x,
+      y: center.y,
+    });
+    triggerTempestCrownShieldBreak(state, monster);
+    return;
+  }
+
+  // v7.2: mech_wildfire — every non-ultimate, non-DoT hit on a burning enemy extends the burn by a turn (max 4)
+  if (
+    !opts.isDotTick &&
+    state.ownedSkills?.mech_wildfire &&
+    monster.burnTurns > 0 &&
+    monster.burnTurns < 4 &&
+    !opts.fromUltimate
+  ) {
+    monster.burnTurns += 1;
+  }
+
+  if (
+    !opts.isDotTick &&
+    monster.affixes?.includes('mana_drain') &&
+    !opts.fromUltimate &&
+    state.manaCharge > 0
+  ) {
+    state.manaCharge = Math.max(0, state.manaCharge - 2);
+  }
+
+  const { damage, isSchoolCounter, isBreakBonus } = computeEffectiveMonsterDamage(
+    state,
+    monster,
+    rawDamage,
+    opts,
+  );
   const prevMonsterHp = monster.hp;
   const willKill = prevMonsterHp - damage <= 0;
 
@@ -1233,93 +1287,98 @@ export function damageMonster(
     }
   }
 
-  state.combo += 1;
-  if (state.combo > state.maxCombo) {
-    state.maxCombo = state.combo;
-  }
-  state.lastComboHitMs = state.flightElapsedMs;
-
-  // Stackable vampireHealStacks heals 3% max HP per stack every 16 combo hits
-  const vampStacks = state.vampireHealStacks ?? (state.vampireComboHeal ? 1 : 0);
-  if (vampStacks > 0 && state.combo > 0 && state.combo % 16 === 0 && state.heroHp > 0) {
-    const rawHeal = Math.max(1, Math.round(state.heroMaxHp * 0.03 * vampStacks));
-    const actualHeal = Math.min(state.heroMaxHp - state.heroHp, rawHeal);
-    if (actualHeal > 0) {
-      state.heroHp += actualHeal;
-      state.events.push({
-        type: 'hero_healed',
-        amount: actualHeal,
-        shieldGained: 0,
-      });
+  if (!opts.isDotTick) {
+    state.combo += 1;
+    if (state.combo > state.maxCombo) {
+      state.maxCombo = state.combo;
     }
-  }
+    state.lastComboHitMs = state.flightElapsedMs;
 
-  // relic_ring_ouroboros strikes for 110% ATK every 15 combo hits and grants +3 mana (up to 2 mana procs/turn)
-  if (
-    hasRelicGear(state, 'relic_ring_ouroboros') &&
-    state.combo > 0 &&
-    state.combo % 15 === 0 &&
-    !opts.skipSchoolCounter
-  ) {
-    if (state.combo <= 30) {
-      addManaCharge(state, 3);
-    }
-    const aliveTarget =
-      (monster.hp > 0 ? monster : null) ?? state.monsters.find((m) => m.hp > 0) ?? null;
-    if (aliveTarget) {
-      const ac = gridCellCenter(
-        aliveTarget.col,
-        aliveTarget.row,
-        aliveTarget.gridW,
-        aliveTarget.gridH,
-      );
-      state.events.push({
-        type: 'vfx_lightning',
-        chain: [{ x: ac.x, y: BOARD.top }, ac],
-      });
-      const boltDmg = Math.max(1, Math.round(1.1 * state.baseBallAtk * state.atkMultiplier));
-      damageMonster(state, aliveTarget, boltDmg, {
-        hitX: ac.x,
-        hitY: ac.y,
-        skipSchoolCounter: true,
-        attributionSource: 'relic_proc',
-      });
-    }
-  }
-
-  // arcane_storm 4pc fires 3 homing missiles once per turn upon reaching 20 combo
-  if (
-    getSetCount(state, 'arcane_storm') >= 4 &&
-    state.combo >= 20 &&
-    !state.arcaneStormTriggeredThisTurn
-  ) {
-    state.arcaneStormTriggeredThisTurn = true;
-    const missileDmg = Math.max(1, Math.round(0.85 * state.baseBallAtk * state.atkMultiplier));
-    for (let i = 0; i < 3; i += 1) {
-      const living = state.monsters
-        .filter((cand) => cand.hp > 0)
-        .sort((a, b) => {
-          const score = (x: MonsterEntity) =>
-            (x.isBoss || x.isMiniBoss ? 500 : 0) +
-            (x.isElite ? 300 : 0) +
-            (x.isRanged && x.actionCd <= 1 ? 350 : x.isRanged ? 220 : 0) +
-            (x.isHealer ? 260 : 0) +
-            x.row * 25;
-          return score(b) - score(a);
+    // Stackable vampireHealStacks heals 3% max HP per stack every 16 combo hits
+    const vampStacks = state.vampireHealStacks ?? (state.vampireComboHeal ? 1 : 0);
+    if (vampStacks > 0 && state.combo > 0 && state.combo % 16 === 0 && state.heroHp > 0) {
+      const rawHeal = Math.max(1, Math.round(state.heroMaxHp * 0.03 * vampStacks));
+      const actualHeal = Math.min(state.heroMaxHp - state.heroHp, rawHeal);
+      if (actualHeal > 0) {
+        state.heroHp += actualHeal;
+        if (getSetCount(state, 'verdant_pact') >= 4) {
+          state.verdantThornTurn = true;
+        }
+        state.events.push({
+          type: 'hero_healed',
+          amount: actualHeal,
+          shieldGained: 0,
         });
-      if (living.length === 0) break;
-      const target = living[i % living.length]!;
-      const tc = gridCellCenter(target.col, target.row, target.gridW, target.gridH);
-      state.events.push({
-        type: 'vfx_lightning',
-        chain: [{ x: state.heroX, y: BOARD.heroY - 30 }, tc],
-      });
-      damageMonster(state, target, missileDmg, {
-        hitX: tc.x,
-        hitY: tc.y,
-        skipSchoolCounter: true,
-        attributionSource: 'relic_proc',
-      });
+      }
+    }
+
+    // relic_ring_ouroboros strikes for 110% ATK every 15 combo hits and grants +3 mana (up to 2 mana procs/turn)
+    if (
+      hasRelicGear(state, 'relic_ring_ouroboros') &&
+      state.combo > 0 &&
+      state.combo % 15 === 0 &&
+      !opts.skipSchoolCounter
+    ) {
+      if (state.combo <= 30) {
+        addManaCharge(state, 3);
+      }
+      const aliveTarget =
+        (monster.hp > 0 ? monster : null) ?? state.monsters.find((m) => m.hp > 0) ?? null;
+      if (aliveTarget) {
+        const ac = gridCellCenter(
+          aliveTarget.col,
+          aliveTarget.row,
+          aliveTarget.gridW,
+          aliveTarget.gridH,
+        );
+        state.events.push({
+          type: 'vfx_lightning',
+          chain: [{ x: ac.x, y: BOARD.top }, ac],
+        });
+        const boltDmg = Math.max(1, Math.round(1.1 * state.baseBallAtk * state.atkMultiplier));
+        damageMonster(state, aliveTarget, boltDmg, {
+          hitX: ac.x,
+          hitY: ac.y,
+          skipSchoolCounter: true,
+          attributionSource: 'relic_proc',
+        });
+      }
+    }
+
+    // arcane_storm 4pc fires 3 homing missiles once per turn upon reaching 20 combo
+    if (
+      getSetCount(state, 'arcane_storm') >= 4 &&
+      state.combo >= 20 &&
+      !state.arcaneStormTriggeredThisTurn
+    ) {
+      state.arcaneStormTriggeredThisTurn = true;
+      const missileDmg = Math.max(1, Math.round(0.85 * state.baseBallAtk * state.atkMultiplier));
+      for (let i = 0; i < 3; i += 1) {
+        const living = state.monsters
+          .filter((cand) => cand.hp > 0)
+          .sort((a, b) => {
+            const score = (x: MonsterEntity) =>
+              (x.isBoss || x.isMiniBoss ? 500 : 0) +
+              (x.isElite ? 300 : 0) +
+              (x.isRanged && x.actionCd <= 1 ? 350 : x.isRanged ? 220 : 0) +
+              (x.isHealer ? 260 : 0) +
+              x.row * 25;
+            return score(b) - score(a);
+          });
+        if (living.length === 0) break;
+        const target = living[i % living.length]!;
+        const tc = gridCellCenter(target.col, target.row, target.gridW, target.gridH);
+        state.events.push({
+          type: 'vfx_lightning',
+          chain: [{ x: state.heroX, y: BOARD.heroY - 30 }, tc],
+        });
+        damageMonster(state, target, missileDmg, {
+          hitX: tc.x,
+          hitY: tc.y,
+          skipSchoolCounter: true,
+          attributionSource: 'relic_proc',
+        });
+      }
     }
   }
 
@@ -1459,6 +1518,9 @@ function applyMechanicKillHooks(
         const heal = Math.min(state.heroMaxHp - state.heroHp, Math.round(state.heroMaxHp * 0.03));
         if (heal > 0) {
           state.heroHp += heal;
+          if (getSetCount(state, 'verdant_pact') >= 4) {
+            state.verdantThornTurn = true;
+          }
           state.events.push({ type: 'hero_healed', amount: heal, shieldGained: 0 });
         }
       }
@@ -1466,7 +1528,22 @@ function applyMechanicKillHooks(
         const live = state.monsters.filter((m) => m.hp > 0);
         if (live.length > 0) {
           const t = live[pureHash(state.seed, state.monstersKilled, 919) % live.length]!;
-          damageMonster(state, t, Math.max(1, Math.round(unitAtk * 0.25)), { attributionSource: 'relic_proc' });
+          damageMonster(state, t, Math.max(1, Math.round(unitAtk * 0.85)), {
+            attributionSource: 'relic_proc',
+          });
+        }
+        if (state.heroHp > 0 && state.heroHp < state.heroMaxHp) {
+          const heal = Math.min(
+            state.heroMaxHp - state.heroHp,
+            Math.max(1, Math.round(state.heroMaxHp * 0.02)),
+          );
+          if (heal > 0) {
+            state.heroHp += heal;
+            if (getSetCount(state, 'verdant_pact') >= 4) {
+              state.verdantThornTurn = true;
+            }
+            state.events.push({ type: 'hero_healed', amount: heal, shieldGained: 0 });
+          }
         }
       }
     }
@@ -1611,6 +1688,9 @@ function handleMonsterDeath(
       );
       if (stalkHeal > 0) {
         state.heroHp += stalkHeal;
+        if (getSetCount(state, 'verdant_pact') >= 4) {
+          state.verdantThornTurn = true;
+        }
         state.events.push({
           type: 'hero_healed',
           amount: stalkHeal,
@@ -1632,6 +1712,9 @@ function handleMonsterDeath(
     const heal = Math.min(state.heroMaxHp - state.heroHp, Math.round(state.heroMaxHp * healRatio));
     if (heal > 0) {
       state.heroHp += heal;
+      if (getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
+      }
       state.events.push({ type: 'hero_healed', amount: heal, shieldGained: 0 });
     }
   }
@@ -1658,6 +1741,9 @@ function handleMonsterDeath(
       );
       if (vampHeal > 0) {
         state.heroHp += vampHeal;
+        if (getSetCount(state, 'verdant_pact') >= 4) {
+          state.verdantThornTurn = true;
+        }
         state.events.push({
           type: 'hero_healed',
           amount: vampHeal,
@@ -1690,6 +1776,32 @@ function handleMonsterDeath(
         heavyHit: true,
         isAoE: true,
         attributionSource: 'mage_ultimate',
+      });
+    }
+  }
+
+  // frost_witch_mage ★3 shatters frozen enemies on death for 65% ATK frost-coffin AoE splash
+  if (
+    state.activeMageId === 'frost_witch_mage' &&
+    (state.mageStars ?? 1) >= 3 &&
+    dead.frozenTurns > 0
+  ) {
+    const coffinDmg = Math.max(1, Math.round(0.65 * state.baseBallAtk * state.atkMultiplier));
+    state.events.push({
+      type: 'vfx_explosion',
+      x: center.x,
+      y: center.y,
+      radius: 115,
+      color: 0x93c5fd,
+    });
+    const frostNeighbors = state.monsters.filter(
+      (m) => m.hp > 0 && isWithinTileRadius(dead, m, 1),
+    );
+    for (const target of frostNeighbors) {
+      damageMonster(state, target, coffinDmg, {
+        heavyHit: true,
+        isAoE: true,
+        attributionSource: 'ice',
       });
     }
   }
@@ -2095,9 +2207,13 @@ export function resolvePropCollision(
     const rawHeal = Math.max(1, Math.round(state.heroMaxHp * 0.04));
     const actualHeal = Math.min(Math.max(0, state.heroMaxHp - state.heroHp), rawHeal);
     const overflowShield = Math.max(0, rawHeal - actualHeal);
+    const prevShield = state.heroShield;
     state.heroHp += actualHeal;
     if (overflowShield > 0) {
       state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + overflowShield);
+    }
+    if ((actualHeal > 0 || state.heroShield > prevShield) && getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
     }
     state.events.push({
       type: 'hero_healed',
@@ -2176,9 +2292,13 @@ export function resolvePropCollision(
       const rawHeal = Math.max(1, Math.round(state.heroMaxHp * 0.02));
       const actualHeal = Math.min(Math.max(0, state.heroMaxHp - state.heroHp), rawHeal);
       const overflowShield = Math.max(0, rawHeal - actualHeal);
+      const prevShield = state.heroShield;
       state.heroHp += actualHeal;
       if (overflowShield > 0) {
         state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + overflowShield);
+      }
+      if ((actualHeal > 0 || state.heroShield > prevShield) && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
       }
       state.events.push({
         type: 'hero_healed',
@@ -2303,6 +2423,7 @@ export function resolvePropCollision(
         if (item.m.divineShield) {
           item.m.divineShield = false;
           targetDmg = Math.round(targetDmg * 1.5);
+          triggerTempestCrownShieldBreak(state, item.m);
         }
         shredBossBreakGauge(state, item.m, 6, 1);
         item.m.paralyzedTurns = Math.max(item.m.paralyzedTurns ?? 0, 2);

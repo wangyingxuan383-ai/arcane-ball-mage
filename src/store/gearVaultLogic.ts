@@ -213,6 +213,7 @@ export function insertGearDropIntoInventory(
   inventory: readonly GearItemData[],
   item: GearItemData,
   autoSmeltTier1WhenFull = false,
+  protectedUid?: string,
 ): {
   nextInventory: GearItemData[];
   addedToBag: boolean;
@@ -233,7 +234,7 @@ export function insertGearDropIntoInventory(
   }
 
   if (autoSmeltTier1WhenFull) {
-    if (item.tier === 1 && !item.relicId && !item.locked) {
+    if (item.tier === 1 && !item.relicId && !item.locked && item.uid !== protectedUid) {
       const rw = getGearSmeltReward(item);
       return {
         nextInventory: working,
@@ -243,7 +244,9 @@ export function insertGearDropIntoInventory(
         smeltCrystals: rw.crystals,
       };
     }
-    const sacIdx = working.findIndex((it) => !it.locked && !it.relicId && it.tier === 1);
+    const sacIdx = working.findIndex(
+      (it) => !it.locked && !it.relicId && it.uid !== protectedUid && it.tier === 1,
+    );
     if (sacIdx >= 0) {
       const sacrificed = working.splice(sacIdx, 1)[0]!;
       const rw = getGearSmeltReward(sacrificed);
@@ -264,7 +267,15 @@ export function insertGearDropIntoInventory(
     let swapIdx = -1;
     for (let i = 0; i < working.length; i += 1) {
       const it = working[i]!;
-      if (it.locked || it.relicId || it.tier > FULL_BAG_MAX_SACRIFICE_TIER || it.tier >= item.tier) continue;
+      if (
+        it.locked ||
+        it.relicId ||
+        it.uid === protectedUid ||
+        it.tier > FULL_BAG_MAX_SACRIFICE_TIER ||
+        it.tier >= item.tier
+      ) {
+        continue;
+      }
       if (swapIdx < 0) {
         swapIdx = i;
         continue;
@@ -634,9 +645,6 @@ function planSingleThreeInOneMerge(
     if (piece.tier >= 5) return null;
     if (piece.relicId) return null;
     if (piece.uid === pendingReforgeUid) return null;
-    if (location === 'bag' && piece.locked) {
-      return null;
-    }
 
     const candidates = sortBagFodderCandidates(
       save.inventory.filter(

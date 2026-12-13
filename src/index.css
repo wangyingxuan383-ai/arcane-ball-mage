@@ -85,6 +85,7 @@ html.native-cutout-padded .safe-shell {
 
 /* Keep all three amounts readable when the action buttons take half the header. */
 .hud-resources > button {
+  min-height: 44px;
   padding-inline: 3px;
   gap: 2px;
 }
@@ -92,7 +93,7 @@ html.native-cutout-padded .safe-shell {
 @media (max-width: 379px) {
   .hud-resources > button {
     flex-direction: column;
-    min-height: 42px;
+    min-height: 44px;
     padding-inline: 1px;
     gap: 0;
     line-height: 1.2;
@@ -107,240 +108,247 @@ html.native-cutout-padded .safe-top-offset {
   top: 4px;
 }
 
-/* ============================================================================
-   Stamped Cartoon Typography (-webkit-text-stroke + paint-order: stroke fill)
-   ============================================================================ */
-.sc-title-stroke {
-  color: #ffffff;
-  font-weight: 900;
-  letter-spacing: 0.02em;
-  -webkit-text-stroke: 4px #120c22;
-  paint-order: stroke fill;
-  text-shadow: 0 3px 0 #120c22, 0 5px 10px rgba(0, 0, 0, 0.45);
-}
+@layer components {
+  .sc-hud-pill {
+    min-height: 44px;
+  }
 
-.sc-text-stroke {
-  color: #ffffff;
-  font-weight: 900;
-  letter-spacing: 0.015em;
-  -webkit-text-stroke: 3px #120c22;
-  paint-order: stroke fill;
-  text-shadow: 0 2px 0 #120c22;
-}
+  /* ============================================================================
+     Stamped Cartoon Typography (-webkit-text-stroke + paint-order: stroke fill)
+     ============================================================================ */
+  .sc-title-stroke {
+    color: #ffffff;
+    font-weight: 900;
+    letter-spacing: 0.02em;
+    -webkit-text-stroke: 4px #120c22;
+    paint-order: stroke fill;
+    text-shadow: 0 3px 0 #120c22, 0 5px 10px rgba(0, 0, 0, 0.45);
+  }
 
-.sc-pill-stroke {
-  color: #ffffff;
-  font-weight: 800;
-  -webkit-text-stroke: 2.4px #100b1d;
-  paint-order: stroke fill;
-  text-shadow: 0 1.5px 0 #100b1d;
-}
+  .sc-text-stroke {
+    color: #ffffff;
+    font-weight: 900;
+    letter-spacing: 0.015em;
+    -webkit-text-stroke: 3px #120c22;
+    paint-order: stroke fill;
+    text-shadow: 0 2px 0 #120c22;
+  }
 
-/* Prevents inherited -webkit-text-stroke from muddying color emojis */
-.sc-emoji {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-style: normal;
-  -webkit-text-stroke: 0 transparent;
-  text-shadow: none;
-  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.42));
-}
+  .sc-pill-stroke {
+    color: #ffffff;
+    font-weight: 800;
+    -webkit-text-stroke: 2.4px #100b1d;
+    paint-order: stroke fill;
+    text-shadow: 0 1.5px 0 #100b1d;
+  }
 
-/* Feathered Radial Mask for Clash-Royale-style Sunburst Rays (Zero Hard Circle Edge) */
-.feathered-sunburst {
-  mask-image: radial-gradient(
-    circle,
-    rgba(0, 0, 0, 0.98) 16%,
-    rgba(0, 0, 0, 0.52) 46%,
-    transparent 69%
-  );
-  -webkit-mask-image: radial-gradient(
-    circle,
-    rgba(0, 0, 0, 0.98) 16%,
-    rgba(0, 0, 0, 0.52) 46%,
-    transparent 69%
-  );
-}
+  /* Prevents inherited -webkit-text-stroke from muddying color emojis */
+  .sc-emoji {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-style: normal;
+    -webkit-text-stroke: 0 transparent;
+    text-shadow: none;
+    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.42));
+  }
 
-/* ============================================================================
-   Supercell Chunky 3D Tactile Spring Button (.sc-btn)
-   ============================================================================ */
-.sc-btn {
-  --btn-lip: 6px;
-  --btn-radius: 16px;
-  --btn-top: #ffe96b;
-  --btn-mid: #ffbe18;
-  --btn-bot: #f59300;
-  --btn-edge: #9c4c00;
+  /* Feathered Radial Mask for Clash-Royale-style Sunburst Rays (Zero Hard Circle Edge) */
+  .feathered-sunburst {
+    mask-image: radial-gradient(
+      circle,
+      rgba(0, 0, 0, 0.98) 16%,
+      rgba(0, 0, 0, 0.52) 46%,
+      transparent 69%
+    );
+    -webkit-mask-image: radial-gradient(
+      circle,
+      rgba(0, 0, 0, 0.98) 16%,
+      rgba(0, 0, 0, 0.52) 46%,
+      transparent 69%
+    );
+  }
 
-  position: relative;
-  display: inline-flex;
-  align-items: stretch;
-  justify-content: center;
-  min-width: 48px;
-  min-height: 48px;
-  padding: 0 0 var(--btn-lip) 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  outline: none;
-  touch-action: manipulation;
-  transform: translateZ(0);
-}
+  /* ============================================================================
+     Supercell Chunky 3D Tactile Spring Button (.sc-btn)
+     ============================================================================ */
+  .sc-btn {
+    --btn-lip: 6px;
+    --btn-radius: 16px;
+    --btn-top: #ffe96b;
+    --btn-mid: #ffbe18;
+    --btn-bot: #f59300;
+    --btn-edge: #9c4c00;
 
-.sc-btn--gold {
-  --btn-top: #fff07c;
-  --btn-mid: #ffbe18;
-  --btn-bot: #ee8900;
-  --btn-edge: #984900;
-}
+    position: relative;
+    display: inline-flex;
+    align-items: stretch;
+    justify-content: center;
+    min-width: 48px;
+    min-height: 48px;
+    padding: 0 0 var(--btn-lip) 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    outline: none;
+    touch-action: manipulation;
+    transform: translateZ(0);
+  }
 
-.sc-btn--green {
-  --btn-top: #7dff6b;
-  --btn-mid: #28d73c;
-  --btn-bot: #11a527;
-  --btn-edge: #076316;
-}
+  .sc-btn--gold {
+    --btn-top: #fff07c;
+    --btn-mid: #ffbe18;
+    --btn-bot: #ee8900;
+    --btn-edge: #984900;
+  }
 
-.sc-btn--blue {
-  --btn-top: #74e6ff;
-  --btn-mid: #249bff;
-  --btn-bot: #0d6be0;
-  --btn-edge: #073d8c;
-}
+  .sc-btn--green {
+    --btn-top: #7dff6b;
+    --btn-mid: #28d73c;
+    --btn-bot: #11a527;
+    --btn-edge: #076316;
+  }
 
-.sc-btn--purple {
-  --btn-top: #df96ff;
-  --btn-mid: #a348ff;
-  --btn-bot: #771fe0;
-  --btn-edge: #460c91;
-}
+  .sc-btn--blue {
+    --btn-top: #74e6ff;
+    --btn-mid: #249bff;
+    --btn-bot: #0d6be0;
+    --btn-edge: #073d8c;
+  }
 
-.sc-btn--crimson {
-  --btn-top: #ff858f;
-  --btn-mid: #f5364d;
-  --btn-bot: #c7162f;
-  --btn-edge: #750819;
-}
+  .sc-btn--purple {
+    --btn-top: #df96ff;
+    --btn-mid: #a348ff;
+    --btn-bot: #771fe0;
+    --btn-edge: #460c91;
+  }
 
-.sc-btn--slate {
-  --btn-top: #6d7f9f;
-  --btn-mid: #475572;
-  --btn-bot: #2f3a52;
-  --btn-edge: #181f2f;
-}
+  .sc-btn--crimson {
+    --btn-top: #ff858f;
+    --btn-mid: #f5364d;
+    --btn-bot: #c7162f;
+    --btn-edge: #750819;
+  }
 
-.sc-btn__edge {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 6px;
-  bottom: 0;
-  border-radius: var(--btn-radius);
-  background: var(--btn-edge);
-  border: 2.5px solid #0e0b1a;
-  box-shadow:
-    0 4px 0 rgba(6, 8, 18, 0.65),
-    0 8px 16px rgba(0, 0, 0, 0.45);
-  pointer-events: none;
-}
+  .sc-btn--slate {
+    --btn-top: #6d7f9f;
+    --btn-mid: #475572;
+    --btn-bot: #2f3a52;
+    --btn-edge: #181f2f;
+  }
 
-.sc-btn__face {
-  position: relative;
-  width: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border-radius: var(--btn-radius);
-  border: 2.5px solid #0e0b1a;
-  background: linear-gradient(
-    180deg,
-    var(--btn-top) 0%,
-    var(--btn-mid) 50%,
-    var(--btn-bot) 100%
-  );
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.62),
-    inset 0 -3px 0 rgba(0, 0, 0, 0.2);
-  /* Release uses Supercell overshoot spring */
-  transition:
-    transform 430ms var(--spring-juicy),
-    filter 120ms ease;
-  will-change: transform;
-}
+  .sc-btn__edge,
+  .sc-btn__shadow {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 6px;
+    bottom: 0;
+    border-radius: var(--btn-radius);
+    background: var(--btn-edge);
+    border: 2.5px solid #0e0b1a;
+    box-shadow:
+      0 4px 0 rgba(6, 8, 18, 0.65),
+      0 8px 16px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+  }
 
-/* Compact 44x44px icon button variant for dense mobile headers & battle bars */
-.sc-btn-icon-44 {
-  min-width: 44px;
-  min-height: 44px;
-}
+  .sc-btn__face {
+    position: relative;
+    width: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: var(--btn-radius);
+    border: 2.5px solid #0e0b1a;
+    background: linear-gradient(
+      180deg,
+      var(--btn-top) 0%,
+      var(--btn-mid) 50%,
+      var(--btn-bot) 100%
+    );
+    box-shadow:
+      inset 0 2px 0 rgba(255, 255, 255, 0.62),
+      inset 0 -3px 0 rgba(0, 0, 0, 0.2);
+    /* Release uses Supercell overshoot spring */
+    transition:
+      transform 430ms var(--spring-juicy),
+      filter 120ms ease;
+    will-change: transform;
+  }
 
-.sc-btn-icon-44 > .sc-btn__face {
-  min-width: 44px;
-  min-height: 39px;
-  padding: 4px 6px;
-  gap: 2px;
-}
+  /* Compact 44x44px icon button variant for dense mobile headers & battle bars */
+  .sc-btn-icon-44 {
+    min-width: 44px;
+    min-height: 44px;
+  }
 
-/* Top Glossy Specular Pill Highlight */
-.sc-btn__face::before {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 9px;
-  right: 9px;
-  height: 38%;
-  max-height: 15px;
-  border-radius: 999px;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.56) 0%,
-    rgba(255, 255, 255, 0.08) 100%
-  );
-  pointer-events: none;
-}
+  .sc-btn-icon-44 > .sc-btn__face {
+    min-width: 44px;
+    min-height: 39px;
+    padding: 4px 6px;
+    gap: 2px;
+  }
 
-/* 36ms Physical Depression on PointerDown / Active */
-.sc-btn:not(:disabled):active .sc-btn__face,
-.sc-btn.is-pressed:not(:disabled) .sc-btn__face {
-  transition: transform 36ms cubic-bezier(0.2, 0.9, 0.3, 1);
-  transform: translateY(var(--btn-lip)) scale(0.982);
-  filter: brightness(0.95);
-}
+  /* Top Glossy Specular Pill Highlight */
+  .sc-btn__face::before {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 9px;
+    right: 9px;
+    height: 38%;
+    max-height: 15px;
+    border-radius: 999px;
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.56) 0%,
+      rgba(255, 255, 255, 0.08) 100%
+    );
+    pointer-events: none;
+  }
 
-.sc-btn:disabled {
-  cursor: not-allowed;
-  filter: saturate(0.28) brightness(0.82);
-}
+  /* 36ms Physical Depression on PointerDown / Active */
+  .sc-btn:not(:disabled):active .sc-btn__face,
+  .sc-btn.is-pressed:not(:disabled) .sc-btn__face {
+    transition: transform 36ms cubic-bezier(0.2, 0.9, 0.3, 1);
+    transform: translateY(var(--btn-lip)) scale(0.982);
+    filter: brightness(0.95);
+  }
 
-.sc-btn__label {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: #ffffff;
-  font-weight: 900;
-  line-height: 1.1;
-  letter-spacing: 0.02em;
-  -webkit-text-stroke: 3.2px #120c22;
-  paint-order: stroke fill;
-  text-shadow: 0 2px 0 #120c22;
-}
+  .sc-btn:disabled {
+    cursor: not-allowed;
+    filter: saturate(0.28) brightness(0.82);
+  }
 
-/* Glossy Panel Frame */
-.sc-card {
-  background: linear-gradient(180deg, #252f4c 0%, #171e34 100%);
-  border: 2.5px solid #0d1020;
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.16),
-    0 6px 0 #0b0e1c,
-    0 12px 24px rgba(0, 0, 0, 0.55);
-  border-radius: 20px;
+  .sc-btn__label {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: #ffffff;
+    font-weight: 900;
+    line-height: 1.1;
+    letter-spacing: 0.02em;
+    -webkit-text-stroke: 3.2px #120c22;
+    paint-order: stroke fill;
+    text-shadow: 0 2px 0 #120c22;
+  }
+
+  /* Glossy Panel Frame */
+  .sc-card {
+    background: linear-gradient(180deg, #252f4c 0%, #171e34 100%);
+    border: 2.5px solid #0d1020;
+    box-shadow:
+      inset 0 2px 0 rgba(255, 255, 255, 0.16),
+      0 6px 0 #0b0e1c,
+      0 12px 24px rgba(0, 0, 0, 0.55);
+    border-radius: 20px;
+  }
 }
 
 /* ============================================================================

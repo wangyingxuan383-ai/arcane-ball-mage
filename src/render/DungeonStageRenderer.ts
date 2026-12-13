@@ -97,8 +97,8 @@ export interface StageRendererBridge {
   onInspectBoardEntity?: (entryId: string) => void;
   /** v7.1: the first seconds of the battle averaged a slow frame time (auto low-VFX probe) */
   onSlowFramesDetected?: (avgFrameMs: number) => void;
-  /** v7.1: a throw inside the frame loop / renderer init (the Pixi ticker would otherwise stop silently) */
-  onFatalError?: (error: unknown, where: 'tick' | 'init') => void;
+  /** v7.1: a throw inside the frame loop / renderer init / unrecovered WebGL context loss */
+  onFatalError?: (error: unknown, where: 'tick' | 'init' | 'webglcontextlost') => void;
 }
 
 const BALL_THEME_COLORS: Record<BallKind, { core: number; glow: number; accent: number }> = {
@@ -475,6 +475,8 @@ export class DungeonStageRenderer {
   }
 
   private faulted = false;
+  private boundCanvas: HTMLCanvasElement | null = null;
+  private contextLostRecoveryTimerId: ReturnType<typeof globalThis.setTimeout> | null = null;
   private perfProbe = { frames: 0, totalMs: 0, done: false };
 
   /** v7.1: average the real frame time over ~3s once the stage is live; report if it is slow. */
@@ -1085,7 +1087,7 @@ export class DungeonStageRenderer {
       return `monster:${bestMonsterKind}`;
     }
 
-    // 2. 命中场上存活的棋盘战术互动机关 BoardPropEntity（虫洞出口统一映射至空间虫洞词条）
+    // 2. 命中场上存活的棋盘战术互动机关 BoardPropEntity（portal_in 与 portal_out 各自返回独立图鉴词条）
     for (let i = 0; i < state.props.length; i++) {
       const p = state.props[i];
       if (!p || p.hp <= 0) continue;
@@ -1094,8 +1096,7 @@ export class DungeonStageRenderer {
       const y0 = BOARD.top + p.row * BOARD.tileSize;
       const y1 = y0 + BOARD.tileSize;
       if (boardX >= x0 && boardX <= x1 && boardY >= y0 && boardY <= y1) {
-        const inspectKind = p.kind === 'portal_out' ? 'portal_in' : p.kind;
-        return `prop:${inspectKind}`;
+        return `prop:${p.kind}`;
       }
     }
 
@@ -1298,17 +1299,59 @@ export class DungeonStageRenderer {
     }
   };
 
+  private readonly handleWebglContextLost = (ev: Event): void => {
+    ev.preventDefault();
+    if (this.destroyed || this.faulted) return;
+    if (this.app?.ticker.started) {
+      this.app.ticker.stop();
+    }
+    if (this.contextLostRecoveryTimerId !== null) {
+      globalThis.clearTimeout(this.contextLostRecoveryTimerId);
+    }
+    this.contextLostRecoveryTimerId = globalThis.setTimeout(() => {
+      this.contextLostRecoveryTimerId = null;
+      if (this.destroyed || this.faulted) return;
+      this.faulted = true;
+      this.bridge.onFatalError?.(
+        new Error('WebGL 渲染上下文丢失且未能自动恢复'),
+        'webglcontextlost',
+      );
+    }, 2500);
+  };
+
+  private readonly handleWebglContextRestored = (): void => {
+    if (this.contextLostRecoveryTimerId !== null) {
+      globalThis.clearTimeout(this.contextLostRecoveryTimerId);
+      this.contextLostRecoveryTimerId = null;
+    }
+    if (!this.destroyed && !this.faulted && !this.renderPaused && this.app && !this.app.ticker.started) {
+      this.app.ticker.start();
+    }
+  };
+
   private attachPointerListeners(): void {
     if (!this.app) return;
-    this.app.canvas.addEventListener('pointerdown', this.handlePointerDown);
+    const canvas = this.app.canvas;
+    this.boundCanvas = canvas;
+    canvas.addEventListener('pointerdown', this.handlePointerDown);
+    canvas.addEventListener('webglcontextlost', this.handleWebglContextLost);
+    canvas.addEventListener('webglcontextrestored', this.handleWebglContextRestored);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('pointercancel', this.handlePointerCancel);
   }
 
   private detachPointerListeners(): void {
-    if (this.app) {
-      this.app.canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    if (this.contextLostRecoveryTimerId !== null) {
+      globalThis.clearTimeout(this.contextLostRecoveryTimerId);
+      this.contextLostRecoveryTimerId = null;
+    }
+    const canvas = this.boundCanvas ?? this.app?.canvas ?? null;
+    this.boundCanvas = null;
+    if (canvas) {
+      canvas.removeEventListener('pointerdown', this.handlePointerDown);
+      canvas.removeEventListener('webglcontextlost', this.handleWebglContextLost);
+      canvas.removeEventListener('webglcontextrestored', this.handleWebglContextRestored);
     }
     if (typeof window !== 'undefined') {
       window.removeEventListener('pointermove', this.handlePointerMove);
@@ -1987,13 +2030,23 @@ export class DungeonStageRenderer {
         }
 
         case 'mage_ultimate_cast': {
-          soundDirector.playSummonSpin(ev.isOvercharged ? 'rainbow' : 'gold');
-          if (ev.mageId === 'frost_archmage' || ev.mageId === 'arcane_apprentice') {
+          // BattleScreen plays the primary ultimate fanfare; route only clean per-school accents without noisy mismatched explosions
+          if (
+            ev.mageId === 'frost_archmage' ||
+            ev.mageId === 'tide_siren' ||
+            ev.mageId === 'frost_witch_mage'
+          ) {
             soundDirector.playFreeze();
-          } else if (ev.mageId === 'storm_warder' || ev.mageId === 'shadow_trickster') {
+          } else if (
+            ev.mageId === 'storm_warder' ||
+            ev.mageId === 'totem_shaman' ||
+            ev.mageId === 'shadow_trickster'
+          ) {
             soundDirector.playLaser();
-          } else {
+          } else if (ev.mageId === 'ember_pyromancer') {
             soundDirector.playExplosion();
+          } else {
+            soundDirector.playPropTrigger('clone_gate');
           }
 
           if (this.heroPuppet) {
@@ -2033,7 +2086,9 @@ export class DungeonStageRenderer {
           if (
             ev.mageId === 'ember_pyromancer' ||
             ev.mageId === 'storm_warder' ||
-            ev.mageId === 'void_chronomancer'
+            ev.mageId === 'void_chronomancer' ||
+            ev.mageId === 'totem_shaman' ||
+            ev.mageId === 'bone_necromancer'
           ) {
             this.stampFloorScorch(
               BOARD.width * 0.5,
@@ -2137,7 +2192,6 @@ export class DungeonStageRenderer {
 
         case 'elemental_reaction': {
           if (ev.reaction === 'melt') {
-            soundDirector.playExplosion();
             this.spawnShockwaveRing(ev.x, ev.y, 92, 0xfb923c, 280, true);
             this.spawnShockwaveRing(ev.x, ev.y, 64, 0x7dd3fc, 220, false);
             this.spawnDirectionalSparks(ev.x, ev.y, 0, -1, 18, 0xfef08a, Math.PI);
@@ -2152,7 +2206,6 @@ export class DungeonStageRenderer {
               true,
             );
           } else if (ev.reaction === 'superconduct') {
-            soundDirector.playLaser();
             this.spawnShockwaveRing(ev.x, ev.y, 118, 0x38bdf8, 300, true);
             this.spawnShockwaveRing(ev.x, ev.y, 82, 0xc084fc, 230, false);
             this.spawnDirectionalSparks(ev.x, ev.y, 0, -1, 18, 0x7dd3fc, Math.PI);
@@ -2166,7 +2219,6 @@ export class DungeonStageRenderer {
               true,
             );
           } else {
-            soundDirector.playPropTrigger('prism_bumper');
             this.spawnShockwaveRing(ev.x, ev.y, 126, 0x34d399, 300, true);
             this.spawnShockwaveRing(ev.x, ev.y, 88, 0xf97316, 240, false);
             this.spawnDirectionalSparks(ev.x, ev.y, 0, -1, 16, 0x6ee7b7, Math.PI);
@@ -2231,6 +2283,53 @@ export class DungeonStageRenderer {
               ev.y - 46,
               '汲取!',
               'CombatHurtFont',
+              0.92,
+              true,
+            );
+          } else if (ev.affix === 'iron_hide') {
+            soundDirector.playHitCombo(1, false, true);
+            this.spawnShockwaveRing(ev.x, ev.y - 24, 48, 0x94a3b8, 210, false);
+            this.spawnDirectionalSparks(ev.x, ev.y - 24, 0, -1, 8, 0xcbd5e1, Math.PI);
+            this.spawnCombatText(
+              ev.x,
+              ev.y - 48,
+              '🛡️硬甲减伤!',
+              'CombatBlockedFont',
+              0.92,
+              true,
+            );
+          } else if (ev.affix === 'warded') {
+            soundDirector.playPropTrigger('prism_bumper');
+            this.spawnShockwaveRing(ev.x, ev.y - 26, 56, 0x22d3ee, 240, true);
+            this.spawnDirectionalSparks(ev.x, ev.y - 26, 0, -1, 12, 0x67e8f9, Math.PI);
+            this.spawnCombatText(
+              ev.x,
+              ev.y - 48,
+              '✨结界免冻!',
+              'CombatArcaneFont',
+              0.94,
+              true,
+            );
+          } else if (ev.affix === 'phalanx') {
+            soundDirector.playHitCombo(1, false, true);
+            this.spawnShockwaveRing(ev.x, ev.y - 24, 56, 0xfbbf24, 230, false);
+            this.spawnDirectionalSparks(ev.x, ev.y - 24, 0, -1, 8, 0xfef08a, Math.PI);
+            this.spawnCombatText(
+              ev.x,
+              ev.y - 48,
+              '🛡️方阵护卫!',
+              'CombatBlockedFont',
+              0.92,
+              true,
+            );
+          } else if (ev.affix === 'mana_drain') {
+            this.spawnShockwaveRing(ev.x, ev.y - 24, 50, 0xa855f7, 230, true);
+            this.spawnDirectionalSparks(ev.x, ev.y - 24, 0, -1, 10, 0xd8b4fe, Math.PI);
+            this.spawnCombatText(
+              ev.x,
+              ev.y - 48,
+              '🌌噬魔-2!',
+              'CombatArcaneFont',
               0.92,
               true,
             );
@@ -3317,6 +3416,7 @@ export class DungeonStageRenderer {
           voidEvadeReady: m.voidEvadeReady,
           escapeTurnsLeft: m.escapeTurnsLeft,
           isElite: m.isElite,
+          affixes: m.affixes,
           divineShield: m.divineShield,
           berserkTriggered: m.berserkTriggered,
           superconductTurns: m.superconductTurns,
@@ -4594,6 +4694,229 @@ export class DungeonStageRenderer {
           addG
             .circle(ult.heroX, BOARD.heroY - 40, 88 * alpha)
             .stroke({ color: 0xfacc15, width: 5.5 * alpha, alpha: 0.92 * alpha });
+          break;
+        }
+
+        case 'tide_siren': {
+          // 潮汐咏者·妮芙 · 深渊潮涌：层叠扩散深海青蓝潮汐环 + 翻涌浪冠弧带与白沫水珠
+          const maxTideR = (ult.isOvercharged ? 276 : 236) * Easing.expoOutN(Math.min(1, p * 2.1));
+          for (let ringIdx = 0; ringIdx < 3; ringIdx++) {
+            const rScale = 1 - ringIdx * 0.24;
+            const ringR = Math.max(12, maxTideR * rScale);
+            const ringColor = ringIdx % 2 === 0 ? 0x22d3ee : 0x38bdf8;
+            addG
+              .circle(cx, cy, ringR)
+              .stroke({ color: ringColor, width: (6.5 - ringIdx * 1.4) * alpha, alpha: 0.88 * alpha });
+          }
+          if (ult.isOvercharged) {
+            addG
+              .circle(cx, cy, maxTideR * 0.88)
+              .stroke({ color: 0xe0f2fe, width: 3.6 * alpha, alpha: 0.84 * alpha });
+          }
+          const waveBands = ult.isOvercharged ? 5 : 4;
+          for (let wIdx = 0; wIdx < waveBands; wIdx++) {
+            const bandProgress = clamp01(p * 1.45 - wIdx * 0.11);
+            if (bandProgress <= 0) continue;
+            const wy = lerp(BOARD.heroY - 56, BOARD.top + 54, Easing.quadOut(bandProgress));
+            const halfSpan = lerp(110, (BOARD.right - BOARD.left) * 0.48, bandProgress);
+            const crestH = (26 + (wIdx % 2) * 10) * (1 - bandProgress * 0.35);
+            const bandAlpha = alpha * (1 - bandProgress * 0.35);
+            addG
+              .moveTo(cx - halfSpan, wy + crestH * 0.4)
+              .quadraticCurveTo(cx, wy - crestH, cx + halfSpan, wy + crestH * 0.4)
+              .stroke({ color: wIdx % 2 === 0 ? 0x22d3ee : 0x38bdf8, width: 11 * bandAlpha, alpha: 0.66 * bandAlpha, cap: 'round' });
+            addG
+              .moveTo(cx - halfSpan * 0.84, wy + crestH * 0.24)
+              .quadraticCurveTo(cx, wy - crestH * 0.92, cx + halfSpan * 0.84, wy + crestH * 0.24)
+              .stroke({ color: 0xe0f2fe, width: 3.8 * bandAlpha, alpha: 0.94 * bandAlpha, cap: 'round' });
+          }
+          const arcCount = ult.isOvercharged ? 8 : 6;
+          for (let k = 0; k < arcCount; k++) {
+            const a0 = p * 2.4 + (k * Math.PI * 2) / arcCount;
+            const arcR = maxTideR * (0.62 + (k % 2) * 0.28);
+            addG
+              .arc(cx, cy, arcR, a0, a0 + 0.78)
+              .stroke({ color: k % 2 === 0 ? 0x22d3ee : 0x38bdf8, width: 5 * alpha, alpha: 0.84 * alpha, cap: 'round' });
+            const tipX = cx + Math.cos(a0 + 0.78) * arcR;
+            const tipY = cy + Math.sin(a0 + 0.78) * arcR;
+            addG.circle(tipX, tipY, 5.2 * alpha).fill({ color: 0xffffff, alpha: 0.92 * alpha });
+          }
+          break;
+        }
+
+        case 'bone_necromancer': {
+          // 亡语死灵师·莫尔 · 亡灵狂潮：翠绿幽冥冥魂漩涡 + 放射状森白噬魂骨枪穿刺
+          const vortexR = (ult.isOvercharged ? 258 : 220) * Easing.expoOutN(Math.min(1, p * 2.15));
+          const spin = p * Math.PI * 2.3;
+          addG
+            .circle(cx, cy, vortexR * 0.36)
+            .fill({ color: 0x1a2e05, alpha: 0.76 * alpha })
+            .stroke({ color: 0x84cc16, width: 4.5 * alpha, alpha: 0.9 * alpha });
+          addG
+            .circle(cx, cy, vortexR * 0.86)
+            .stroke({ color: 0x84cc16, width: 5 * alpha, alpha: 0.82 * alpha });
+          const armCount = 6;
+          for (let arm = 0; arm < armCount; arm++) {
+            const baseA = spin + (arm * Math.PI * 2) / armCount;
+            addG
+              .arc(cx, cy, vortexR * (0.5 + (arm % 2) * 0.22), baseA, baseA + 1.15)
+              .stroke({ color: arm % 2 === 0 ? 0x84cc16 : 0xa3e635, width: 6.5 * alpha, alpha: 0.84 * alpha, cap: 'round' });
+            const wispR = vortexR * (0.54 + 0.26 * Math.sin(p * 5 + arm));
+            const wx = cx + Math.cos(-spin * 1.2 + arm * 1.05) * wispR;
+            const wy = cy + Math.sin(-spin * 1.2 + arm * 1.05) * wispR;
+            addG.circle(wx, wy, 7.5 * alpha).fill({ color: 0xa3e635, alpha: 0.75 * alpha });
+            addG.circle(wx, wy, 3.6 * alpha).fill({ color: 0xf7fee7, alpha: 0.96 * alpha });
+          }
+          const lanceCount = ult.isOvercharged ? 12 : 10;
+          for (let k = 0; k < lanceCount; k++) {
+            const ang = (k * Math.PI * 2) / lanceCount + p * 0.28;
+            const innerR = vortexR * 0.28;
+            const tipR = vortexR * (k % 2 === 0 ? 1.14 : 0.94);
+            const wingAng = 0.085;
+            const midR = lerp(innerR, tipR, 0.36);
+            addG
+              .poly([
+                cx + Math.cos(ang) * tipR,
+                cy + Math.sin(ang) * tipR,
+                cx + Math.cos(ang + wingAng) * midR,
+                cy + Math.sin(ang + wingAng) * midR,
+                cx + Math.cos(ang) * innerR,
+                cy + Math.sin(ang) * innerR,
+                cx + Math.cos(ang - wingAng) * midR,
+                cy + Math.sin(ang - wingAng) * midR,
+              ])
+              .fill({ color: k % 2 === 0 ? 0xa3e635 : 0x84cc16, alpha: 0.78 * alpha })
+              .stroke({ color: 0xecfccb, width: 1.8 * alpha, alpha: 0.92 * alpha, join: 'round' });
+          }
+          break;
+        }
+
+        case 'totem_shaman': {
+          // 雷霆图腾·乌鲁 · 雷霆图腾：中央琥珀金雷神图腾巨柱 + 脉冲电磁震荡波环与狂雷奔涌
+          const maxRingR = (ult.isOvercharged ? 270 : 232) * Easing.expoOutN(Math.min(1, p * 2.1));
+          for (let rIdx = 0; rIdx < 3; rIdx++) {
+            const pulseOffset = ((p * 2.2 + rIdx * 0.33) % 1);
+            const ringR = Math.max(24, maxRingR * (0.32 + 0.68 * pulseOffset));
+            const ringAlpha = alpha * (1 - pulseOffset * 0.55);
+            addG
+              .circle(cx, cy, ringR)
+              .stroke({
+                color: rIdx % 2 === 0 ? 0xeab308 : 0xfef08a,
+                width: (6.5 - rIdx * 1.3) * ringAlpha,
+                alpha: 0.9 * ringAlpha,
+              });
+          }
+          const pillarH = (ult.isOvercharged ? 270 : 226) * Math.min(1, p * 3.2);
+          const pillarW = (ult.isOvercharged ? 58 : 48) * (0.75 + 0.25 * alpha);
+          const py0 = cy + 68 - pillarH;
+          addG
+            .roundRect(cx - pillarW * 0.5, py0, pillarW, pillarH, 10)
+            .fill({ color: 0xeab308, alpha: 0.62 * alpha })
+            .stroke({ color: 0xfef08a, width: 4 * alpha, alpha: 0.95 * alpha });
+          addG
+            .roundRect(cx - pillarW * 0.24, py0 + 10, pillarW * 0.48, Math.max(12, pillarH - 20), 6)
+            .fill({ color: 0xfef08a, alpha: 0.86 * alpha });
+          // 图腾双翼雷冠与符文横梁
+          const wingY = py0 + pillarH * 0.24;
+          const wingSpan = pillarW * 1.45;
+          addG
+            .poly([
+              cx - wingSpan, wingY - 12,
+              cx - pillarW * 0.5, wingY - 4,
+              cx - pillarW * 0.5, wingY + 14,
+              cx - wingSpan * 0.82, wingY + 8,
+            ])
+            .fill({ color: 0xfef08a, alpha: 0.86 * alpha });
+          addG
+            .poly([
+              cx + wingSpan, wingY - 12,
+              cx + pillarW * 0.5, wingY - 4,
+              cx + pillarW * 0.5, wingY + 14,
+              cx + wingSpan * 0.82, wingY + 8,
+            ])
+            .fill({ color: 0xfef08a, alpha: 0.86 * alpha });
+          const boltCount = ult.isOvercharged ? 8 : 6;
+          for (let b = 0; b < boltCount; b++) {
+            const ang = (b * Math.PI * 2) / boltCount + p * 0.5;
+            const ux = Math.cos(ang);
+            const uy = Math.sin(ang);
+            const nx = -uy;
+            const ny = ux;
+            const r1 = 36;
+            const r2 = maxRingR * 0.54;
+            const r3 = maxRingR * 0.96;
+            const jag = (b % 2 === 0 ? 1 : -1) * 16;
+            addG
+              .moveTo(cx + ux * r1, cy + uy * r1)
+              .lineTo(cx + ux * r2 + nx * jag, cy + uy * r2 + ny * jag)
+              .lineTo(cx + ux * r3, cy + uy * r3)
+              .stroke({ color: b % 2 === 0 ? 0xfef08a : 0xeab308, width: 4.4 * alpha, alpha: 0.92 * alpha, cap: 'round', join: 'round' });
+          }
+          break;
+        }
+
+        case 'frost_witch_mage': {
+          // 霜咒女巫·薇拉 · 霜咒冰棺：冰蓝六边形霜咒冰棺法阵 + 晶莹冰棺棱柱与环绕冰晶碎片
+          const sealR = (ult.isOvercharged ? 260 : 222) * Easing.expoOutN(Math.min(1, p * 2.2));
+          const rot = p * 0.42;
+          const outerHex: number[] = [];
+          const innerHex: number[] = [];
+          for (let k = 0; k < 6; k++) {
+            const ang = rot + (k * Math.PI) / 3 - Math.PI * 0.5;
+            outerHex.push(cx + Math.cos(ang) * sealR, cy + Math.sin(ang) * sealR);
+            const inAng = -rot * 0.8 + (k * Math.PI) / 3;
+            innerHex.push(cx + Math.cos(inAng) * sealR * 0.64, cy + Math.sin(inAng) * sealR * 0.64);
+          }
+          addG
+            .poly(outerHex)
+            .fill({ color: 0x93c5fd, alpha: 0.14 * alpha })
+            .stroke({ color: 0x93c5fd, width: 5.5 * alpha, alpha: 0.9 * alpha, join: 'round' });
+          addG
+            .poly(innerHex)
+            .stroke({ color: 0xe0f2fe, width: 3.4 * alpha, alpha: 0.88 * alpha, join: 'round' });
+          for (let k = 0; k < 3; k++) {
+            const ang = rot + (k * Math.PI) / 3 - Math.PI * 0.5;
+            addG
+              .moveTo(cx - Math.cos(ang) * sealR, cy - Math.sin(ang) * sealR)
+              .lineTo(cx + Math.cos(ang) * sealR, cy + Math.sin(ang) * sealR)
+              .stroke({ color: 0xe0f2fe, width: 2.2 * alpha, alpha: 0.64 * alpha });
+          }
+          // 中央六棱霜咒冰棺封印晶椁
+          const coffinH = (ult.isOvercharged ? 136 : 114) * Easing.expoOutN(Math.min(1, p * 2.6));
+          const coffinW = coffinH * 0.44;
+          addG
+            .poly([
+              cx, cy - coffinH,
+              cx + coffinW, cy - coffinH * 0.36,
+              cx + coffinW * 0.76, cy + coffinH * 0.72,
+              cx, cy + coffinH,
+              cx - coffinW * 0.76, cy + coffinH * 0.72,
+              cx - coffinW, cy - coffinH * 0.36,
+            ])
+            .fill({ color: 0x93c5fd, alpha: 0.34 * alpha })
+            .stroke({ color: 0xe0f2fe, width: 4.2 * alpha, alpha: 0.96 * alpha, join: 'round' });
+          const shardCount = ult.isOvercharged ? 12 : 9;
+          for (let s = 0; s < shardCount; s++) {
+            const sAng = -p * 1.1 + (s * Math.PI * 2) / shardCount;
+            const dist = sealR * (0.76 + (s % 3) * 0.16);
+            const sx = cx + Math.cos(sAng) * dist;
+            const sy = cy + Math.sin(sAng) * dist;
+            const sr = (13 + (s % 2) * 5) * alpha;
+            const perp = sAng + Math.PI * 0.5;
+            addG
+              .poly([
+                sx + Math.cos(sAng) * sr,
+                sy + Math.sin(sAng) * sr,
+                sx + Math.cos(perp) * sr * 0.42,
+                sy + Math.sin(perp) * sr * 0.42,
+                sx - Math.cos(sAng) * sr * 0.75,
+                sy - Math.sin(sAng) * sr * 0.75,
+                sx - Math.cos(perp) * sr * 0.42,
+                sy - Math.sin(perp) * sr * 0.42,
+              ])
+              .fill({ color: s % 2 === 0 ? 0xe0f2fe : 0x93c5fd, alpha: 0.88 * alpha })
+              .stroke({ color: 0xffffff, width: 1.4 * alpha, alpha: 0.92 * alpha });
+          }
           break;
         }
 

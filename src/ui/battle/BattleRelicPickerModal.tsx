@@ -89,7 +89,7 @@ export const BattleRelicPickerModal: React.FC<BattleRelicPickerModalProps> = ({
                 type="button"
                 aria-label={`查看${meta.name}详情`}
                 onClick={() => onInspectEntry(`run_relic:${id}`)}
-                className="flex min-h-[44px] w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border-2 border-black bg-slate-800/90 text-sm font-black text-sky-200 active:scale-95"
+                className="flex min-h-[44px] w-11 min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xl border-2 border-black bg-slate-800/90 text-sm font-black text-sky-200 active:scale-95"
               >
                 ?
               </button>

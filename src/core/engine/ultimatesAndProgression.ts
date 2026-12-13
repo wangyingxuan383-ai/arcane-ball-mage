@@ -24,8 +24,11 @@ import {
   LAUNCH_ORIGIN_OFFSET_Y,
   buildDeterministicArcaneEvent,
   canOccupyGrid,
+  checkAndTriggerSecondWind,
   enterBossDeathClimax,
   getCounters,
+  getRunRelicCap,
+  getRunRelicSlotCount,
   getSetCount,
   offerRunRelicChoice,
   applyRunRelicGrant,
@@ -91,19 +94,21 @@ const TOP_SCHOOL_WEIGHT = 1.8;
 const BALL_SCHOOL: Partial<Record<BallKind, SkillSchoolTag>> = {
   ice: 'frost',
   blizzard: 'frost',
+  frostfire_orb: 'frost',
   fire: 'fire',
   meteor: 'fire',
   supernova: 'fire',
   magma_drill: 'fire',
   lightning: 'thunder',
   railgun_pulse: 'thunder',
+  laser_h: 'thunder',
+  laser_v: 'thunder',
+  cross_laser: 'thunder',
   split: 'split',
+  blackhole: 'split',
   drill: 'pierce',
   sniper: 'pierce',
   god_lance: 'pierce',
-  laser_h: 'aegis',
-  laser_v: 'aegis',
-  cross_laser: 'aegis',
 };
 
 /** v7.2: the skill school that matches each mage's element (one extra vote for that school). */
@@ -111,7 +116,7 @@ const MAGE_SCHOOL_TO_SKILL_SCHOOL: Partial<Record<string, SkillSchoolTag>> = {
   frost_storm: 'frost',
   ember_blast: 'fire',
   shadow_pierce: 'pierce',
-  holy_laser: 'aegis',
+  holy_laser: 'thunder',
   astral_gravity: 'split',
 };
 
@@ -160,7 +165,7 @@ function pickWeightedSkills(
 const MECHANIC_SCHOOL_BALLS: Partial<Record<SkillSchoolTag, readonly BallKind[]>> = {
   frost: ['ice', 'blizzard', 'frostfire_orb'],
   fire: ['fire', 'meteor', 'supernova', 'magma_drill', 'frostfire_orb'],
-  thunder: ['lightning', 'blizzard', 'railgun_pulse'],
+  thunder: ['lightning', 'blizzard', 'railgun_pulse', 'laser_h', 'laser_v', 'cross_laser'],
 };
 
 /**
@@ -274,6 +279,8 @@ export function rollSkillChoices(state: CombatRunState): SkillUpgradeDef[] {
       typeof s.atkMultAdd === 'number' &&
       s.atkMultAdd > 0 &&
       !s.ballGrant &&
+      !s.enableDeathBlast &&
+      !s.bossDmgAdd &&
       !ONCE_PER_RUN_SKILL_IDS.has(s.id),
   );
   return [...picked, ...pickWeightedSkills(repeatableFillers, 3 - picked.length, topSchool, state)];
@@ -389,9 +396,10 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
   if (def.maxHpAddRatio) {
     // Scale off run-start max HP so stacked max-HP cards add linearly instead of compounding
     const hpBoost = Math.round((state.baseHeroMaxHp ?? state.heroMaxHp) * def.maxHpAddRatio);
+    const prevHp = state.heroHp;
     state.heroMaxHp += hpBoost;
     state.heroHp = Math.min(state.heroMaxHp, state.heroHp + hpBoost);
-    totalHealed += hpBoost;
+    totalHealed += Math.max(0, state.heroHp - prevHp);
   }
   if (def.healRatio) {
     const rawHeal = Math.round(state.heroMaxHp * def.healRatio);
@@ -413,7 +421,9 @@ export function applySkillChoice(state: CombatRunState, skillId: string): boolea
   }
 
   if (totalHealed > 0 || shieldGained > 0) {
-    state.verdantThornTurn = true;
+    if (getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
     state.events.push({
       type: 'hero_healed',
       amount: totalHealed,
@@ -456,13 +466,21 @@ export function castActiveMageNova(state: CombatRunState): boolean {
   // v7.2: S·潮汐咏唱权杖 — every ultimate grants a 20% max HP shield
   if (hasRelicGear(state, 'relic_staff_tidecaller')) {
     const tideShield = Math.max(1, Math.round(state.heroMaxHp * 0.2));
+    const prevShield = state.heroShield;
     state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + tideShield);
+    if (state.heroShield > prevShield && getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
     state.events.push({ type: 'hero_healed', amount: 0, shieldGained: tideShield });
   }
 
   if (hasRunRelic(state, 'relic_mana_chalice')) {
     const chaliceShield = Math.max(1, Math.round(state.heroMaxHp * 0.12));
+    const prevShield = state.heroShield;
     state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + chaliceShield);
+    if (state.heroShield > prevShield && getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
     state.events.push({
       type: 'hero_healed',
       amount: 0,
@@ -587,7 +605,11 @@ export function castActiveMageNova(state: CombatRunState): boolean {
 
     case 'ember_pyromancer': {
       const flameWardGain = Math.max(1, Math.round(state.heroMaxHp * 0.16));
+      const prevShield = state.heroShield;
       state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + flameWardGain);
+      if (state.heroShield > prevShield && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
+      }
       state.events.push({
         type: 'hero_healed',
         amount: 0,
@@ -734,7 +756,11 @@ export function castActiveMageNova(state: CombatRunState): boolean {
 
     case 'storm_warder': {
       const shieldGain = Math.max(1, Math.round(state.heroMaxHp * 0.35));
+      const prevShield = state.heroShield;
       state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGain);
+      if (state.heroShield > prevShield && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
+      }
       state.events.push({
         type: 'hero_healed',
         amount: 0,
@@ -791,6 +817,9 @@ export function castActiveMageNova(state: CombatRunState): boolean {
       const healRaw = Math.max(1, Math.round(state.heroMaxHp * 0.25));
       const actualHeal = Math.min(Math.max(0, state.heroMaxHp - state.heroHp), healRaw);
       state.heroHp += actualHeal;
+      if (actualHeal > 0 && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
+      }
       state.events.push({
         type: 'hero_healed',
         amount: actualHeal,
@@ -890,12 +919,17 @@ function healHeroAndShieldFromEvent(
     state.heroHp += actualHeal;
   }
   let shieldGain = 0;
+  let netShield = 0;
   if (shieldRatio > 0 && state.heroHp > 0) {
     shieldGain = Math.max(1, Math.round(state.heroMaxHp * shieldRatio));
+    const prevShield = state.heroShield;
     state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGain);
+    netShield = Math.max(0, state.heroShield - prevShield);
   }
   if (actualHeal > 0 || shieldGain > 0) {
-    state.verdantThornTurn = true;
+    if ((actualHeal > 0 || netShield > 0) && getSetCount(state, 'verdant_pact') >= 4) {
+      state.verdantThornTurn = true;
+    }
     state.events.push({
       type: 'hero_healed',
       amount: actualHeal,
@@ -1072,6 +1106,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     case 'pact_mythic_relic': {
       const hpCost = Math.floor(state.heroHp * 0.18);
       state.heroHp = Math.max(1, state.heroHp - hpCost);
+      checkAndTriggerSecondWind(state);
       const granted = offerRunRelicChoice(state, 411, true);
       const atkAdd = granted ? 0.18 : 0.36;
       state.atkMultiplier = Number((state.atkMultiplier + atkAdd).toFixed(4));
@@ -1183,10 +1218,15 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
 
     case 'titan_aegis_plate': {
       const hpBoost = Math.max(1, Math.round(state.heroMaxHp * 0.15));
+      const prevHp = state.heroHp;
       state.heroMaxHp += hpBoost;
       state.heroHp = Math.min(state.heroMaxHp, state.heroHp + hpBoost);
       const shieldGain = Math.max(1, Math.round(state.heroMaxHp * 0.35));
+      const prevShield = state.heroShield;
       state.heroShield = Math.min(Math.floor(state.heroMaxHp * MAX_SHIELD_RATIO), state.heroShield + shieldGain);
+      if ((state.heroHp > prevHp || state.heroShield > prevShield) && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
+      }
       state.events.push({
         type: 'hero_healed',
         amount: hpBoost,
@@ -1236,6 +1276,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     case 'chalice_blood_fury': {
       const hpCost = Math.floor(state.heroHp * 0.2);
       state.heroHp = Math.max(1, state.heroHp - hpCost);
+      checkAndTriggerSecondWind(state);
       state.atkMultiplier = Number((state.atkMultiplier + 0.25).toFixed(4));
       const prevStacks = state.vampireHealStacks ?? (state.vampireComboHeal ? 1 : 0);
       state.vampireComboHeal = true;
@@ -1246,6 +1287,7 @@ export function resolveArcaneEventChoice(state: CombatRunState, choiceId: string
     case 'chalice_crimson_orb': {
       const hpCost = Math.floor(state.heroHp * 0.12);
       state.heroHp = Math.max(1, state.heroHp - hpCost);
+      checkAndTriggerSecondWind(state);
       state.ballDeck.push('blackhole');
       state.critRate = Math.min(0.95, Number((state.critRate + 0.1).toFixed(4)));
       break;
@@ -1386,7 +1428,10 @@ function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean
     case 'shop_buy_relic': {
       const share = payRunGold(state, getMerchantPrice(state));
       // short on gold: the merchant takes the rest as a blood price
-      if (share < 1) state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.12 * (1 - share)));
+      if (share < 1) {
+        state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.12 * (1 - share)));
+        checkAndTriggerSecondWind(state);
+      }
       if (!offerRunRelicChoice(state, 707, false)) {
         state.atkMultiplier = Number((state.atkMultiplier + 0.16).toFixed(4));
       }
@@ -1410,6 +1455,7 @@ function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean
         state.lastArcaneEventToast = '🎲 命运眷顾！攻击 +30%';
       } else {
         state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.12));
+        checkAndTriggerSecondWind(state);
         state.lastArcaneEventToast = '🎲 赌局失利！承受反噬伤害';
       }
       return true;
@@ -1425,6 +1471,7 @@ function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean
       } else {
         state.heroShield = 0;
         state.heroHp = Math.max(1, state.heroHp - Math.round(state.heroMaxHp * 0.1));
+        checkAndTriggerSecondWind(state);
         state.lastArcaneEventToast = '🎲 赌局失利！承受反噬伤害';
       }
       return true;
@@ -1450,6 +1497,7 @@ function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean
       state.heroMaxHp = Math.max(1, Math.round(state.heroMaxHp * 0.85));
       state.heroHp = Math.min(state.heroHp, state.heroMaxHp);
       state.atkMultiplier = Number((state.atkMultiplier + 0.28).toFixed(4));
+      checkAndTriggerSecondWind(state);
       return true;
     }
     case 'sac_mana_ball': {
@@ -1460,7 +1508,8 @@ function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean
     case 'vault_blood':
     case 'vault_hunger': {
       const relic: RunRelicId = choiceId === 'vault_blood' ? 'relic_blood_contract' : 'relic_hunger_blade';
-      const granted = applyRunRelicGrant(state, relic);
+      const granted =
+        getRunRelicSlotCount(state) < getRunRelicCap(state) && applyRunRelicGrant(state, relic);
       if (!granted) {
         state.atkMultiplier = Number((state.atkMultiplier + 0.16).toFixed(4));
       }
@@ -1496,8 +1545,12 @@ function resolveV72EventChoice(state: CombatRunState, choiceId: string): boolean
       return true;
     case 'hermit_vigor': {
       const boost = Math.round((state.baseHeroMaxHp ?? state.heroMaxHp) * 0.1);
+      const prevHp = state.heroHp;
       state.heroMaxHp += boost;
       state.heroHp = Math.min(state.heroMaxHp, state.heroHp + boost);
+      if (state.heroHp > prevHp && getSetCount(state, 'verdant_pact') >= 4) {
+        state.verdantThornTurn = true;
+      }
       return true;
     }
     case 'hermit_ward': {

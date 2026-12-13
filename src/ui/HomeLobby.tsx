@@ -28,6 +28,7 @@ import {
 } from '../core/mageArsenalCatalog';
 import {
   checkForAppUpdate,
+  getCachedUpdateCheckResult,
   markSilentUpdateCheckDone,
   shouldRunSilentUpdateCheck,
 } from '../platform/appUpdater';
@@ -159,7 +160,9 @@ export const HomeLobby: React.FC = () => {
   const [questHubOpen, setQuestHubOpen] = useState(false);
   const [patrolRefreshTick, setPatrolRefreshTick] = useState(0);
   const [lobbyToast, setLobbyToast] = useState<string | null>(null);
-  const [hasAppUpdate, setHasAppUpdate] = useState(false);
+  const [hasAppUpdate, setHasAppUpdate] = useState(() =>
+    Boolean(getCachedUpdateCheckResult()?.hasUpdate),
+  );
   const hopTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -169,8 +172,8 @@ export const HomeLobby: React.FC = () => {
     let cancelled = false;
     void checkForAppUpdate().then((res) => {
       if (res.ok) markSilentUpdateCheckDone();
-      if (!cancelled && res.ok && res.hasUpdate) {
-        setHasAppUpdate(true);
+      if (!cancelled && res.ok) {
+        setHasAppUpdate(res.hasUpdate);
       }
     });
     return () => {
@@ -206,6 +209,7 @@ export const HomeLobby: React.FC = () => {
   useEffect(() => {
     if (!questHubOpen && !isPatrolModalOpen && !isBountyModalOpen) return;
     const onBack = (ev: Event) => {
+      if (ev.defaultPrevented) return;
       const st = useGameStore.getState();
       if (st.quickInspectEntryId || st.settingsOpen || st.codexOpen) return;
       ev.preventDefault();
@@ -222,7 +226,7 @@ export const HomeLobby: React.FC = () => {
       }
     };
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key !== 'Escape') return;
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
       const st = useGameStore.getState();
       if (st.quickInspectEntryId || st.settingsOpen || st.codexOpen) return;
       ev.preventDefault();
@@ -298,6 +302,7 @@ export const HomeLobby: React.FC = () => {
   const isBountyReady = isDailyBountyUnlocked(save);
   const isEndlessReady = isEndlessTowerUnlocked(save);
   const endlessSkipFloor = getEndlessSkipStartFloor(save.endlessBestWave ?? 0);
+  const effectiveEndlessSkip = endlessSkipOn && endlessSkipFloor > 1;
   const isPetsReady = isPetsUnlocked(save);
 
   const effectiveTab =
@@ -505,6 +510,7 @@ export const HomeLobby: React.FC = () => {
       showToast(`秘术宝石不足（扫荡需 ${SWEEP_GEM_COST} 宝石）`);
       return;
     }
+    const embersBefore = useGameStore.getState().save.astralEmbers ?? 0;
     const res = sweepChapter(chapter.id);
     if (!res.ok) {
       soundDirector.playButtonDown();
@@ -513,11 +519,20 @@ export const HomeLobby: React.FC = () => {
     soundDirector.playCoinZipper();
     soundDirector.playStarStamp(3);
     const shardMageName = MAGE_HERO_META[res.targetMageId]?.shortName ?? '法师';
+    const embersGained =
+      res.overflowEmbersGained ??
+      Math.max(0, (useGameStore.getState().save.astralEmbers ?? 0) - embersBefore);
+    const shardOrEmberText =
+      res.shardsGained === 0
+        ? `星辉余烬+${embersGained}`
+        : embersGained > 0
+          ? `${shardMageName}魂晶+${res.shardsGained} · 星辉余烬+${embersGained}`
+          : `${shardMageName}魂晶+${res.shardsGained}`;
     const gearLabel = res.gearDropped
       ? ` · ${TIER_META[res.gearDropped.tier].name}${getGearDisplayName(res.gearDropped)}`
       : '';
     showToast(
-      `⚡ 扫荡完成：+${res.goldGained}金币 · ${shardMageName}魂晶+${res.shardsGained}${gearLabel}`,
+      `⚡ 扫荡完成：+${res.goldGained}金币 · ${shardOrEmberText}${gearLabel}`,
     );
   };
 
@@ -614,18 +629,18 @@ export const HomeLobby: React.FC = () => {
         src="/assets/bg_home_skycastle.jpg"
         alt=""
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+        className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-center"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_38%,rgba(255,228,150,0.14)_0%,rgba(12,17,38,0.52)_68%,rgba(7,10,24,0.85)_100%)]"
+        className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(circle_at_50%_38%,rgba(255,228,150,0.14)_0%,rgba(12,17,38,0.52)_68%,rgba(7,10,24,0.85)_100%)]"
       />
 
       {/* Top Floating Toast Feedback */}
       {lobbyToast && (
         <div
           data-testid="lobby-toast"
-          className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)_+_56px)] z-[75] flex justify-center"
+          className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)_+_56px)] z-[90] flex justify-center"
         >
           <div className="animate-ribbon-slam rounded-2xl border-2 border-amber-300 bg-[#141b36]/95 px-4 py-2 text-center shadow-[0_8px_24px_rgba(0,0,0,0.85)]">
             <span className="sc-pill-stroke text-xs text-amber-200">
@@ -636,7 +651,7 @@ export const HomeLobby: React.FC = () => {
       )}
 
       {/* Safe-Area 4-Zone Supercell Shell */}
-      <div className="safe-shell relative z-10 flex h-full w-full flex-col justify-between gap-1.5">
+      <div className="safe-shell relative flex h-full w-full flex-col justify-between gap-1.5">
         {/* ZONE 1: Top Safe-Area HUD (Compact Currency Pills + Codex/Guide + Mute + Settings 44x44px) */}
         <header className="flex shrink-0 items-center justify-between gap-1">
           <div className="hud-resources grid min-w-0 flex-1 grid-cols-3 items-center gap-1">
@@ -646,7 +661,7 @@ export const HomeLobby: React.FC = () => {
               data-testid="hud-gold-pill"
               aria-label={`金币 ${save.gold}，前往装备`}
               onClick={() => handleTrySwitchTab('gear')}
-              className="flex min-h-[38px] min-w-0 shrink cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#110c20] bg-gradient-to-b from-[#2b3556] to-[#171d33] px-1.5 py-0.5 shadow-[0_3px_0_#0b0e1c,inset_0_1px_0_rgba(255,255,255,0.2)] active:translate-y-0.5 min-[390px]:gap-1 min-[390px]:px-2"
+              className="sc-hud-pill flex min-h-[44px] min-w-0 shrink cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#110c20] bg-gradient-to-b from-[#2b3556] to-[#171d33] px-1.5 py-0.5 shadow-[0_3px_0_#0b0e1c,inset_0_1px_0_rgba(255,255,255,0.2)] active:translate-y-0.5 min-[390px]:gap-1 min-[390px]:px-2"
             >
               <CoinIcon size={14} />
               <span className="sc-text-stroke truncate text-[10.5px] text-amber-300 min-[390px]:text-[11px]">
@@ -660,7 +675,7 @@ export const HomeLobby: React.FC = () => {
               data-testid="hud-gems-pill"
               aria-label={`宝石 ${save.gems}，前往祈愿`}
               onClick={() => handleTrySwitchTab('summon')}
-              className="flex min-h-[38px] min-w-0 shrink cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#110c20] bg-gradient-to-b from-[#2b3556] to-[#171d33] px-1.5 py-0.5 shadow-[0_3px_0_#0b0e1c,inset_0_1px_0_rgba(255,255,255,0.2)] active:translate-y-0.5 min-[390px]:gap-1 min-[390px]:px-2"
+              className="sc-hud-pill flex min-h-[44px] min-w-0 shrink cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#110c20] bg-gradient-to-b from-[#2b3556] to-[#171d33] px-1.5 py-0.5 shadow-[0_3px_0_#0b0e1c,inset_0_1px_0_rgba(255,255,255,0.2)] active:translate-y-0.5 min-[390px]:gap-1 min-[390px]:px-2"
             >
               <GemIcon size={14} />
               <span className="sc-text-stroke truncate text-[10.5px] text-sky-300 min-[390px]:text-[11px]">
@@ -674,7 +689,7 @@ export const HomeLobby: React.FC = () => {
               data-testid="hud-crystals-pill"
               aria-label={`晶石 ${save.crystals}，前往法师`}
               onClick={() => handleTrySwitchTab('mages')}
-              className="flex min-h-[38px] min-w-0 shrink cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#110c20] bg-gradient-to-b from-[#342358] to-[#1b1233] px-1.5 py-0.5 shadow-[0_3px_0_#0b0e1c,inset_0_1px_0_rgba(255,255,255,0.2)] active:translate-y-0.5 min-[390px]:gap-1 min-[390px]:px-2"
+              className="sc-hud-pill flex min-h-[44px] min-w-0 shrink cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 border-[#110c20] bg-gradient-to-b from-[#342358] to-[#1b1233] px-1.5 py-0.5 shadow-[0_3px_0_#0b0e1c,inset_0_1px_0_rgba(255,255,255,0.2)] active:translate-y-0.5 min-[390px]:gap-1 min-[390px]:px-2"
             >
               <CrystalIcon size={14} />
               <span className="sc-text-stroke truncate text-[10.5px] text-fuchsia-300 min-[390px]:text-[11px]">
@@ -693,6 +708,7 @@ export const HomeLobby: React.FC = () => {
               aria-label="玩法指南与秘术图鉴"
               onClick={() => openCodex('guide')}
               className="sc-btn-icon-44 shrink-0"
+              faceClassName="min-h-[39px]! px-1.5! py-1! gap-0.5"
             >
               <CodexBookIcon size={20} />
             </JuicyButton>
@@ -704,6 +720,7 @@ export const HomeLobby: React.FC = () => {
               aria-label={isAllAudioMuted ? '开启音效' : '静音'}
               onClick={toggleMute}
               className="sc-btn-icon-44 shrink-0"
+              faceClassName="min-h-[39px]! px-1.5! py-1! gap-0.5"
             >
               <span className="sc-emoji text-base">{isAllAudioMuted ? '🔇' : '🔊'}</span>
             </JuicyButton>
@@ -716,6 +733,7 @@ export const HomeLobby: React.FC = () => {
               aria-label="偏好设置"
               onClick={openSettings}
               className="sc-btn-icon-44 shrink-0"
+              faceClassName="min-h-[39px]! px-1.5! py-1! gap-0.5"
             >
               <SettingsGearIcon size={19} />
             </JuicyButton>
@@ -769,7 +787,7 @@ export const HomeLobby: React.FC = () => {
                     soundDirector.playButtonUp();
                     setQuestHubOpen(true);
                   }}
-                  className="relative flex min-h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#6d28d9] to-[#9333ea] px-2.5 py-1 shadow-[0_3px_0_#2e1065] active:translate-y-0.5"
+                  className="relative flex min-h-[36px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#6d28d9] to-[#9333ea] px-2.5 py-1 shadow-[0_3px_0_#2e1065] after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] active:translate-y-0.5"
                 >
                   <span className="sc-emoji text-xs">📋</span>
                   <span className="sc-pill-stroke text-[11px] text-amber-100">任务</span>
@@ -787,7 +805,7 @@ export const HomeLobby: React.FC = () => {
                     type="button"
                     data-testid="hud-tickets-pill"
                     onClick={() => handleTrySwitchTab('summon')}
-                    className="relative flex min-h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#b45309] to-[#d97706] px-2.5 py-1 shadow-[0_3px_0_#451a03] active:translate-y-0.5"
+                    className="relative flex min-h-[36px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#b45309] to-[#d97706] px-2.5 py-1 shadow-[0_3px_0_#451a03] after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] active:translate-y-0.5"
                   >
                     <span className="sc-emoji text-xs">📜</span>
                     <span className="sc-pill-stroke text-[11px] text-amber-100">
@@ -799,7 +817,7 @@ export const HomeLobby: React.FC = () => {
                     type="button"
                     data-testid="btn-open-guidebook"
                     onClick={() => openCodex('guide')}
-                    className="relative flex min-h-[36px] cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#4f46e5] to-[#7c3aed] px-2.5 py-1 shadow-[0_3px_0_#1e1b4b] active:translate-y-0.5"
+                    className="relative flex min-h-[36px] min-w-[44px] cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-gradient-to-r from-[#4f46e5] to-[#7c3aed] px-2.5 py-1 shadow-[0_3px_0_#1e1b4b] after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] active:translate-y-0.5"
                   >
                     <span className="sc-emoji text-xs">📘</span>
                     <span className="sc-pill-stroke text-[11px] text-amber-100">玩法指南</span>
@@ -822,6 +840,7 @@ export const HomeLobby: React.FC = () => {
                     aria-label="上一章"
                     onClick={() => selectChapter(chapter.id - 1)}
                     className="sc-btn-icon-44 shrink-0"
+                    faceClassName="min-h-[39px]! px-1.5! py-1! gap-0.5"
                   >
                     ◀
                   </JuicyButton>
@@ -945,7 +964,7 @@ export const HomeLobby: React.FC = () => {
                                 onClick={() =>
                                   openQuickInspect(`modifier:${chapter.modifierId}`)
                                 }
-                                className={`relative inline-flex min-h-[30px] cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-full border border-black/75 px-2 py-0.5 text-[10.5px] active:scale-95 ${modifierMeta.colorClass}`}
+                                className={`relative inline-flex min-h-[30px] min-w-[44px] cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border border-black/75 px-2 py-0.5 text-[10.5px] after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] active:scale-95 ${modifierMeta.colorClass}`}
                               >
                                 <span className="sc-emoji text-[10px]">
                                   {modifierMeta.icon}
@@ -959,7 +978,7 @@ export const HomeLobby: React.FC = () => {
                                 type="button"
                                 data-testid="btn-lobby-wavetheme-inspect"
                                 onClick={() => openQuickInspect(`wavetheme:${chapter.waveThemeId}`)}
-                                className={`relative inline-flex min-h-[30px] cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-full border border-black/75 px-2 py-0.5 text-[10.5px] active:scale-95 ${waveThemeMeta.colorClass}`}
+                                className={`relative inline-flex min-h-[30px] min-w-[44px] cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-full border border-black/75 px-2 py-0.5 text-[10.5px] after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] active:scale-95 ${waveThemeMeta.colorClass}`}
                               >
                                 <span className="sc-emoji text-[10px]">
                                   {waveThemeMeta.icon}
@@ -1059,7 +1078,7 @@ export const HomeLobby: React.FC = () => {
                                   type="button"
                                   data-testid={`btn-wave-chest-${slot}`}
                                   onClick={() => handleWaveChestClick(slot, reqWave)}
-                                  className={`flex min-w-[44px] cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border px-1 text-[10px] transition-transform active:scale-95 ${
+                                  className={`relative flex min-w-[44px] cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border px-1 text-[10px] transition-transform after:absolute after:inset-x-0 after:-top-2.5 after:-bottom-0.5 after:content-[''] active:scale-95 ${
                                     isCompactLobbyStage ? 'min-h-[34px] py-0.5' : 'min-h-[40px] py-1'
                                   } ${
                                     isClaimable
@@ -1094,7 +1113,7 @@ export const HomeLobby: React.FC = () => {
                               data-testid="btn-quick-sweep"
                               disabled={sweepsLeftToday <= 0}
                               onClick={handleQuickSweep}
-                              className={`flex min-h-[34px] w-full cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border-2 border-[#120c22] px-3 py-1 text-xs shadow-[0_3px_0_#0b0e1c] transition-transform active:scale-98 ${
+                              className={`relative flex min-h-[34px] w-full cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border-2 border-[#120c22] px-3 py-1 text-xs shadow-[0_3px_0_#0b0e1c] transition-transform after:absolute after:inset-x-0 after:-top-0.5 after:-bottom-2.5 after:content-[''] active:scale-98 ${
                                 sweepsLeftToday <= 0
                                   ? 'bg-slate-700 text-slate-300 opacity-75'
                                   : 'bg-gradient-to-r from-[#d97706] via-[#f59e0b] to-[#d97706] text-white'
@@ -1133,6 +1152,7 @@ export const HomeLobby: React.FC = () => {
                     aria-label="下一章"
                     onClick={() => selectChapter(chapter.id + 1)}
                     className="sc-btn-icon-44 shrink-0"
+                    faceClassName="min-h-[39px]! px-1.5! py-1! gap-0.5"
                   >
                     ▶
                   </JuicyButton>
@@ -1143,7 +1163,7 @@ export const HomeLobby: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsMapModalOpen(true)}
-                    className="relative flex min-h-[38px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 overflow-hidden rounded-full border-2 border-[#120c22] bg-[#131a32]/92 px-2.5 py-1 text-xs active:scale-95"
+                    className="relative flex min-h-[38px] min-w-[44px] flex-1 cursor-pointer items-center gap-1.5 rounded-full border-2 border-[#120c22] bg-[#131a32]/92 px-2.5 py-1 text-xs after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] active:scale-95"
                   >
                     <span className="sc-pill-stroke min-w-0 truncate whitespace-nowrap text-sky-200">
                       第{chapter.realmId}界 · {chapter.realmName}
@@ -1302,7 +1322,7 @@ export const HomeLobby: React.FC = () => {
                   type="button"
                   data-testid="home-active-mage-pill"
                   onClick={() => handleTrySwitchTab('mages')}
-                  className={`relative mt-0.5 inline-flex min-w-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-amber-300/75 bg-gradient-to-r from-[#172042]/95 via-[#241b4b]/95 to-[#172042]/95 shadow-[0_3px_0_#090c18] active:translate-y-0.5 ${
+                  className={`relative mt-0.5 inline-flex min-w-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border-2 border-amber-300/75 bg-gradient-to-r from-[#172042]/95 via-[#241b4b]/95 to-[#172042]/95 shadow-[0_3px_0_#090c18] after:absolute after:inset-x-0 after:-top-2.5 after:-bottom-0.5 after:content-[''] active:translate-y-0.5 ${
                     isCompactLobbyStage ? 'min-h-[34px] px-2.5 py-0.5' : 'min-h-[44px] px-3 py-1'
                   }`}
                 >
@@ -1328,7 +1348,7 @@ export const HomeLobby: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleTrySwitchTab('gear')}
-                    className={`relative flex min-w-[44px] cursor-pointer items-center gap-1 rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#332238] to-[#1c1324] shadow-[0_3px_0_#0b0e1c] active:translate-y-0.5 ${
+                    className={`relative flex min-w-[44px] cursor-pointer items-center gap-1 rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#332238] to-[#1c1324] shadow-[0_3px_0_#0b0e1c] after:absolute after:inset-x-0 after:-top-0.5 after:-bottom-2.5 after:content-[''] active:translate-y-0.5 ${
                       isCompactLobbyStage ? 'min-h-[34px] px-2.5 py-0.5' : 'min-h-[44px] px-3 py-1'
                     }`}
                   >
@@ -1340,7 +1360,7 @@ export const HomeLobby: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleTrySwitchTab('talents')}
-                    className={`relative flex min-w-[44px] cursor-pointer items-center gap-1 rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#1d392b] to-[#11231a] shadow-[0_3px_0_#0b0e1c] active:translate-y-0.5 ${
+                    className={`relative flex min-w-[44px] cursor-pointer items-center gap-1 rounded-full border-2 border-[#100c20] bg-gradient-to-b from-[#1d392b] to-[#11231a] shadow-[0_3px_0_#0b0e1c] after:absolute after:inset-x-0 after:-top-0.5 after:-bottom-2.5 after:content-[''] active:translate-y-0.5 ${
                       isCompactLobbyStage ? 'min-h-[34px] px-2.5 py-0.5' : 'min-h-[44px] px-3 py-1'
                     }`}
                   >
@@ -1360,7 +1380,7 @@ export const HomeLobby: React.FC = () => {
                   type="button"
                   data-testid="btn-lobby-skip-prologue"
                   onClick={handleSkipPrologue}
-                  className="relative flex min-h-[38px] w-full max-w-[360px] cursor-pointer items-center justify-center gap-1.5 whitespace-normal rounded-full border-2 border-amber-300/80 bg-gradient-to-r from-[#78350f]/95 via-[#b45309]/95 to-[#78350f]/95 px-3 py-1 text-center shadow-[0_3px_0_#271003] active:translate-y-0.5"
+                  className="relative flex min-h-[38px] w-full max-w-[360px] cursor-pointer items-center justify-center gap-1.5 whitespace-normal rounded-full border-2 border-amber-300/80 bg-gradient-to-r from-[#78350f]/95 via-[#b45309]/95 to-[#78350f]/95 px-3 py-1 text-center shadow-[0_3px_0_#271003] after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] active:translate-y-0.5"
                 >
                   <NextIcon size={14} />
                   <span className="sc-pill-stroke text-[11px] leading-tight text-amber-100">
@@ -1375,7 +1395,7 @@ export const HomeLobby: React.FC = () => {
                   variant="blue"
                   size="sm"
                   onClick={resumeSavedBattle}
-                  className="min-h-[44px] w-full max-w-[360px]"
+                  className="relative z-10 min-h-[44px] w-full max-w-[360px]"
                   faceClassName="whitespace-nowrap"
                   labelClassName="text-sm whitespace-nowrap"
                 >
@@ -1397,7 +1417,7 @@ export const HomeLobby: React.FC = () => {
                 onClick={() =>
                   startBattle(isChapterLocked ? save.unlockedChapter : chapter.id)
                 }
-                className="h-[62px] w-full max-w-[360px]"
+                className="relative z-10 h-[62px] w-full max-w-[360px]"
                 faceClassName="h-full py-1.5 whitespace-nowrap"
                 labelClassName="text-xl tracking-wide whitespace-nowrap"
               >
@@ -1419,14 +1439,19 @@ export const HomeLobby: React.FC = () => {
                       data-testid="btn-start-endless"
                       variant="purple"
                       size="sm"
-                      onClick={() => startEndlessTower(endlessSkipOn ? endlessSkipFloor : undefined)}
-                      className="min-h-[44px] w-full"
+                      onClick={() =>
+                        startEndlessTower(effectiveEndlessSkip ? endlessSkipFloor : undefined)
+                      }
+                      className="relative z-10 min-h-[44px] w-full"
                       faceClassName="px-2 py-1.5 whitespace-nowrap"
                       labelClassName="gap-1 text-xs whitespace-nowrap"
                     >
                       <span className="sc-emoji">🗼</span>
                       <span>
-                        无尽塔 · {endlessSkipOn ? `从${endlessSkipFloor}层` : `${save.endlessBestWave}层`}
+                        无尽塔 ·{' '}
+                        {effectiveEndlessSkip
+                          ? `从${endlessSkipFloor}层`
+                          : `${save.endlessBestWave}层`}
                       </span>
                     </JuicyButton>
                       {endlessSkipFloor > 1 && (
@@ -1434,9 +1459,11 @@ export const HomeLobby: React.FC = () => {
                           type="button"
                           data-testid="btn-endless-skip-toggle"
                           onClick={() => setEndlessSkipOn((v) => !v)}
-                          className="sc-pill-stroke cursor-pointer rounded-full bg-black/40 px-2 py-0.5 text-[10.5px] text-violet-200"
+                          className="sc-pill-stroke relative inline-flex min-h-[28px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-black/40 px-2 py-0.5 text-[10.5px] text-violet-200 after:absolute after:inset-x-0 after:-inset-y-2 after:content-['']"
                         >
-                          {endlessSkipOn ? `☑ 从第 ${endlessSkipFloor} 层开始` : `☐ 从第 ${endlessSkipFloor} 层开始`}
+                          {effectiveEndlessSkip
+                            ? `☑ 从第 ${endlessSkipFloor} 层开始`
+                            : `☐ 从第 ${endlessSkipFloor} 层开始`}
                         </button>
                       )}
                     </div>
@@ -1839,13 +1866,26 @@ export const HomeLobby: React.FC = () => {
               {/* Today's Boss Showcase Banner + Weakness Counter + Composite Power Scaling Transparency Strip */}
               <div className="relative flex shrink-0 flex-col gap-2 overflow-hidden rounded-2xl border-2 border-amber-400/75 bg-gradient-to-br from-[#23193f] via-[#151c38] to-[#0d1226] p-2.5">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-amber-300/80 bg-[#0b1022]/90 p-1.5 shadow-md">
+                  <button
+                    type="button"
+                    data-testid="btn-bounty-boss-inspect"
+                    aria-label={`查看首领${todayBounty.name}信息`}
+                    onClick={() => {
+                      soundDirector.unlock();
+                      soundDirector.playButtonUp();
+                      openQuickInspect(`monster:${todayBounty.bossKind}`);
+                    }}
+                    className="relative flex h-16 w-16 min-h-[48px] min-w-[48px] shrink-0 cursor-pointer items-center justify-center rounded-2xl border-2 border-amber-300/80 bg-[#0b1022]/90 p-1.5 shadow-md transition-transform active:scale-95"
+                  >
                     <img
                       src={todayBounty.bossSpritePath}
                       alt={todayBounty.name}
                       className="h-13 w-13 object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.85)]"
                     />
-                  </div>
+                    <span className="sc-pill-stroke absolute -top-1.5 -right-1.5 flex h-4.5 w-4.5 items-center justify-center rounded-full border border-[#120c22] bg-purple-600 text-[9px] leading-none text-amber-200">
+                      ?
+                    </span>
+                  </button>
 
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex items-center justify-between gap-1">

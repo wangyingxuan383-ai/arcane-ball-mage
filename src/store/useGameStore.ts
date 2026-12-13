@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 import { soundDirector } from '../audio/SoundDirector';
 import {
-  bumpLifetimeStat,
+  type QuestTabBadgeFlags,
   claimAchievement,
   claimActivityChest,
   claimLoginReward,
   claimQuest,
+  getQuestTabBadgeFlags,
   recordQuestProgress,
 } from './questLogic';
 import type { QuestMetric } from '../core/contracts';
@@ -16,7 +17,7 @@ import {
 } from '../core/catalog';
 import {
   CODEX_DISCOVERY_GEM_REWARD,
-  CODEX_ENTRY_MAP,
+  getCodexEntryById,
   getUnclaimedCodexIds,
 } from '../core/codexCatalog';
 import {
@@ -55,6 +56,7 @@ import {
   CHECKPOINT_SAFE_PHASES,
   type SerializedBall,
   type SerializedRunState,
+  bumpCheckpointHydrationEpoch,
   hydrateCheckpointFromNativePreferences,
   loadAutoSavedRun,
   persistAutoSavedRun,
@@ -101,10 +103,12 @@ import {
   levelUpMageState,
   performSummonPull,
   performSummonPullState,
+  recordRunQuestProgress,
   rollSingleSummon,
   salvageUnsettledRunIntoSave,
   selectMageState,
   selectPetState,
+  selectSmartMageShardRecipient,
   sweepChapterState,
   unlockMageWithShardsState,
   unlockOrUpgradePetState,
@@ -290,6 +294,7 @@ export {
   getMergeFodderPreview,
   getParagonUpgradeCost,
   getPetUpgradeCost,
+  getQuestTabBadgeFlags,
   getRelicAscendPreview,
   getRemainingShardsForFiveStars,
   getSummonBannerUnlockChapter,
@@ -323,9 +328,11 @@ export {
   performSummonPull,
   performSummonPullState,
   persistAutoSavedRun,
+  recordRunQuestProgress,
   rollChestGearTier,
   rollScaledDropTier,
   rollSingleSummon,
+  selectSmartMageShardRecipient,
   smartBatchMergeState,
   startReforgePreviewState,
   sweepChapterState,
@@ -336,6 +343,7 @@ export type {
   GearTargetLocation,
   PatrolRewardPreview,
   ProgressionMilestoneEntry,
+  QuestTabBadgeFlags,
   RelicAscendMode,
   RelicAscendPreview,
   SerializedBall,
@@ -344,35 +352,26 @@ export type {
   SummonBatchResult,
 };
 
-/** v7.2: quest + lifetime progress from a settled battle. */
-function recordRunQuestProgress(
-  save: PersistentSave,
-  outcome: 'victory' | 'defeat',
-  run: CombatRunState,
-): PersistentSave {
-  const day = getLocalDayKey();
-  let next = recordQuestProgress(save, 'monsters_killed', run.monstersKilled ?? 0, day);
-  if (outcome === 'victory') {
-    next = recordQuestProgress(next, 'battles_won', 1, day);
-    if (run.mode === 'campaign' || run.mode === 'daily_bounty') {
-      next = recordQuestProgress(next, 'bosses_defeated', 1, day);
-    }
-    if (run.mode === 'daily_bounty') next = recordQuestProgress(next, 'bounties', 1, day);
+let checkpointBootEpoch = 0;
+const settledOrSalvagedRuns = new WeakSet<CombatRunState>();
+
+function pickUnsettledRun(
+  activeRun: CombatRunState | null,
+  autoSavedRun: CombatRunState | null,
+  runInstanceId: number,
+  settledRunInstanceId: number | null,
+  includeAutoSaved = true,
+): CombatRunState | null {
+  const candidate =
+    activeRun && settledRunInstanceId !== runInstanceId
+      ? activeRun
+      : !activeRun && includeAutoSaved
+        ? autoSavedRun
+        : null;
+  if (!candidate || settledOrSalvagedRuns.has(candidate)) {
+    return null;
   }
-  if (run.mode === 'endless_tower') {
-    const start = Math.max(1, run.endlessStartFloor ?? 1);
-    const clearedFloors = Math.max(0, run.wave - (outcome === 'defeat' ? 1 : 0));
-    const cleared = Math.max(0, clearedFloors - (start - 1));
-    next = recordQuestProgress(next, 'endless_floors', cleared, day);
-    const endlessBossesDefeated = Math.max(
-      0,
-      Math.floor(clearedFloors / 5) - Math.floor((start - 1) / 5),
-    );
-    if (endlessBossesDefeated > 0) {
-      next = recordQuestProgress(next, 'bosses_defeated', endlessBossesDefeated, day);
-    }
-  }
-  return bumpLifetimeStat(next, 'relicsObtained', run.runRelics?.length ?? 0);
+  return candidate;
 }
 
 export function createStarterSave(): PersistentSave {
@@ -457,6 +456,7 @@ export interface GameStoreState {
     targetMageId: MageHeroId;
     gearDropped: GearItemData | null;
     costGems: number;
+    overflowEmbersGained?: number;
   };
 
   claimStarMilestone: (starsRequired: number) => {
@@ -663,6 +663,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const crystalsGranted = firstTimeSkip ? 2 : 0;
       const scrollsGranted = 0;
 
+      checkpointBootEpoch += 1;
+      bumpCheckpointHydrationEpoch();
       persistAutoSavedRun(null);
       soundDirector.setLobbyMusic();
 
@@ -713,26 +715,34 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     startBattle: (chapterId) => {
+      checkpointBootEpoch += 1;
+      bumpCheckpointHydrationEpoch();
       const { save, activeRun, autoSavedRun, runInstanceId, settledRunInstanceId } = get();
-      const unsettled =
-        activeRun && settledRunInstanceId !== runInstanceId
-          ? activeRun
-          : !activeRun
-            ? autoSavedRun
-            : null;
+      const unsettled = pickUnsettledRun(
+        activeRun,
+        autoSavedRun,
+        runInstanceId,
+        settledRunInstanceId,
+      );
+      if (unsettled) settledOrSalvagedRuns.add(unsettled);
       const salvagedSave = salvageUnsettledRunIntoSave(save, unsettled);
       const requested = chapterId ?? salvagedSave.selectedChapter;
       const playableChapter = Math.max(1, Math.min(requested, salvagedSave.unlockedChapter));
-      const nextSave: PersistentSave =
+      let nextSave: PersistentSave =
         playableChapter !== salvagedSave.selectedChapter
           ? { ...salvagedSave, selectedChapter: playableChapter }
           : salvagedSave;
+
+      const freshRun = createCombatRun(playableChapter, nextSave);
+      const initialDiscovered = collectDiscoveredIdsFromRun(nextSave, freshRun);
+      if (initialDiscovered.length > (nextSave.discoveredCodexIds?.length ?? 0)) {
+        nextSave = { ...nextSave, discoveredCodexIds: initialDiscovered };
+      }
       if (nextSave !== save) {
         persistSaveDualLayer(nextSave);
       }
       flushPendingSave();
 
-      const freshRun = createCombatRun(playableChapter, nextSave);
       soundDirector.unlock();
       playBattleMusicForRun(freshRun);
       persistAutoSavedRun(freshRun);
@@ -756,17 +766,16 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const { save, activeRun, autoSavedRun, runInstanceId, settledRunInstanceId } = get();
       // v7.1: progression gate enforced in the store, not only in the lobby UI
       if ((save.unlockedChapter ?? 1) < UNLOCK_CHAPTER.endlessTower) return;
-      const unsettled =
-        activeRun && settledRunInstanceId !== runInstanceId
-          ? activeRun
-          : !activeRun
-            ? autoSavedRun
-            : null;
-      const nextSave = salvageUnsettledRunIntoSave(save, unsettled);
-      if (nextSave !== save) {
-        persistSaveDualLayer(nextSave);
-      }
-      flushPendingSave();
+      checkpointBootEpoch += 1;
+      bumpCheckpointHydrationEpoch();
+      const unsettled = pickUnsettledRun(
+        activeRun,
+        autoSavedRun,
+        runInstanceId,
+        settledRunInstanceId,
+      );
+      if (unsettled) settledOrSalvagedRuns.add(unsettled);
+      let nextSave = salvageUnsettledRunIntoSave(save, unsettled);
 
       const freshRun = createCombatRun(0, nextSave, 'endless_tower');
       if (typeof startFloor === 'number' && startFloor > 1) {
@@ -775,6 +784,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           Math.min(Math.floor(startFloor), getEndlessSkipStartFloor(nextSave.endlessBestWave ?? 0)),
         );
       }
+      const initialDiscovered = collectDiscoveredIdsFromRun(nextSave, freshRun);
+      if (initialDiscovered.length > (nextSave.discoveredCodexIds?.length ?? 0)) {
+        nextSave = { ...nextSave, discoveredCodexIds: initialDiscovered };
+      }
+      if (nextSave !== save) {
+        persistSaveDualLayer(nextSave);
+      }
+      flushPendingSave();
+
       soundDirector.unlock();
       playBattleMusicForRun(freshRun);
       persistAutoSavedRun(freshRun);
@@ -828,11 +846,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       }
 
       // Only cash out a checkpoint when it will actually be replaced by the new battle.
-      const unsettled = activeRun
-        ? settledRunInstanceId === runInstanceId ? null : activeRun
-        : autoSavedRun;
+      checkpointBootEpoch += 1;
+      bumpCheckpointHydrationEpoch();
+      const unsettled = pickUnsettledRun(
+        activeRun,
+        autoSavedRun,
+        runInstanceId,
+        settledRunInstanceId,
+      );
+      if (unsettled) settledOrSalvagedRuns.add(unsettled);
       const salvagedSave = salvageUnsettledRunIntoSave(save, unsettled);
-      const nextSave: PersistentSave = {
+      let nextSave: PersistentSave = {
         ...salvagedSave,
         gems: salvagedSave.gems - costGems,
         dailyBountyState: {
@@ -842,15 +866,19 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         },
       };
 
-      persistSaveDualLayer(nextSave);
-      flushPendingSave();
-
       const todayBounty = getDailyBountyByDayKey(todayKey);
       const freshRun = createDailyBountyCombatRun(nextSave, {
         bountyId: todayBounty.id,
         bountyTier: tier,
         dayKey: todayKey,
       });
+      const initialDiscovered = collectDiscoveredIdsFromRun(nextSave, freshRun);
+      if (initialDiscovered.length > (nextSave.discoveredCodexIds?.length ?? 0)) {
+        nextSave = { ...nextSave, discoveredCodexIds: initialDiscovered };
+      }
+
+      persistSaveDualLayer(nextSave);
+      flushPendingSave();
 
       soundDirector.unlock();
       playBattleMusicForRun(freshRun);
@@ -900,12 +928,17 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         return;
       }
 
-      const unsettled = activeRun && settledRunInstanceId !== runInstanceId ? activeRun : null;
-      const nextSave = salvageUnsettledRunIntoSave(save, unsettled);
-      if (nextSave !== save) {
-        persistSaveDualLayer(nextSave);
-      }
-      flushPendingSave();
+      checkpointBootEpoch += 1;
+      bumpCheckpointHydrationEpoch();
+      const unsettled = pickUnsettledRun(
+        activeRun,
+        null,
+        runInstanceId,
+        settledRunInstanceId,
+        false,
+      );
+      if (unsettled) settledOrSalvagedRuns.add(unsettled);
+      let nextSave = salvageUnsettledRunIntoSave(save, unsettled);
 
       const isEndless = activeRun?.mode === 'endless_tower' || activeRun?.chapterId === 0;
       const targetChapter = activeRun ? activeRun.chapterId : nextSave.selectedChapter;
@@ -915,6 +948,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (isEndless && (activeRun?.endlessStartFloor ?? 1) > 1) {
         applyEndlessStartFloor(freshRun, activeRun!.endlessStartFloor!);
       }
+      const initialDiscovered = collectDiscoveredIdsFromRun(nextSave, freshRun);
+      if (initialDiscovered.length > (nextSave.discoveredCodexIds?.length ?? 0)) {
+        nextSave = { ...nextSave, discoveredCodexIds: initialDiscovered };
+      }
+      if (nextSave !== save) {
+        persistSaveDualLayer(nextSave);
+      }
+      flushPendingSave();
 
       soundDirector.unlock();
       playBattleMusicForRun(freshRun);
@@ -1011,6 +1052,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         return;
       }
       persistAutoSavedRun(run);
+      const { save } = get();
+      const nextDiscovered = collectDiscoveredIdsFromRun(save, run);
+      if (nextDiscovered.length > (save.discoveredCodexIds?.length ?? 0)) {
+        const nextSave: PersistentSave = { ...save, discoveredCodexIds: nextDiscovered };
+        persistSaveDualLayer(nextSave);
+        set({ save: nextSave, autoSavedRun: run, hasSavedRun: true });
+        return;
+      }
       set({ autoSavedRun: run, hasSavedRun: true });
     },
 
@@ -1026,11 +1075,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     settleBattleRun: (outcome, run) => {
-      const { runInstanceId, settledRunInstanceId, lastSettlement, save } = get();
-      if (settledRunInstanceId === runInstanceId && lastSettlement) {
+      const { runInstanceId, settledRunInstanceId, lastSettlement, save, activeRun } = get();
+      if ((settledRunInstanceId === runInstanceId || settledOrSalvagedRuns.has(run)) && lastSettlement) {
         return lastSettlement;
       }
 
+      settledOrSalvagedRuns.add(run);
+      if (activeRun) settledOrSalvagedRuns.add(activeRun);
+      checkpointBootEpoch += 1;
+      bumpCheckpointHydrationEpoch();
       persistAutoSavedRun(null);
       const settled = computeBattleSettlement(save, outcome, run);
       const summary = settled.summary;
@@ -1113,6 +1166,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           targetMageId: res.targetMageId,
           gearDropped: null,
           costGems: res.costGems,
+          overflowEmbersGained: 0,
         };
       }
       commitSave(withQuest(res.nextSave, 'sweeps', 1));
@@ -1123,6 +1177,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         targetMageId: res.targetMageId,
         gearDropped: res.gearDropped,
         costGems: res.costGems,
+        overflowEmbersGained: res.overflowEmbersGained,
       };
     },
 
@@ -1399,11 +1454,11 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     openCodex: (category, entryId = null) => {
-      const resolvedEntry = entryId && CODEX_ENTRY_MAP.get(entryId);
+      const resolvedEntry = entryId ? getCodexEntryById(entryId) : undefined;
       set({
         codexOpen: true,
         codexCategory: resolvedEntry ? resolvedEntry.category : (category ?? get().codexCategory),
-        codexSelectedEntryId: entryId,
+        codexSelectedEntryId: resolvedEntry ? resolvedEntry.id : entryId,
         quickInspectEntryId: null,
       });
     },
@@ -1413,9 +1468,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     setCodexSearchQuery: (query) => set({ codexSearchQuery: query }),
 
     openQuickInspect: (entryId) => {
-      if (!CODEX_ENTRY_MAP.has(entryId)) return;
-      get().discoverCodexEntries([entryId]);
-      set({ quickInspectEntryId: entryId });
+      const canonicalId = getCodexEntryById(entryId)?.id;
+      if (!canonicalId) return;
+      const { activeRun, save } = get();
+      const idsToDiscover = activeRun
+        ? [...collectDiscoveredIdsFromRun(save, activeRun), canonicalId]
+        : [canonicalId];
+      get().discoverCodexEntries(idsToDiscover);
+      set({ quickInspectEntryId: canonicalId });
     },
 
     closeQuickInspect: () => set({ quickInspectEntryId: null }),
@@ -1425,8 +1485,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       const curSet = new Set(save.discoveredCodexIds ?? []);
       let changed = false;
       for (const id of entryIds) {
-        if (CODEX_ENTRY_MAP.has(id) && !curSet.has(id)) {
-          curSet.add(id);
+        const canonicalId = getCodexEntryById(id)?.id;
+        if (canonicalId && !curSet.has(canonicalId)) {
+          curSet.add(canonicalId);
           changed = true;
         }
       }
@@ -1436,19 +1497,20 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     claimCodexReward: (entryId) => {
       const { save } = get();
-      const entry = CODEX_ENTRY_MAP.get(entryId);
+      const entry = getCodexEntryById(entryId);
       if (!entry || entry.category === 'guide') {
         return { ok: false, gems: 0 };
       }
+      const canonicalId = entry.id;
       const discovered = save.discoveredCodexIds ?? [];
       const claimed = save.claimedCodexIds ?? [];
-      if (!discovered.includes(entryId) || claimed.includes(entryId)) {
+      if (!discovered.includes(canonicalId) || claimed.includes(canonicalId)) {
         return { ok: false, gems: 0 };
       }
       commitSave({
         ...save,
         gems: save.gems + CODEX_DISCOVERY_GEM_REWARD,
-        claimedCodexIds: [...claimed, entryId],
+        claimedCodexIds: [...claimed, canonicalId],
       });
       return { ok: true, gems: CODEX_DISCOVERY_GEM_REWARD };
     },
@@ -1467,6 +1529,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     importSaveSnapshot: (nextSave) => {
+      checkpointBootEpoch += 1;
+      bumpCheckpointHydrationEpoch();
       // v7.1: keep the replaced save so the import can be undone from Settings
       writeBackupSave(PRE_IMPORT_BACKUP_KEY, get().save);
       persistAutoSavedRun(null);
@@ -1498,6 +1562,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     resetSaveToStarter: () => {
+      checkpointBootEpoch += 1;
+      bumpCheckpointHydrationEpoch();
       writeBackupSave(PRE_IMPORT_BACKUP_KEY, get().save);
       const freshSave = createDefaultStarterSave();
       persistAutoSavedRun(null);
@@ -1557,7 +1623,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       persistSaveDualLayer(nextSave);
       flushPendingSave();
       set({ save: nextSave, settingsOpen: false });
-      if (screen === 'battle') {
+      if (screen === 'home' || screen === 'battle') {
         get().startBattle(1);
       }
     },
@@ -1585,10 +1651,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     toggleMute: () => {
-      const { save } = get();
-      const nextMuted = !save.soundMuted;
+      const s = get();
+      const isAllMuted = Boolean(
+        (s.save.bgmMuted ?? s.save.soundMuted) && (s.save.sfxMuted ?? s.save.soundMuted),
+      );
+      const nextMuted = !isAllMuted;
       const nextSave: PersistentSave = {
-        ...save,
+        ...s.save,
         soundMuted: nextMuted,
         bgmMuted: nextMuted,
         sfxMuted: nextMuted,
@@ -1675,21 +1744,32 @@ export async function hydrateStoreFromNativePreferences(
   return true;
 }
 
+export async function hydrateBootCheckpointFromNativePreferences(
+  expectedEpoch: number = checkpointBootEpoch,
+): Promise<boolean> {
+  const restoredRun = await hydrateCheckpointFromNativePreferences(
+    () => checkpointBootEpoch === expectedEpoch,
+  );
+  if (
+    !restoredRun ||
+    checkpointBootEpoch !== expectedEpoch ||
+    useGameStore.getState().activeRun ||
+    useGameStore.getState().autoSavedRun
+  ) {
+    return false;
+  }
+  useGameStore.setState({
+    autoSavedRun: restoredRun,
+    hasSavedRun: true,
+  });
+  return true;
+}
+
 if (typeof window !== 'undefined') {
   const bootSaveRef = initialSave;
+  const bootCheckpointEpoch = checkpointBootEpoch;
   void hydrateStoreFromNativePreferences(bootSaveRef);
   if (!initialAutoSavedRun) {
-    void hydrateCheckpointFromNativePreferences().then((restoredRun) => {
-      if (
-        restoredRun &&
-        !useGameStore.getState().activeRun &&
-        !useGameStore.getState().autoSavedRun
-      ) {
-        useGameStore.setState({
-          autoSavedRun: restoredRun,
-          hasSavedRun: true,
-        });
-      }
-    });
+    void hydrateBootCheckpointFromNativePreferences(bootCheckpointEpoch);
   }
 }

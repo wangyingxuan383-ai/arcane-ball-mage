@@ -12,6 +12,7 @@ import {
   ALL_GEAR_SLOTS,
   countMergeableTriplets,
   getGearUpgradeCost,
+  isGearUpgradeUnlocked,
   useGameStore,
 } from '../store/useGameStore';
 import { NextIcon } from './GameIcons';
@@ -52,14 +53,16 @@ export const TutorialOverlay: React.FC = () => {
   const mergeCount = useMemo(() => countMergeableTriplets(save), [save]);
   const affordableSlot = useMemo(
     () =>
-      ALL_GEAR_SLOTS.find((slot) => {
-        const piece = save.equipped[slot];
-        if (!piece) return false;
-        return (
-          piece.level < GEAR_TIER_MAX_LEVEL[piece.tier] &&
-          save.gold >= getGearUpgradeCost(piece)
-        );
-      }) ?? null,
+      isGearUpgradeUnlocked(save)
+        ? (ALL_GEAR_SLOTS.find((slot) => {
+            const piece = save.equipped[slot];
+            if (!piece) return false;
+            return (
+              piece.level < GEAR_TIER_MAX_LEVEL[piece.tier] &&
+              save.gold >= getGearUpgradeCost(piece)
+            );
+          }) ?? null)
+        : null,
     [save],
   );
 

@@ -94,18 +94,32 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
     }, 2500);
   };
 
-  // Close on Android Hardware Back press (yields if QuickInspect is open above)
+  // Close on Android Hardware Back press or Escape key (yields if higher modal is open above)
   useEffect(() => {
-    const onBack = (ev: Event) => {
-      if (useGameStore.getState().quickInspectEntryId) {
-        return;
+    const canDismiss = (ev: Event) => {
+      if (ev.defaultPrevented) return false;
+      const st = useGameStore.getState();
+      if (st.quickInspectEntryId || st.settingsOpen || st.codexOpen) {
+        return false;
       }
+      return true;
+    };
+    const onBack = (ev: Event) => {
+      if (!canDismiss(ev)) return;
+      ev.preventDefault();
+      onClose();
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      if (!canDismiss(ev)) return;
       ev.preventDefault();
       onClose();
     };
     window.addEventListener('arcane-back-press', onBack);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('arcane-back-press', onBack);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, [onClose]);
 
@@ -182,6 +196,7 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
       showMapToast(`秘术宝石不足（需 ${SWEEP_GEM_COST} 宝石）`);
       return;
     }
+    const embersBefore = useGameStore.getState().save.astralEmbers ?? 0;
     const res = sweepChapter(chapterId);
     if (!res.ok) {
       soundDirector.playButtonDown();
@@ -193,11 +208,20 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
     soundDirector.playCoinZipper();
     soundDirector.playStarStamp(3);
     const mageName = MAGE_HERO_META[res.targetMageId]?.shortName ?? '法师';
+    const embersGained =
+      res.overflowEmbersGained ??
+      Math.max(0, (useGameStore.getState().save.astralEmbers ?? 0) - embersBefore);
+    const shardOrEmberText =
+      res.shardsGained === 0
+        ? `星辉余烬+${embersGained}`
+        : embersGained > 0
+          ? `${mageName}魂晶+${res.shardsGained} · 星辉余烬+${embersGained}`
+          : `${mageName}魂晶+${res.shardsGained}`;
     const gearText = res.gearDropped
       ? ` · ${TIER_META[res.gearDropped.tier].name}${getGearDisplayName(res.gearDropped)}`
       : '';
     showMapToast(
-      `⚡ 第${chapterId}章扫荡：+${res.goldGained}金币 · ${mageName}魂晶+${res.shardsGained}${gearText}`,
+      `⚡ 第${chapterId}章扫荡：+${res.goldGained}金币 · ${shardOrEmberText}${gearText}`,
     );
   };
 
@@ -301,13 +325,13 @@ export const ChapterMapModal: React.FC<ChapterMapModalProps> = ({ onClose }) => 
       className="safe-shell fixed inset-0 z-50 mx-auto flex h-full w-full max-w-[480px] flex-col gap-2 bg-[#070b19]/95 px-3 backdrop-blur-sm"
     >
       {/* Header Row: Title + Total Stars + >=48x48px Close Button */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="sc-emoji text-xl">🗺️</span>
-          <h2 className="sc-title-stroke whitespace-nowrap text-xl text-amber-200">
+      <div className="flex items-center justify-between gap-1.5 min-[360px]:gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 min-[360px]:gap-2">
+          <span className="sc-emoji shrink-0 text-lg min-[360px]:text-xl">🗺️</span>
+          <h2 className="sc-title-stroke min-w-0 truncate text-base text-amber-200 min-[360px]:text-lg">
             十界征途地图
           </h2>
-          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-[#161f3a] px-2.5 py-0.5 text-xs">
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#120c22] bg-[#161f3a] px-2 py-0.5 text-xs min-[360px]:px-2.5">
             <Star3DIcon size={16} lit={true} uid="map_hdr_star" />
             <span className="sc-pill-stroke text-amber-300">
               {totalStars}/{maxTotalStars}

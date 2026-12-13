@@ -188,7 +188,10 @@ export function BattleRetryButton({
           size="sm"
           variant="gold"
           className="flex-1"
-          onClick={() => onRetry(cost)}
+          onClick={() => {
+            setConfirming(false);
+            onRetry(cost);
+          }}
         >
           确认花费 {cost} 宝石
         </JuicyButton>
@@ -330,7 +333,7 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
     };
 
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key !== 'Escape') return;
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
       const st = useGameStore.getState();
       if (st.quickInspectEntryId || st.codexOpen || st.settingsOpen) return;
       if (isDeckDrawerOpen) {
@@ -412,6 +415,9 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
   }
 
   const isDailyBountyMode = activeRun.mode === 'daily_bounty';
+  const isAllAudioMuted = Boolean(
+    (save.bgmMuted ?? save.soundMuted) && (save.sfxMuted ?? save.soundMuted),
+  );
   const mageMeta = MAGE_HERO_META[activeMageId] ?? MAGE_HERO_META.arcane_apprentice;
   const runRelics = activeRun.runRelics ?? [];
   const activeSetEntries = ALL_GEAR_SET_IDS.filter((id) => activeSetCounts[id] >= 2);
@@ -635,7 +641,7 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
                     activeRelicGears.length === 0 &&
                     runRelics.length === 0 && (
                       <p className="mt-1.5 text-[11px] font-bold text-slate-400">
-                        击败精英/首领或造访第6/13波工坊可获取局内秘术遗物！
+                        击败精英/首领或造访局内秘术工坊可获取局内秘术遗物！
                       </p>
                     )}
                 </div>
@@ -835,8 +841,8 @@ export const BattlePauseAndDrawer: React.FC<BattlePauseAndDrawerProps> = ({
               onClick={onToggleMute}
               className="w-full"
             >
-              <span className="sc-emoji">{save.soundMuted ? '🔇' : '🔊'}</span>
-              <span>{save.soundMuted ? '音效：已关闭' : '音效：已开启'}</span>
+              <span className="sc-emoji">{isAllAudioMuted ? '🔇' : '🔊'}</span>
+              <span>{isAllAudioMuted ? '全部声音：已静音' : '全部声音：已开启'}</span>
             </JuicyButton>
 
             <JuicyButton

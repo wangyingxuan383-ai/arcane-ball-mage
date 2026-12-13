@@ -11,7 +11,7 @@ import {
   Sprite,
   Texture,
 } from 'pixi.js';
-import type { MageHeroId, MonsterKind, PetId } from '../core/contracts';
+import type { EliteAffixId, MageHeroId, MonsterKind, PetId } from '../core/contracts';
 import { MAGE_HERO_META } from '../core/mageArsenalCatalog';
 import {
   clamp,
@@ -119,6 +119,28 @@ export const PET_SPRITE_PATHS: Record<PetId, string> = {
   star_slime: '/assets/sprites/pet_star_slime.png',
 };
 
+const ALL_ELITE_AFFIX_ORDER: readonly EliteAffixId[] = [
+  'aegis_shield',
+  'berserk',
+  'split_brood',
+  'vampiric',
+  'iron_hide',
+  'warded',
+  'phalanx',
+  'mana_drain',
+];
+
+export const ELITE_AFFIX_PIP_COLORS: Record<EliteAffixId, { fill: number; stroke: number }> = {
+  aegis_shield: { fill: 0xfef08a, stroke: 0xb45309 },
+  berserk: { fill: 0xff453a, stroke: 0x7f1d1d },
+  split_brood: { fill: 0x34d399, stroke: 0x064e3b },
+  vampiric: { fill: 0xf43f5e, stroke: 0x881337 },
+  iron_hide: { fill: 0xcbd5e1, stroke: 0x334155 },
+  warded: { fill: 0x22d3ee, stroke: 0x155e75 },
+  phalanx: { fill: 0xfbbf24, stroke: 0x78350f },
+  mana_drain: { fill: 0xa855f7, stroke: 0x4c1d95 },
+};
+
 export interface GroundedPuppetOptions {
   texture: Texture;
   shadowLayer: RenderLayer;
@@ -147,6 +169,7 @@ export interface MonsterHudStatus {
   voidEvadeReady?: boolean;
   escapeTurnsLeft?: number;
   isElite?: boolean;
+  affixes?: readonly EliteAffixId[];
   divineShield?: boolean;
   berserkTriggered?: boolean;
   superconductTurns?: number;
@@ -255,6 +278,8 @@ export class GroundedPuppet {
   private voidEvadeReady = false;
   private escapeTurnsLeft = 0;
   private isElite = false;
+  private affixes: readonly EliteAffixId[] = [];
+  private affixMask = 0;
   private divineShield = false;
   private berserkTriggered = false;
   private superconductTurns = 0;
@@ -278,6 +303,7 @@ export class GroundedPuppet {
   private lastDrawnDivineShield: boolean | null = null;
   private lastDrawnLagStep = -1;
   private lastDrawnStyleFlags = -1;
+  private lastDrawnAffixMask = -1;
 
   // 法师专属法杖朝向与奥义满格/200%超载光环
   private heroAimAngle = -Math.PI * 0.5;
@@ -549,6 +575,15 @@ export class GroundedPuppet {
     this.voidEvadeReady = Boolean(status.voidEvadeReady);
     this.escapeTurnsLeft = status.escapeTurnsLeft ?? 0;
     this.isElite = Boolean(status.isElite);
+    this.affixes = status.affixes ?? [];
+    let nextAffixMask = 0;
+    for (let i = 0; i < this.affixes.length; i++) {
+      const idx = ALL_ELITE_AFFIX_ORDER.indexOf(this.affixes[i]!);
+      if (idx >= 0) {
+        nextAffixMask |= 1 << idx;
+      }
+    }
+    this.affixMask = nextAffixMask;
     this.divineShield = Boolean(status.divineShield);
     this.berserkTriggered = Boolean(status.berserkTriggered);
     this.superconductTurns = status.superconductTurns ?? 0;
@@ -563,7 +598,8 @@ export class GroundedPuppet {
     this.inDangerRow = status.inDangerRow;
 
     const showTreasureAura = this.escapeTurnsLeft > 0;
-    this.eliteUnderAuraGraphic.visible = this.isElite || this.phase2Triggered;
+    this.eliteUnderAuraGraphic.visible =
+      this.isElite || this.affixMask !== 0 || this.phase2Triggered;
     this.divineShieldGraphic.visible = this.divineShield;
     this.debuffSparkGraphic.visible =
       this.berserkTriggered ||
@@ -799,7 +835,7 @@ export class GroundedPuppet {
     if (this.traitAuraGraphic.visible) {
       this.updateTraitAuras();
     }
-    if (this.isElite || this.phase2Triggered) {
+    if (this.isElite || this.affixMask !== 0 || this.phase2Triggered) {
       this.updateEliteUnderAura();
     }
     if (this.divineShield) {
@@ -1212,13 +1248,17 @@ export class GroundedPuppet {
     });
 
     const spin = this.idleTimeSec * (this.phase2Triggered ? 3.4 : 2.4);
+    const primaryAffixColor =
+      !this.phase2Triggered && this.affixes.length > 0
+        ? ELITE_AFFIX_PIP_COLORS[this.affixes[0]!].fill
+        : 0xd8b4fe;
     for (let i = 0; i < 4; i++) {
       const ang = spin + (i * Math.PI) / 2;
       const sx = Math.cos(ang) * rx * 0.96;
       const sy = -2 + Math.sin(ang) * ry * 0.96;
-      const r = i % 2 === 0 ? 4.4 : 3.2;
+      const r = i % 2 === 0 ? 4.4 : 3.4;
       g.poly([sx, sy - r, sx + r * 0.75, sy, sx, sy + r, sx - r * 0.75, sy]).fill({
-        color: i % 2 === 0 ? 0xfef08a : this.phase2Triggered ? 0xfb7185 : 0xd8b4fe,
+        color: i % 2 === 0 ? 0xfef08a : this.phase2Triggered ? 0xfb7185 : primaryAffixColor,
         alpha: 0.96,
       });
     }
@@ -1474,7 +1514,8 @@ export class GroundedPuppet {
       this.lastDrawnStun === stunPhase &&
       this.lastDrawnDivineShield === this.divineShield &&
       this.lastDrawnLagStep === quantizedLag &&
-      this.lastDrawnStyleFlags === styleFlags
+      this.lastDrawnStyleFlags === styleFlags &&
+      this.lastDrawnAffixMask === this.affixMask
     ) {
       return;
     }
@@ -1486,6 +1527,7 @@ export class GroundedPuppet {
     this.lastDrawnDivineShield = this.divineShield;
     this.lastDrawnLagStep = quantizedLag;
     this.lastDrawnStyleFlags = styleFlags;
+    this.lastDrawnAffixMask = this.affixMask;
 
     const g = this.hpBarGraphic;
     g.clear();
@@ -1576,6 +1618,138 @@ export class GroundedPuppet {
         g.poly([pipX, pipY - 4, pipX + 4, pipY, pipX, pipY + 4, pipX - 4, pipY])
           .fill({ color: 0xfef08a })
           .stroke({ color: 0x78350f, width: 1.2 });
+      }
+    }
+
+    // 3. 精英皇冠与全 8 种精英词缀彩色微缩徽标 (Overhead Elite Crown & Affix Pips)
+    if (this.isElite || this.affixes.length > 0) {
+      this.drawOverheadEliteAffixPips(g, y0, h);
+    }
+  }
+
+  private drawOverheadEliteAffixPips(g: Graphics, barTopY: number, barH: number): void {
+    const showCrown = this.isElite;
+    const count = this.affixes.length;
+    const totalSlots = (showCrown ? 1 : 0) + count;
+    if (totalSlots <= 0) return;
+
+    const step = 11;
+    const startX = -((totalSlots - 1) * step) * 0.5;
+    const hasBreakBar = this.isBoss && this.breakMax > 0;
+    const hasEscapeBadge = !this.isBoss && this.escapeTurnsLeft >= 1 && this.escapeTurnsLeft <= 3;
+    const rowY = hasEscapeBadge
+      ? barTopY + barH + (hasBreakBar ? 16 : 8)
+      : barTopY - 8.5;
+
+    let slotIdx = 0;
+    if (showCrown) {
+      const cx = startX;
+      g.poly([
+        cx - 4.2, rowY + 2.6,
+        cx - 4.6, rowY - 2.2,
+        cx - 1.8, rowY - 0.2,
+        cx, rowY - 3.6,
+        cx + 1.8, rowY - 0.2,
+        cx + 4.6, rowY - 2.2,
+        cx + 4.2, rowY + 2.6,
+      ])
+        .fill({ color: 0xfacc15 })
+        .stroke({ color: 0x1c1206, width: 1.3, join: 'round' });
+      slotIdx += 1;
+    }
+
+    for (let i = 0; i < count; i++) {
+      const affix = this.affixes[i]!;
+      const palette = ELITE_AFFIX_PIP_COLORS[affix];
+      const px = startX + slotIdx * step;
+      slotIdx += 1;
+
+      const pipAlpha = affix === 'aegis_shield' && !this.divineShield ? 0.42 : 0.98;
+      g.circle(px, rowY, 4.9).fill({ color: 0x090714, alpha: 0.88 });
+
+      switch (affix) {
+        case 'iron_hide': {
+          // 🪨 玄铁硬甲：银灰六角重甲盾片
+          g.poly([
+            px, rowY - 3.9,
+            px + 3.5, rowY - 1.9,
+            px + 3.5, rowY + 1.9,
+            px, rowY + 3.9,
+            px - 3.5, rowY + 1.9,
+            px - 3.5, rowY - 1.9,
+          ])
+            .fill({ color: palette.fill, alpha: pipAlpha })
+            .stroke({ color: palette.stroke, width: 1.2, join: 'round' });
+          g.moveTo(px - 2.1, rowY - 1.5)
+            .lineTo(px, rowY - 2.7)
+            .lineTo(px + 2.1, rowY - 1.5)
+            .stroke({ color: 0xffffff, width: 1, alpha: 0.85 });
+          break;
+        }
+        case 'warded': {
+          // 🔰 元素结界：青蓝菱形免控结界核
+          g.poly([px, rowY - 4.1, px + 4.1, rowY, px, rowY + 4.1, px - 4.1, rowY])
+            .fill({ color: palette.fill, alpha: pipAlpha })
+            .stroke({ color: palette.stroke, width: 1.2 });
+          g.circle(px, rowY, 1.4).fill({ color: 0xe0f2fe, alpha: pipAlpha });
+          break;
+        }
+        case 'phalanx': {
+          // 🏛️ 统御方阵：黄金方阵骑士纹章盾
+          g.poly([
+            px - 3.4, rowY - 3.4,
+            px + 3.4, rowY - 3.4,
+            px + 3.2, rowY + 0.6,
+            px, rowY + 4.1,
+            px - 3.2, rowY + 0.6,
+          ])
+            .fill({ color: palette.fill, alpha: pipAlpha })
+            .stroke({ color: palette.stroke, width: 1.2, join: 'round' });
+          g.moveTo(px - 1.8, rowY - 0.6)
+            .lineTo(px, rowY - 2.0)
+            .lineTo(px + 1.8, rowY - 0.6)
+            .stroke({ color: 0xfef9c3, width: 1.1 });
+          break;
+        }
+        case 'mana_drain': {
+          // 🌀 噬魔触须：紫罗兰噬魔旋涡核
+          g.circle(px, rowY, 3.6)
+            .fill({ color: palette.fill, alpha: pipAlpha })
+            .stroke({ color: palette.stroke, width: 1.2 });
+          g.circle(px, rowY, 1.5).fill({ color: 0xf3e8ff, alpha: pipAlpha });
+          break;
+        }
+        case 'aegis_shield': {
+          // 🛡️ 秘法圣盾：圣金八角星钻
+          g.poly([px, rowY - 4.1, px + 3.6, rowY, px, rowY + 4.1, px - 3.6, rowY])
+            .fill({ color: palette.fill, alpha: pipAlpha })
+            .stroke({ color: palette.stroke, width: 1.2 });
+          break;
+        }
+        case 'berserk': {
+          // 🔥 血怒狂暴：赤焰尖牙三角
+          g.poly([px, rowY - 4.2, px + 3.7, rowY + 3.1, px, rowY + 1.7, px - 3.7, rowY + 3.1])
+            .fill({ color: palette.fill, alpha: pipAlpha })
+            .stroke({ color: palette.stroke, width: 1.1, join: 'round' });
+          break;
+        }
+        case 'split_brood': {
+          // ♻️ 魔胎分裂：翡翠双生胞核
+          g.circle(px - 1.5, rowY - 0.6, 2.2)
+            .fill({ color: palette.fill, alpha: pipAlpha })
+            .stroke({ color: palette.stroke, width: 1 });
+          g.circle(px + 1.6, rowY + 0.8, 2.2)
+            .fill({ color: 0xa7f3d0, alpha: pipAlpha })
+            .stroke({ color: palette.stroke, width: 1 });
+          break;
+        }
+        case 'vampiric': {
+          // 🩸 噬魂汲取：猩红血滴菱坠
+          g.poly([px, rowY - 4.0, px + 3.1, rowY + 0.6, px, rowY + 3.8, px - 3.1, rowY + 0.6])
+            .fill({ color: palette.fill, alpha: pipAlpha })
+            .stroke({ color: palette.stroke, width: 1.1, join: 'round' });
+          break;
+        }
       }
     }
   }

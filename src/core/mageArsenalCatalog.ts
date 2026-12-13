@@ -146,7 +146,7 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     starNodes: [
       '★1 霜雷亲和：自带冰球+闪电球，冰冻+15%·碎冰暴击+12%·反应伤+20%',
       '★2 碎冰暴击：命中冰冻或【超导碎甲】敌人时暴击率升至 +20%',
-      '★3 冰晶爆散：被冰冻敌人死亡时炸裂寒霜新星并回 8% 魔力',
+      '★3 冰晶爆散：被冰冻敌人死亡时炸裂寒霜新星并回 1% 魔力',
       '★4 凛冬弹匣：开局额外再携 +1 颗冰球，反应伤升至 +35%',
       '★5 绝零女皇：每回合第 6 颗发射弹珠升格为觉醒【极寒雷暴】',
     ],
@@ -328,21 +328,21 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     hpPerStar: 385,
     launchIntervalMs: 58,
     aimExtraBounces: 0,
-    starterBallsDesc: '开局自带 冰封球+闪电球',
+    starterBallsDesc: '开局自带 冰封球（★2+闪电球）',
     getStarterExtraBalls: (stars) =>
       stars >= 4 ? ['ice', 'lightning', 'ice'] : stars >= 2 ? ['ice', 'lightning'] : ['ice'],
     launchStyleTitle: '潮汐咏唱',
-    launchStyleDesc: '每波开局获得 8% 潮汐护盾；冰冻目标受到伤害提高，★5 击杀冰冻敌人回复生命',
+    launchStyleDesc: '每波获 8% 潮汐护盾，冰冻率+10%·反应伤+20%；★3对冰冻敌增伤+20%，★5第6球升格【极寒雷暴】且碎冰回血',
     ultName: '深渊潮涌',
     ultIcon: '🌊',
     ultNormalDesc: '掀起深渊巨浪（340%伤害）击退全体非首领魔物 1 行，并获得 15% 最大生命护盾',
     ultOverchargeDesc: '200%超载：伤害升至 480%，冻结全场 1 回合并获得 25% 护盾',
     starNodes: [
-      '★1 潮汐护佑：自带冰封球，每波开局获得 8% 最大生命护盾',
+      '★1 潮汐护佑：自带冰封球，每波获 8% 护盾，冰冻率+10%·反应伤+20%',
       '★2 双潮共鸣：开局再携闪电球，直通【极寒雷暴】觉醒',
       '★3 寒潮侵蚀：对冰冻中的敌人伤害 +20%',
-      '★4 潮汐满溢：开局再携 1 颗冰封球，护盾升至 12%',
-      '★5 生命之潮：击杀冰冻中的敌人回复 3% 最大生命',
+      '★4 潮汐满溢：开局再携 1 颗冰封球，护盾升至 12%·反应伤升至 +30%',
+      '★5 生命之潮：每回合第 6 球升格觉醒【极寒雷暴】，击杀冰冻敌人回 3% 生命',
     ],
     strongAgainstBosses: ['boss_minotaur', 'boss_pharaoh'],
   },
@@ -367,21 +367,21 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     hpPerStar: 372,
     launchIntervalMs: 60,
     aimExtraBounces: 0,
-    starterBallsDesc: '开局自带 穿透钻头+分裂球',
+    starterBallsDesc: '开局自带 穿透钻头（★2+分裂球）',
     getStarterExtraBalls: (stars) =>
       stars >= 4 ? ['drill', 'split', 'sniper'] : stars >= 2 ? ['drill', 'split'] : ['drill'],
     launchStyleTitle: '亡魂收割',
-    launchStyleDesc: '每次击杀额外 +1 奥义魔力；对半血以下敌人增伤，★5 击杀时射出亡魂飞弹',
+    launchStyleDesc: '击杀额外+1魔力，暴击率+10%·侧后背刺+20%；★3残血增伤且背刺+30%，★5第6球升格【弑神穿云】且击杀发亡魂飞弹回血',
     ultName: '亡灵狂潮',
     ultIcon: '💀',
     ultNormalDesc: '召唤亡灵狂潮（320%伤害），对生命低于 30% 的魔物伤害翻倍',
     ultOverchargeDesc: '200%超载：伤害升至 460%，并对首领额外造成 40% 韧性削减',
     starNodes: [
-      '★1 灵魂汲取：自带钻头球，每次击杀额外 +1 奥义魔力',
+      '★1 灵魂汲取：自带穿透钻头，击杀+1魔力，暴击率+10%·侧后背刺+20%',
       '★2 骨刺分裂：开局再携分裂球',
-      '★3 收割者：对生命低于 50% 的敌人伤害 +18%',
+      '★3 收割者：对半血以下敌人伤害 +18%，侧后背刺增伤升至 +30%',
       '★4 亡者之眼：开局再携追踪狙击球，直通【弑神穿云】觉醒',
-      '★5 亡魂飞弹：每次击杀向随机敌人射出 25% 攻击力的亡魂飞弹',
+      '★5 亡魂飞弹：每回合第 6 球升格觉醒【弑神穿云】，击杀射出 85% 亡魂飞弹并回 2% 生命',
     ],
     strongAgainstBosses: ['boss_golem', 'boss_dragon'],
   },
@@ -410,15 +410,15 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     getStarterExtraBalls: (stars) =>
       stars >= 4 ? ['lightning', 'lightning', 'laser_h'] : stars >= 2 ? ['lightning', 'lightning'] : ['lightning'],
     launchStyleTitle: '图腾共鸣',
-    launchStyleDesc: '每波开局获得 6% 护盾；对麻痹或超导敌人增伤，★5 奥义额外回复生命',
+    launchStyleDesc: '每波获 6% 护盾；雷电命中施加 2 回合麻痹(-20%敌攻)，反应伤+20%；★3麻痹/超导增伤+15%且反应伤+30%',
     ultName: '雷霆图腾',
     ultIcon: '🗿',
     ultNormalDesc: '立起雷霆图腾（290%伤害），麻痹全体魔物 2 回合',
     ultOverchargeDesc: '200%超载：伤害升至 420%，并为全场施加 2 回合超导碎甲',
     starNodes: [
-      '★1 图腾守护：自带闪电球，每波开局获得 6% 护盾',
+      '★1 图腾守护：自带闪电球，每波6%护盾；雷电命中施加2回合麻痹(-20%敌攻)，反应伤+20%',
       '★2 双雷图腾：开局再携 1 颗闪电球',
-      '★3 静电灼烧：对麻痹或超导中的敌人伤害 +15%',
+      '★3 静电灼烧：对麻痹或超导敌人伤害 +15%，元素反应伤害升至 +30%',
       '★4 雷光横扫：开局再携横向激光，直通【磁轨脉冲】觉醒',
       '★5 生命图腾：释放奥义时回复 15% 最大生命',
     ],
@@ -449,17 +449,17 @@ export const MAGE_HERO_META: Record<MageHeroId, MageHeroMetaDef> = {
     getStarterExtraBalls: (stars) =>
       stars >= 4 ? ['ice', 'ice', 'fire'] : stars >= 2 ? ['ice', 'ice'] : ['ice'],
     launchStyleTitle: '霜咒低语',
-    launchStyleDesc: '冰冻概率提升；★5 对冰冻敌人增伤',
+    launchStyleDesc: '每波获 6% 护盾，冰冻率+8%·反应伤+20%；★3冰冻亡语65%冰棺溅射，★5偶数回合第6球升格【霜火融爆】且对冰冻敌+20%伤',
     ultName: '霜咒冰棺',
     ultIcon: '🧊',
     ultNormalDesc: '降下霜咒冰棺（280%伤害），冻结全体非首领魔物 2 回合',
     ultOverchargeDesc: '200%超载：伤害升至 400%，连首领一起冻结 2 回合',
     starNodes: [
-      '★1 冰咒：自带冰封球，冰冻概率 +8%',
+      '★1 冰咒：自带冰封球，每波获 6% 护盾，冰冻率+8%·反应伤+20%',
       '★2 双重冰咒：开局再携 1 颗冰封球',
-      '★3 深寒：冰冻概率再 +6%',
-      '★4 霜火交织：开局再携火球，直通【霜火融爆】觉醒',
-      '★5 冰棺碎裂：对冰冻中的敌人伤害 +20%',
+      '★3 深寒冰棺：冰冻率再+6%，被冰冻敌人死亡炸裂 65% 冰棺范围溅射',
+      '★4 霜火交织：开局再携火球，反应伤升至 +30%，直通【霜火融爆】',
+      '★5 冰棺碎裂：偶数回合第 6 球升格觉醒【霜火融爆】，对冰冻敌人伤害 +20%',
     ],
     strongAgainstBosses: ['boss_minotaur', 'boss_pharaoh'],
   },
@@ -1101,7 +1101,7 @@ export const PET_EVOLUTION_META: Record<
     stagePerks: [
       'Lv.1 初生：每2回合落雷精准狙击后排射手/奶妈',
       'Lv.5 觉醒：落雷弹跳 +1 目标并施加超导碎甲',
-      'Lv.10 圣兽：每次施法额外为法师回复 +15% 奥义魔力',
+      'Lv.10 圣兽：每次施法额外为法师回复 +6% 奥义魔力',
     ],
   },
   gold_slime: {
@@ -1222,7 +1222,11 @@ const ARCHMAGE_DAILY_UP_ROTATION: readonly {
     mages: ['void_chronomancer', 'shadow_trickster', 'storm_warder'],
     label: '今日 UP：星界露娜(★5) · 夜刃/瓦伦(★4)',
   },
-  // v7.2 新法师轮换（未达解锁章节前自动从已开放法师池抽取）
+  // v7.2 新法师轮换（第12章开放乌鲁/薇拉 UP，第20章起再开放妮芙/莫尔 UP）
+  {
+    mages: ['frost_archmage', 'totem_shaman', 'frost_witch_mage'],
+    label: '今日 UP：凛冬瑟琳(★5) · 乌鲁/薇拉(★4)',
+  },
   {
     mages: ['tide_siren', 'totem_shaman'],
     label: '今日 UP：潮汐妮芙(★5) · 雷霆乌鲁(★4)',
@@ -1298,9 +1302,9 @@ const PET_DAILY_UP_ROTATION: readonly {
   { pets: ['thunder_owl'], mages: ['void_chronomancer', 'storm_warder'], label: '今日 UP：苍穹雷帝枭 · 雷鸣契约', unlockChapter: 12 },
   { pets: ['gold_slime'], mages: ['frost_archmage', 'shadow_trickster'], label: '今日 UP：黄金丰饶神灵 · 丰饶契约', unlockChapter: 16 },
   // v7.2
-  { pets: ['stone_gargoyle'], mages: ['totem_shaman', 'storm_warder'], label: '今日 UP：不朽石像守卫 · 磐石契约', unlockChapter: 14 },
-  { pets: ['ember_bat'], mages: ['frost_witch_mage', 'ember_pyromancer'], label: '今日 UP：炎翼血蝠王 · 炎翼契约', unlockChapter: 18 },
-  { pets: ['star_slime'], mages: ['tide_siren', 'bone_necromancer'], label: '今日 UP：星渊史莱姆 · 星渊契约', unlockChapter: 24 },
+  { pets: ['stone_gargoyle'], mages: ['void_chronomancer', 'totem_shaman'], label: '今日 UP：不朽石像守卫 · 磐石契约', unlockChapter: 14 },
+  { pets: ['ember_bat'], mages: ['ember_pyromancer', 'frost_witch_mage'], label: '今日 UP：炎翼血蝠王 · 炎翼契约', unlockChapter: 18 },
+  { pets: ['star_slime'], mages: ['tide_siren', 'frost_witch_mage'], label: '今日 UP：星渊史莱姆 · 星渊契约', unlockChapter: 24 },
 ];
 
 export function getDayIndexFromKey(dayKey: string): number {
@@ -1332,18 +1336,27 @@ export function getDailySummonBanner(
 
   const eligibleArchmages =
     typeof unlockedChapter === 'number'
-      ? ARCHMAGE_DAILY_UP_ROTATION.filter(
-          (entry) => (MAGE_HERO_META[entry.mages[0]!]?.unlockChapter ?? 0) <= unlockedChapter,
+      ? ARCHMAGE_DAILY_UP_ROTATION.filter((entry) =>
+          entry.mages.every((m) => (MAGE_HERO_META[m]?.unlockChapter ?? 0) <= unlockedChapter),
         )
       : ARCHMAGE_DAILY_UP_ROTATION;
   const archmagePool =
-    eligibleArchmages.length > 0 ? eligibleArchmages : ARCHMAGE_DAILY_UP_ROTATION;
+    eligibleArchmages.length > 0 ? eligibleArchmages : [ARCHMAGE_DAILY_UP_ROTATION[0]!];
 
   const eligiblePets =
     typeof unlockedChapter === 'number'
-      ? PET_DAILY_UP_ROTATION.filter((entry) => entry.unlockChapter <= unlockedChapter)
+      ? PET_DAILY_UP_ROTATION.filter(
+          (entry) =>
+            entry.unlockChapter <= unlockedChapter &&
+            entry.mages.every((m) => (MAGE_HERO_META[m]?.unlockChapter ?? 0) <= unlockedChapter),
+        )
       : PET_DAILY_UP_ROTATION;
-  const petPool = eligiblePets.length > 0 ? eligiblePets : PET_DAILY_UP_ROTATION;
+  const petPool =
+    eligiblePets.length > 0
+      ? eligiblePets
+      : typeof unlockedChapter === 'number'
+        ? [PET_DAILY_UP_ROTATION[0]!]
+        : PET_DAILY_UP_ROTATION;
 
   if (base.id === 'banner_archmages') {
     const rot = archmagePool[positiveMod(dayIdx, archmagePool.length)]!;
@@ -1846,7 +1859,7 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'forge_random_relic',
         title: '锻造秘术遗物',
         costChip: '稳健锻造',
-        rewardChip: '随机得1件秘术遗物',
+        rewardChip: '秘宝三选一(满转攻+18%)',
         icon: '🏺',
         variant: 'gold',
       },
@@ -1861,7 +1874,7 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'pact_mythic_relic',
         title: '鲜血秘宝契约',
         costChip: '扣18%当前血',
-        rewardChip: '神话遗物·伤+18%',
+        rewardChip: '传说秘宝三选一·攻+18%',
         icon: '🩸',
         variant: 'crimson',
       },
@@ -2055,7 +2068,7 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'cap_lightning_charge',
         title: '引雷入匣充能',
         costChip: '导流线圈',
-        rewardChip: '得闪电球·充能+50%',
+        rewardChip: '得闪电球·即充50%魔力',
         icon: '⚡',
         variant: 'purple',
       },
@@ -2171,7 +2184,7 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'hoard_gold_relic',
         title: '开启古龙秘匣',
         costChip: '搜刮秘宝',
-        rewardChip: '丰厚金币+随机遗物',
+        rewardChip: '丰厚金币+秘宝三选一',
         icon: '💰',
         variant: 'gold',
       },
@@ -2296,7 +2309,7 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'vault_blood',
         title: '血契宝石',
         costChip: '获得诅咒秘宝【血契魔典】',
-        rewardChip: '结算宝石 +25~75',
+        rewardChip: '结算宝石+25~75(满转半额+攻)',
         icon: '🩸',
         variant: 'crimson',
       },
@@ -2304,7 +2317,7 @@ export const ARCANE_WORKSHOP_EVENTS: readonly Omit<PendingArcaneEvent, 'wave'>[]
         id: 'vault_hunger',
         title: '饥渴宝石',
         costChip: '获得诅咒秘宝【饥渴魔刃】',
-        rewardChip: '结算宝石 +25~75',
+        rewardChip: '结算宝石+25~75(满转半额+攻)',
         icon: '🗡️',
         variant: 'crimson',
       },

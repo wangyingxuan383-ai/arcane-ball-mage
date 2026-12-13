@@ -1,13 +1,16 @@
 import { Preferences } from '@capacitor/preferences';
 import { ALL_PET_IDS, getChapterById } from '../core/catalog';
+import { ALL_BALL_KINDS } from '../core/codexCatalog';
 import { snapshotTurnCounters } from '../core/engine/engineTypesAndState';
 import { TOTAL_CAMPAIGN_CHAPTERS } from '../core/contracts';
 import type {
+  BallKind,
   BattleMode,
   CombatRunState,
   DailyBountyBossId,
   DailyBountyTier,
   DamageSourceKey,
+  GearExtras,
   GearSetId,
   MageHeroId,
   MonsterEntity,
@@ -89,6 +92,14 @@ const VALID_DAILY_BOUNTY_IDS: readonly DailyBountyBossId[] = [
 ];
 
 const VALID_DAILY_BOUNTY_TIERS: readonly DailyBountyTier[] = [1, 2, 3, 4];
+const VALID_BALL_KINDS_SET: ReadonlySet<BallKind> = new Set<BallKind>(ALL_BALL_KINDS);
+
+let checkpointHydrationEpoch = 0;
+
+export function bumpCheckpointHydrationEpoch(): number {
+  checkpointHydrationEpoch += 1;
+  return checkpointHydrationEpoch;
+}
 
 export interface SerializedBall extends Omit<SimBall, 'piercedIds'> {
   piercedIds: string[];
@@ -211,6 +222,12 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
               ? Math.floor(b.prismHits)
               : undefined,
           topReboundPrimed: b.topReboundPrimed ? true : undefined,
+          daggerPierceLeft:
+            typeof b.daggerPierceLeft === 'number' &&
+            Number.isFinite(b.daggerPierceLeft) &&
+            b.daggerPierceLeft > 0
+              ? Math.floor(b.daggerPierceLeft)
+              : undefined,
           isRelicDragonShot: b.isRelicDragonShot ? true : undefined,
           thunderBracerUsed: b.thunderBracerUsed ? true : undefined,
           hasPropCrit: b.hasPropCrit ? true : undefined,
@@ -246,7 +263,7 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
     const rawSetCounts = parsed.activeSetCounts as Partial<Record<GearSetId, unknown>> | undefined;
     const readSetCount = (k: GearSetId) =>
       typeof rawSetCounts?.[k] === 'number' && Number.isFinite(rawSetCounts[k])
-        ? (rawSetCounts[k] as number)
+        ? Math.max(0, Math.floor(rawSetCounts[k] as number))
         : 0;
     const activeSetCounts: Record<GearSetId, number> = {
       frost_soul: readSetCount('frost_soul'),
@@ -334,6 +351,61 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
           ? 1
           : 0;
 
+    const heroMaxHp =
+      typeof parsed.heroMaxHp === 'number' &&
+      Number.isFinite(parsed.heroMaxHp) &&
+      parsed.heroMaxHp > 0
+        ? parsed.heroMaxHp
+        : parsed.heroHp;
+
+    const baseHeroMaxHp =
+      typeof parsed.baseHeroMaxHp === 'number' &&
+      Number.isFinite(parsed.baseHeroMaxHp) &&
+      parsed.baseHeroMaxHp > 0
+        ? parsed.baseHeroMaxHp
+        : heroMaxHp;
+
+    const rawGearExtras =
+      parsed.gearExtras &&
+      typeof parsed.gearExtras === 'object' &&
+      !Array.isArray(parsed.gearExtras)
+        ? (parsed.gearExtras as Partial<Record<keyof GearExtras, unknown>>)
+        : null;
+    const floorThunder = activeSetCounts.storm_herald >= 2 ? 0.15 : 0;
+    const floorPierce = activeSetCounts.bone_reaper >= 2 ? 0.15 : 0;
+    const floorPet =
+      (activeSetCounts.beast_bond >= 2 ? 0.25 : 0) +
+      (activeSetCounts.beast_bond >= 4 ? 0.5 : 0) +
+      (activeRelicGearIds.includes('relic_ring_beastlord') ? 0.6 : 0);
+    const gearExtras: GearExtras = {
+      fire: finiteNonNeg(rawGearExtras?.fire),
+      frost: finiteNonNeg(rawGearExtras?.frost),
+      thunder: Math.max(floorThunder, finiteNonNeg(rawGearExtras?.thunder)),
+      pierce: Math.max(floorPierce, finiteNonNeg(rawGearExtras?.pierce)),
+      pet: Math.max(floorPet, finiteNonNeg(rawGearExtras?.pet)),
+      killHeal: Math.min(0.012, finiteNonNeg(rawGearExtras?.killHeal)),
+    };
+
+    const ballTiers: Partial<Record<BallKind, number>> = {};
+    if (
+      parsed.ballTiers &&
+      typeof parsed.ballTiers === 'object' &&
+      !Array.isArray(parsed.ballTiers)
+    ) {
+      const proto = Object.getPrototypeOf(parsed.ballTiers);
+      if (proto === Object.prototype || proto === null) {
+        for (const [k, v] of Object.entries(parsed.ballTiers as Record<string, unknown>)) {
+          if (
+            VALID_BALL_KINDS_SET.has(k as BallKind) &&
+            typeof v === 'number' &&
+            Number.isFinite(v)
+          ) {
+            ballTiers[k as BallKind] = Math.max(1, Math.min(3, Math.floor(v)));
+          }
+        }
+      }
+    }
+
     return {
       ...(parsed as SerializedRunState),
       // v7.1: defaults for fields a partial / older checkpoint may lack (engine reads them directly)
@@ -347,11 +419,13 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
       turnsPlayed: finiteNonNeg(parsed.turnsPlayed),
       monstersKilled: finiteNonNeg(parsed.monstersKilled),
       ownedSkills:
-        parsed.ownedSkills && typeof parsed.ownedSkills === 'object' ? parsed.ownedSkills : {},
-      heroMaxHp:
-        typeof parsed.heroMaxHp === 'number' && parsed.heroMaxHp > 0
-          ? parsed.heroMaxHp
-          : parsed.heroHp,
+        parsed.ownedSkills &&
+        typeof parsed.ownedSkills === 'object' &&
+        !Array.isArray(parsed.ownedSkills)
+          ? parsed.ownedSkills
+          : {},
+      heroMaxHp,
+      baseHeroMaxHp,
       mode: resolvedMode,
       dailyBountyId,
       dailyBountyTier,
@@ -379,13 +453,33 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
         typeof parsed.gearCritDmgBonus === 'number' && Number.isFinite(parsed.gearCritDmgBonus)
           ? parsed.gearCritDmgBonus
           : 0,
+      gearExtras,
       extraWaveTacticalSteps:
         typeof parsed.extraWaveTacticalSteps === 'number' &&
         Number.isFinite(parsed.extraWaveTacticalSteps)
           ? Math.max(0, Math.floor(parsed.extraWaveTacticalSteps))
+          : (activeRelicGearIds.includes('relic_boots_windwalker') ? 1 : 0) +
+            (activeRelicGearIds.includes('relic_boots_tide') ? 1 : 0),
+      ballTiers,
+      secondWindUsed: Boolean(parsed.secondWindUsed),
+      startingBallDeckSize:
+        typeof parsed.startingBallDeckSize === 'number' &&
+        Number.isFinite(parsed.startingBallDeckSize) &&
+        parsed.startingBallDeckSize >= 1
+          ? Math.floor(parsed.startingBallDeckSize)
+          : parsed.ballDeck.length,
+      volleyBounceMana:
+        typeof parsed.volleyBounceMana === 'number' &&
+        Number.isFinite(parsed.volleyBounceMana) &&
+        parsed.volleyBounceMana >= 0
+          ? Math.floor(parsed.volleyBounceMana)
           : 0,
-      ballTiers:
-        parsed.ballTiers && typeof parsed.ballTiers === 'object' ? { ...parsed.ballTiers } : {},
+      waveKillChargeCount:
+        typeof parsed.waveKillChargeCount === 'number' &&
+        Number.isFinite(parsed.waveKillChargeCount) &&
+        parsed.waveKillChargeCount >= 0
+          ? Math.floor(parsed.waveKillChargeCount)
+          : 0,
       verdantThornTurn: Boolean(parsed.verdantThornTurn),
       chronoFreeStepUsedWave:
         typeof parsed.chronoFreeStepUsedWave === 'number' &&
@@ -416,7 +510,17 @@ export function parseAutoSavedRunJson(raw: string): CombatRunState | null {
       robeWaveHealRatio:
         typeof parsed.robeWaveHealRatio === 'number' ? parsed.robeWaveHealRatio : 0,
       goldDropMultiplier:
-        typeof parsed.goldDropMultiplier === 'number' ? parsed.goldDropMultiplier : 1,
+        typeof parsed.goldDropMultiplier === 'number' &&
+        Number.isFinite(parsed.goldDropMultiplier) &&
+        parsed.goldDropMultiplier > 0
+          ? parsed.goldDropMultiplier
+          : Number(
+              (
+                1 +
+                (activeSetCounts.fortune_seeker >= 2 ? 0.2 : 0) +
+                (activeRelicGearIds.includes('relic_crown_fortune') ? 0.35 : 0)
+              ).toFixed(4),
+            ),
       chilledBallPenalty:
         typeof parsed.chilledBallPenalty === 'number' ? parsed.chilledBallPenalty : 0,
       activeMageId: resolvedMageId,
@@ -602,6 +706,7 @@ function writeNativeCheckpointMirror(serialized: string): void {
 }
 
 export function persistAutoSavedRun(run: CombatRunState | null): void {
+  bumpCheckpointHydrationEpoch();
   const ls = getSafeLocalStorage();
   const isTerminalOrDead =
     !run ||
@@ -682,6 +787,12 @@ export function persistAutoSavedRun(run: CombatRunState | null): void {
             ? b.homingRedirects
             : undefined,
         prismHits: typeof b.prismHits === 'number' && b.prismHits > 0 ? b.prismHits : undefined,
+        daggerPierceLeft:
+          typeof b.daggerPierceLeft === 'number' &&
+          Number.isFinite(b.daggerPierceLeft) &&
+          b.daggerPierceLeft > 0
+            ? Math.floor(b.daggerPierceLeft)
+            : undefined,
         tempFrostEnchant: b.tempFrostEnchant ? true : undefined,
         tempFireEnchant: b.tempFireEnchant ? true : undefined,
         gravityRedirected: b.gravityRedirected ? true : undefined,
@@ -702,7 +813,10 @@ export function persistAutoSavedRun(run: CombatRunState | null): void {
   }
 }
 
-export async function hydrateCheckpointFromNativePreferences(): Promise<CombatRunState | null> {
+export async function hydrateCheckpointFromNativePreferences(
+  shouldApply: () => boolean = () => true,
+): Promise<CombatRunState | null> {
+  const startEpoch = checkpointHydrationEpoch;
   const ls = getSafeLocalStorage();
   let preAwaitLocal: string | null = null;
   if (ls) {
@@ -723,7 +837,7 @@ export async function hydrateCheckpointFromNativePreferences(): Promise<CombatRu
       return null;
     }
     const { value } = await Preferences.get({ key: AUTOSAVE_RUN_KEY });
-    if (!value) {
+    if (!value || checkpointHydrationEpoch !== startEpoch || !shouldApply()) {
       return null;
     }
 

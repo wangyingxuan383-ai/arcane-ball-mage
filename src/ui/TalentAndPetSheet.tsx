@@ -174,7 +174,7 @@ export const TalentAndPetSheet: React.FC = () => {
         soundDirector.playButtonDown();
         showToast(
           'gem',
-          `秘术宝石不足：通关第${meta.unlockChapter}章免费领，或点亮百科领宝石`,
+          `秘术宝石不足：通关第${Math.max(1, meta.unlockChapter - 1)}章免费领，或点亮百科领宝石`,
         );
         return;
       }
@@ -396,7 +396,7 @@ export const TalentAndPetSheet: React.FC = () => {
       {lackToast && (
         <div
           key={lackToast.id}
-          className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)_+_54px)] z-50 flex justify-center"
+          className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)_+_54px)] z-[90] flex justify-center"
         >
           <div
             data-testid="resource-lack-toast"
@@ -465,7 +465,7 @@ export const TalentAndPetSheet: React.FC = () => {
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-2 gap-1 min-[360px]:gap-1.5">
           {ALL_PET_IDS.map((petId) => {
             const meta = PET_META[petId];
             const evoMeta = PET_EVOLUTION_META[petId];
@@ -726,7 +726,7 @@ export const TalentAndPetSheet: React.FC = () => {
         </div>
 
         {/* 3 Vertical Connected Arcane Branch Columns */}
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-3 gap-1 min-[360px]:gap-1.5">
           {TALENT_BRANCH_META.map((branch) => {
             const theme = BRANCH_THEME_STYLES[branch.id];
             const branchLv = getBranchTotalLevels(save, branch.nodeIds);
@@ -747,13 +747,13 @@ export const TalentAndPetSheet: React.FC = () => {
               >
                 {/* Branch Column Header */}
                 <div
-                  className={`mb-1 flex w-full items-center justify-between gap-0.5 whitespace-nowrap rounded-xl border px-1.5 py-1 ${theme.headerClass}`}
+                  className={`mb-1 flex w-full items-center justify-between gap-0.5 whitespace-nowrap rounded-xl border px-1 py-1 min-[360px]:px-1.5 ${theme.headerClass}`}
                 >
-                  <span className="inline-flex items-center gap-0.5 text-[10.5px] leading-none">
-                    <span className="sc-emoji text-[10.5px]">{branch.icon}</span>
-                    <span className="sc-pill-stroke">{BRANCH_SHORT_TITLE[branch.id]}</span>
+                  <span className="inline-flex min-w-0 items-center gap-0.5 text-[9px] leading-none min-[360px]:text-[10.5px]">
+                    <span className="sc-emoji shrink-0 text-[9px] min-[360px]:text-[10.5px]">{branch.icon}</span>
+                    <span className="sc-pill-stroke truncate">{BRANCH_SHORT_TITLE[branch.id]}</span>
                   </span>
-                  <span className="sc-pill-stroke rounded bg-black/45 px-1 py-0.5 text-[8.5px] leading-none text-white">
+                  <span className="sc-pill-stroke shrink-0 rounded bg-black/45 px-1 py-0.5 text-[8px] leading-none text-white min-[360px]:text-[8.5px]">
                     Lv.{branchLv}
                   </span>
                 </div>
@@ -880,7 +880,7 @@ export const TalentAndPetSheet: React.FC = () => {
                 {/* Ultimate Branch Keystone Card */}
                 <div
                   data-testid={`keystone-card-${branch.keystoneId}`}
-                  className={`relative flex w-full flex-col justify-between gap-1 rounded-2xl border-2 bg-gradient-to-b p-1.5 transition-transform duration-200 ${
+                  className={`relative flex w-full flex-col justify-between gap-1 rounded-2xl border-2 bg-gradient-to-b p-1 transition-transform duration-200 min-[360px]:p-1.5 ${
                     isKeystoneUnlocked
                       ? theme.keystoneActiveClass
                       : canUnlockKeystone
@@ -949,14 +949,14 @@ export const TalentAndPetSheet: React.FC = () => {
                       type="button"
                       data-testid={`btn-unlock-keystone-${branch.keystoneId}`}
                       onClick={() => handleUnlockKeystone(branch.keystoneId)}
-                      className={`relative flex min-h-[44px] min-w-[44px] w-full cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border-2 border-[#100c20] px-1.5 py-1 text-[10px] shadow-[0_2px_0_#090d1a] transition-transform active:scale-95 ${
+                      className={`relative flex min-h-[44px] min-w-[44px] w-full cursor-pointer items-center justify-center gap-0.5 whitespace-nowrap rounded-xl border-2 border-[#100c20] px-0.5 py-1 text-[9px] shadow-[0_2px_0_#090d1a] transition-transform active:scale-95 min-[360px]:px-1.5 min-[360px]:text-[10px] ${
                         canUnlockKeystone
                           ? 'bg-gradient-to-b from-[#c084fc] via-[#9333ea] to-[#6b21a8] ring-1 ring-[#ffe066]'
                           : 'bg-gradient-to-b from-[#475569] to-[#293446] opacity-85'
                       }`}
                     >
                       {!keystonesUnlocked ? (
-                        <span className="sc-pill-stroke text-slate-200">🔒 第10章开启</span>
+                        <span className="sc-pill-stroke text-[9px] text-slate-200">🔒 第10章开启</span>
                       ) : (
                         <>
                           <CrystalIcon size={11} />

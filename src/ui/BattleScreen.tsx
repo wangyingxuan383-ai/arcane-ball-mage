@@ -223,8 +223,10 @@ export const BattleScreen: React.FC = () => {
         .sort()
         .join(',')
     : '';
+  const blockingChoiceActive = activeRun ? hasBlockingChoice(activeRun) : false;
   useEffect(() => {
     if (!activeRun || activeRun.phase !== 'aiming' || !alivePropKindsKey) return;
+    if (hasBlockingChoice(activeRun)) return;
     const seen = new Set<BoardPropKind>(save.seenBattleProps ?? []);
     const kinds = alivePropKindsKey.split(',') as BoardPropKind[];
     const unseen = kinds.find((k) => Boolean(k) && !seen.has(k));
@@ -248,7 +250,7 @@ export const BattleScreen: React.FC = () => {
     firstPropTimerRef.current = window.setTimeout(() => {
       setFirstPropBanner(null);
     }, 4500);
-  }, [activeRun?.phase, alivePropKindsKey, markBattlePropSeen, save.seenBattleProps]);
+  }, [activeRun?.phase, alivePropKindsKey, blockingChoiceActive, markBattlePropSeen, save.seenBattleProps]);
 
   const showHugeWaveRibbon = (
     wave: number,
@@ -696,9 +698,7 @@ export const BattleScreen: React.FC = () => {
     const casted = castActiveMageNova(activeRun);
     if (!casted) return;
 
-    soundDirector.playFreeze();
-    soundDirector.playExplosion();
-    soundDirector.playStarStamp(wasOvercharged ? 3 : 2);
+    soundDirector.playMageUltimate();
     setUltCutIn({
       id: Date.now(),
       mageId: activeMageId,
@@ -772,7 +772,7 @@ export const BattleScreen: React.FC = () => {
     >
       {/* Floating Tactical Toast (Positioned cleanly below 2-row Top HUD!) */}
       {battleToast && (
-        <div className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)_+_92px)] z-50 flex justify-center">
+        <div className="pointer-events-none fixed inset-x-4 top-[calc(var(--safe-inset-top)_+_92px)] z-[90] flex justify-center">
           <div className="animate-ribbon-slam rounded-2xl border-2 border-amber-300 bg-[#141c38]/95 px-3.5 py-1.5 text-center shadow-[0_8px_24px_rgba(0,0,0,0.85)]">
             <span className="sc-pill-stroke text-xs text-amber-200">
               {renderEmojiSafeText(battleToast)}
@@ -888,6 +888,7 @@ export const BattleScreen: React.FC = () => {
             size="icon"
             onClick={handleToggleSpeed}
             className="sc-btn-icon-44 shrink-0"
+            faceClassName="min-h-[39px]! px-1.5! py-1! gap-0.5"
             labelClassName="text-xs whitespace-nowrap"
           >
             {isUserFastSpeed ? (
@@ -908,6 +909,7 @@ export const BattleScreen: React.FC = () => {
               size="icon"
               onClick={handleEarlyRecall}
               className="sc-btn-icon-44 shrink-0"
+              faceClassName="min-h-[39px]! px-1.5! py-1! gap-0.5"
               labelClassName="text-[11px] whitespace-nowrap"
             >
               收球
@@ -922,6 +924,7 @@ export const BattleScreen: React.FC = () => {
             aria-label="暂停游戏"
             onClick={() => setIsPaused(true)}
             className="sc-btn-icon-44 shrink-0"
+            faceClassName="min-h-[39px]! px-1.5! py-1! gap-0.5"
           >
             <PauseIcon size={18} />
           </JuicyButton>
@@ -1153,7 +1156,7 @@ export const BattleScreen: React.FC = () => {
         />
 
         {/* First-Encounter Prop 4.5s Non-Blocking Clickable Banner Toast (Tap -> QuickInspect) */}
-        {firstPropBanner && !ultCutIn && !waveBanner && (
+        {firstPropBanner && !ultCutIn && !waveBanner && !blockingChoiceActive && (
           <button
             key={firstPropBanner.id}
             type="button"

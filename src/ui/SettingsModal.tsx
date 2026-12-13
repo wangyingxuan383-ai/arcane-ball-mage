@@ -151,14 +151,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   useEffect(() => {
     if (!settingsOpen) return;
     const onBack = (ev: Event) => {
-      if (useGameStore.getState().quickInspectEntryId) return;
+      if (ev.defaultPrevented || useGameStore.getState().quickInspectEntryId) return;
       ev.preventDefault();
       resetBackupUiState();
       closeSettings();
       onClose?.();
     };
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key !== 'Escape') return;
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
       if (useGameStore.getState().quickInspectEntryId) return;
       ev.preventDefault();
       resetBackupUiState();
@@ -248,7 +248,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
     <div
       data-testid="modal-settings"
       onClick={handleClose}
-      className="safe-modal-overlay fixed inset-0 z-[68] mx-auto flex h-full w-full max-w-[480px] items-center justify-center bg-[#060914]/88 px-3.5 backdrop-blur-xs"
+      className="safe-modal-overlay fixed inset-0 z-[82] mx-auto flex h-full w-full max-w-[480px] items-center justify-center bg-[#060914]/88 px-3.5 backdrop-blur-xs"
     >
       <div
         onClick={(e) => e.stopPropagation()}

@@ -1186,13 +1186,13 @@ export const SummonAltarSheet: React.FC = () => {
       </div>
 
       {/* ====================================================================
-          5. 4-STAGE ARCANE ASTROLABE SUMMONING CEREMONY OVERLAY (z-[75])
+          5. 4-STAGE ARCANE ASTROLABE SUMMONING CEREMONY OVERLAY (z-[62])
          ==================================================================== */}
       {ceremonyPhase !== 'idle' && lastBatch && (
         <div
           data-testid="summon-ceremony-overlay"
           onClick={ceremonyPhase !== 'results' ? handleStageTap : undefined}
-          className="safe-shell fixed inset-0 z-[75] flex flex-col items-center justify-between overflow-hidden bg-[#050713]/96 px-3 py-3 backdrop-blur-md"
+          className="safe-shell fixed inset-0 z-[62] flex flex-col items-center justify-between overflow-hidden bg-[#050713]/96 px-3 py-3 backdrop-blur-md"
         >
           {/* Ambient Summon Altar Art + Dynamic Rarity Aura */}
           <img
@@ -1597,7 +1597,7 @@ export const SummonAltarSheet: React.FC = () => {
         <div
           data-testid="modal-ember-shop"
           onClick={() => setShopOpen(false)}
-          className="safe-modal-overlay fixed inset-0 z-[70] flex items-center justify-center bg-black/80 px-3 backdrop-blur-xs"
+          className="safe-modal-overlay fixed inset-0 z-[64] flex items-center justify-center bg-black/80 px-3 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1753,7 +1753,7 @@ export const SummonAltarSheet: React.FC = () => {
         <div
           data-testid="modal-summon-rates"
           onClick={() => setRatesOpen(false)}
-          className="safe-modal-overlay fixed inset-0 z-[70] flex items-center justify-center bg-black/80 px-3 backdrop-blur-xs"
+          className="safe-modal-overlay fixed inset-0 z-[64] flex items-center justify-center bg-black/80 px-3 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}

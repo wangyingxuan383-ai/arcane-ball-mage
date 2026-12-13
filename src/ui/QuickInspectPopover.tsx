@@ -7,6 +7,8 @@ import {
   type CodexStatChip,
   getCodexEntryById,
 } from '../core/codexCatalog';
+import type { EliteAffixId } from '../core/contracts';
+import { ELITE_AFFIX_META } from '../core/mageArsenalCatalog';
 import { useGameStore } from '../store/useGameStore';
 import { GemIcon } from './GameIcons';
 import { JuicyButton } from './JuicyButton';
@@ -106,6 +108,8 @@ export interface QuickInspectPopoverProps {
 export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClose }) => {
   const quickInspectEntryId = useGameStore((s) => s.quickInspectEntryId);
   const save = useGameStore((s) => s.save);
+  const activeRun = useGameStore((s) => s.activeRun);
+  const openQuickInspect = useGameStore((s) => s.openQuickInspect);
   const closeQuickInspect = useGameStore((s) => s.closeQuickInspect);
   const openCodex = useGameStore((s) => s.openCodex);
   const discoverCodexEntries = useGameStore((s) => s.discoverCodexEntries);
@@ -116,6 +120,22 @@ export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClos
   const flashTimerRef = useRef<number | null>(null);
 
   const entry = useMemo(() => getCodexEntryById(quickInspectEntryId), [quickInspectEntryId]);
+
+  const liveEliteAffixes = useMemo<EliteAffixId[]>(() => {
+    if (!entry || !entry.id.startsWith('monster:') || !activeRun) return [];
+    const kind = entry.id.slice('monster:'.length);
+    const seen = new Set<EliteAffixId>();
+    for (const m of activeRun.monsters) {
+      if (m.hp > 0 && m.kind === kind && m.affixes?.length) {
+        for (const af of m.affixes) {
+          if (af in ELITE_AFFIX_META) {
+            seen.add(af);
+          }
+        }
+      }
+    }
+    return Array.from(seen);
+  }, [activeRun, entry]);
 
   useEffect(() => {
     setImgBroken(false);
@@ -229,11 +249,7 @@ export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClos
         soundDirector.playButtonUp();
         handleClose();
       }}
-      style={{
-        paddingTop: 'max(calc(var(--safe-inset-top) + 8px), 42px)',
-        paddingBottom: 'max(var(--safe-inset-bottom), 12px)',
-      }}
-      className="fixed inset-0 z-[72] mx-auto flex h-full w-full max-w-[480px] items-center justify-center overflow-x-hidden bg-[#050814]/78 px-3 backdrop-blur-[3px]"
+      className="safe-modal-overlay fixed inset-0 z-[86] mx-auto flex h-full w-full max-w-[480px] items-center justify-center overflow-x-hidden bg-[#050814]/78 px-3 backdrop-blur-[3px]"
     >
       {/* Centered Tactical Inspect Card (max-w-[376px]) */}
       <div
@@ -322,6 +338,44 @@ export const QuickInspectPopover: React.FC<QuickInspectPopoverProps> = ({ onClos
                 {renderEmojiSafeText(tag)}
               </span>
             ))}
+          </div>
+        )}
+
+        {/* Clickable Live Elite Affix Pills when inspecting a living elite monster in activeRun */}
+        {liveEliteAffixes.length > 0 && (
+          <div
+            data-testid="inspect-live-elite-affixes"
+            className="flex flex-col gap-1.5 rounded-2xl border-2 border-amber-400/75 bg-gradient-to-r from-[#2c1538]/95 via-[#1f1636]/95 to-[#151c36]/95 p-2"
+          >
+            <span className="sc-pill-stroke text-[10.5px] text-amber-200">
+              {renderEmojiSafeText('⚡ 当前在场精英词缀（点击检视词缀应对策略）')}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {liveEliteAffixes.map((af) => {
+                const afMeta = ELITE_AFFIX_META[af];
+                return (
+                  <button
+                    key={af}
+                    type="button"
+                    data-testid={`btn-inspect-elite-affix-${af}`}
+                    onClick={() => {
+                      soundDirector.unlock();
+                      soundDirector.playButtonUp();
+                      openQuickInspect(`affix:${af}`);
+                    }}
+                    className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1.5 rounded-xl border-2 border-amber-300/80 bg-[#121933]/95 px-2.5 py-1 text-left text-xs shadow transition-transform active:scale-95"
+                  >
+                    <span className="sc-emoji text-sm">{afMeta.icon}</span>
+                    <span className="sc-pill-stroke text-amber-100">
+                      {afMeta.name} · {afMeta.chip}
+                    </span>
+                    <span className="sc-pill-stroke flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border border-[#120c22] bg-purple-600 text-[9.5px] leading-none text-amber-200">
+                      ?
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
